@@ -1,12 +1,15 @@
 // Staff, employer and payroll flows run only against an isolated in-memory PostgreSQL database.
 require('reflect-metadata');
 const assert=require('node:assert/strict'),path=require('node:path');
-const {PGlite}=require('@electric-sql/pglite'),{drizzle}=require('drizzle-orm/pglite'),{migrate}=require('drizzle-orm/pglite/migrator');
+const {PGlite}=require('@electric-sql/pglite'),{drizzle}=require('drizzle-orm/pglite'),{readMigrationFiles}=require('drizzle-orm/migrator');
 const {Test}=require('@nestjs/testing'),request=require('supertest'),{eq}=require('drizzle-orm');
 process.env.JWT_SECRET='isolated-payday-test-secret-more-than-32';process.env.RATE_LIMIT_PER_MIN='100000';
 const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.module'),{configureApp}=require('../dist/setup'),{AuthService}=require('../dist/auth/auth.service');
-(async()=>{const pg=new PGlite(),db=drizzle(pg,{schema});await migrate(db,{migrationsFolder:path.join(__dirname,'../drizzle')});
-const module=await Test.createTestingModule({imports:[AppModule]}).overrideProvider('DB_BUNDLE').useValue({db,pool:{end:()=>pg.close()}}).compile();
+(async()=>{const pg=new PGlite(),db=drizzle(pg,{schema});
+// Some deployed migrations contain multiple SQL commands in a single segment.
+for(const migration of readMigrationFiles({migrationsFolder:path.join(__dirname,'../drizzle')}))
+  for(const statement of migration.sql) await pg.exec(statement);
+const module=await Test.createTestingModule({imports:[AppModule]}).overrideProvider('DB_BUNDLE').useValue({db,pool:{query:(...args)=>pg.query(...args),end:()=>pg.close()}}).compile();
 const app=module.createNestApplication({logger:false});configureApp(app);await app.init();const http=()=>request(app.getHttpServer());
 try{
  const rows=await db.insert(schema.users).values([['SUPER_ADMIN','AdminA'],['SUPER_ADMIN','AdminB'],['SALES_REP','RepA'],['SALES_REP','RepB'],['CONSUMER','Consumer']].map(([role,name],i)=>({email:`${name}@test.invalid`,firstName:name,lastName:'Test',roles:[role],referralCode:`PDTEST${i}`}))).returning();
@@ -19,6 +22,56 @@ try{
  for(const u of rows.slice(2,4))await http().post(`/payday/employees/${u.id}`).set(A).send({status:'ACTIVE',territory:'Sandton',employmentReference:'test-contract',basicCents:550000,weeklyHours:40}).expect(200);
  const payload={clientKey:'lead-once',legalName:'Test Employer',registrationNumber:'2026/123456/07',contactName:'Payroll Test',contactChannel:'payroll@test.invalid',address:'Sandton',headcount:200,permissionReference:'in-person permission recorded',nextAction:'HR meeting',followUpAt:'2026-11-05T07:00:00.000Z'};
  const lead=(await http().post('/payday/employers').set(R).send(payload).expect(201)).body;
+ // A link can be created before the lead exists. The bearer is never returned in staff listings.
+ const invite=(await http().post('/payday/intake/links').set(R).send({business:'Intake test',questions:['legalName','headcount']}).expect(201)).body;
+ const answersPath='/payday/intake/submit';
+ await http().post('/payday/intake/open').send({token:'x'.repeat(43)}).expect(404);
+ assert.deepEqual((await http().post('/payday/intake/open').send({token:invite.token}).expect(200)).body,
+   {submitted:false,questions:['legalName','headcount']});
+ await http().post(answersPath).send({token:invite.token,consent:false,answers:{legalName:'Intake example'}}).expect(400);
+ await http().post(answersPath).send({token:invite.token,consent:true,answers:{headcount:'about 20'}}).expect(400);
+ await http().post(answersPath).send({token:invite.token,consent:true,answers:{address:'Unrequested field'}}).expect(400);
+ const response={token:invite.token,consent:true,answers:{legalName:'Intake example',headcount:'20'}};
+ await http().post(answersPath).send(response).expect(200);
+ await http().post(answersPath).send({...response,answers:{headcount:'900'}}).expect(200);
+ const owned=(await http().get('/payday/intake/links').set(R).expect(200)).body;
+ assert.deepEqual(owned[0].answers,response.answers);
+ assert.equal(JSON.stringify(owned).includes(invite.token),false);
+ assert.deepEqual((await http().get('/payday/intake/links').set(S).expect(200)).body,[]);
+ await http().post('/payday/intake/links').set(S).send({business:'Another employer',questions:['address'],employerId:lead.id}).expect(404);
+ await http().post('/payday/employers').set(S).send({...payload,clientKey:'wrong-owner',registrationNumber:'2026119021',intakeId:invite.id}).expect(403);
+ const converted=(await http().post('/payday/employers').set(R).send({...payload,clientKey:'convert-intake',registrationNumber:'2026119021',intakeId:invite.id}).expect(201)).body;
+ assert.equal((await http().get('/payday/intake/links').set(R).expect(200)).body[0].employer_id,converted.id);
+ const revoked=(await http().post('/payday/intake/links').set(R).send({business:'Expiry test',questions:['address']}).expect(201)).body;
+ await http().post(`/payday/intake/links/${revoked.id}/revoke`).set(S).expect(404);
+ await http().post(`/payday/intake/links/${revoked.id}/revoke`).set(R).expect(201);
+ await http().post('/payday/intake/open').send({token:revoked.token}).expect(404);
+
+ const originalFetch=global.fetch;
+ try {
+   global.fetch=async (url,init)=>{
+     assert.equal(init.headers.authorization,'Bearer provider-test-key');
+     if (url==='https://api.fireflies.ai/graphql') {
+       assert.equal(JSON.parse(init.body).variables.id,'fireflies-test');
+       return Response.json({data:{transcript:{sentences:[{speaker_name:'Representative',text:'We have 20 staff.'}]}}});
+     }
+     assert.equal(url,'https://api.otter.ai/v1/conversations/otter-test?include=transcript');
+     return Response.json({data:{relationships:{transcript:{content:'Representative: We use an external payroll bureau.'}}}});
+   };
+   const importPath='/payday/lead-assistant/import';
+   const fireflies={provider:'fireflies',transcriptId:'fireflies-test',apiKey:'provider-test-key',consent:true};
+   await http().post(importPath).set(R).send({...fireflies,consent:false}).expect(400);
+   const evidence=(await http().post(importPath).set(R).send(fireflies).expect(201)).body;
+   assert.equal(evidence.transcript,'Representative: We have 20 staff.');
+   assert.equal((await http().post(importPath).set(R).send(fireflies).expect(201)).body.id,evidence.id);
+   const otter=(await http().post(importPath).set(R).send({...fireflies,provider:'otter',transcriptId:'otter-test'}).expect(201)).body;
+   assert.match(otter.transcript,/payroll bureau/);
+   const recorded=(await http().post('/payday/employers').set(R).send({...payload,clientKey:'meeting-linked',registrationNumber:'2026119022',meetingId:evidence.id}).expect(201)).body;
+   const stored=(await http().get(`/payday/lead-assistant/employers/${recorded.id}/meetings`).set(A).expect(200)).body;
+   assert.equal(stored[0].source,'fireflies');
+   assert.equal(JSON.stringify(stored).includes(fireflies.apiKey),false);
+   await http().get(`/payday/lead-assistant/meetings/${evidence.id}/audio`).set(R).expect(403);
+ } finally { global.fetch=originalFetch; }
  assert.equal((await http().post('/payday/employers').set(R).send(payload).expect(201)).body.id,lead.id);
  await http().post('/payday/employers').set(R).send({...payload,legalName:'changed'}).expect(409);
  await http().post('/payday/employers').set(S).send({...payload,clientKey:'duplicate'}).expect(409);
