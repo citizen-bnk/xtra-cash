@@ -104,7 +104,7 @@ export default function DeveloperPage() {
         action('organization','Edit organisation',undefined,[{ key: 'organization', label: 'Organisation name' }]),
         d.developer.suspended_at
           ? action('restore','Restore access',undefined,reason)
-          : action('suspend','Suspend access',undefined,reason,'This blocks API calls, handoffs and workspace sign-in. Billing remains managed by the payment provider.'),
+          : action('suspend','Suspend access',undefined,reason,'This blocks API calls, handoffs and new keys. Developers can still access support and manage existing billing.'),
       ]} />}
     </div>
     {d.developer.suspended_at && <Alert tone="amber">Developer access is suspended.</Alert>}
