@@ -46,6 +46,10 @@ try{
  await http().post(`/payday/intake/links/${revoked.id}/revoke`).set(S).expect(404);
  await http().post(`/payday/intake/links/${revoked.id}/revoke`).set(R).expect(201);
  await http().post('/payday/intake/open').send({token:revoked.token}).expect(404);
+ const expired=(await http().post('/payday/intake/links').set(R).send({business:'Expired invitation',questions:['address']}).expect(201)).body;
+ await pg.query("UPDATE payday_intake_links SET expires_at=now()-interval '1 second' WHERE id=$1",[expired.id]);
+ await http().post('/payday/intake/open').send({token:expired.token}).expect(404);
+ assert.equal((await http().get('/payday/employers?due=1').set(R).expect(200)).body.total,2);
 
  const originalFetch=global.fetch;
  try {

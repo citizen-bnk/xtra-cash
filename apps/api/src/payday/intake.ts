@@ -62,10 +62,11 @@ export class PaydayIntakeService {
 
   async revoke(user: AuthUser, id: string) {
     await this.payday.assertOperational(user);
-    const { rowCount } = await this.db.query(`UPDATE payday_intake_links i SET revoked_at=now()
+    const { rows } = await this.db.query(`UPDATE payday_intake_links i SET revoked_at=now()
       WHERE id=$1 AND owner_id=$2 AND submitted_at IS NULL AND revoked_at IS NULL
-      AND (employer_id IS NULL OR EXISTS(SELECT 1 FROM payday_employers WHERE id=i.employer_id AND owner_id=$2))`, [id,user.id]);
-    if (!rowCount) throw new NotFoundException('Open link unavailable.');
+      AND (employer_id IS NULL OR EXISTS(SELECT 1 FROM payday_employers WHERE id=i.employer_id AND owner_id=$2))
+      RETURNING i.id`, [id,user.id]);
+    if (!rows.length) throw new NotFoundException('Open link unavailable.');
     return { revoked: true };
   }
 
@@ -94,11 +95,12 @@ export class PaydayIntakeService {
         throw new BadRequestException(`Check your answer for ${PAYDAY_QUESTIONS[key].label}.`);
       }
     }
-    const { rowCount } = await this.db.query(`UPDATE payday_intake_links i SET answers=$2,consent_version='payday-intake-v1',submitted_at=now()
+    const { rows } = await this.db.query(`UPDATE payday_intake_links i SET answers=$2,consent_version='payday-intake-v1',submitted_at=now()
       WHERE id=$1 AND revoked_at IS NULL AND expires_at>now() AND submitted_at IS NULL
-      AND (employer_id IS NULL OR EXISTS(SELECT 1 FROM payday_employers WHERE id=i.employer_id AND owner_id=i.owner_id))`,
+      AND (employer_id IS NULL OR EXISTS(SELECT 1 FROM payday_employers WHERE id=i.employer_id AND owner_id=i.owner_id))
+      RETURNING i.id`,
     [row.id,JSON.stringify(answers)]);
-    if (!rowCount && !(await this.lookup(input.token)).submitted_at) throw new NotFoundException('This link is unavailable.');
+    if (!rows.length && !(await this.lookup(input.token)).submitted_at) throw new NotFoundException('This link is unavailable.');
     return { submitted: true };
   }
 }

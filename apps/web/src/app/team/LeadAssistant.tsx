@@ -100,7 +100,7 @@ export default function LeadAssistant({ values, notes, onApply, onMeeting, onNot
       if (!alive.current) { stream.getTracks().forEach(track => track.stop()); return; }
       streamRef.current = stream;
       const options = ['audio/webm;codecs=opus','audio/mp4','audio/webm'].find(type => MediaRecorder.isTypeSupported(type));
-      const next = new MediaRecorder(stream, options ? { mimeType: options } : undefined);
+      const next = new MediaRecorder(stream, { ...(options ? { mimeType: options } : {}), audioBitsPerSecond: 24000 });
       chunks.current = [];
       next.ondataavailable = event => { if (event.data.size) chunks.current.push(event.data); };
       next.onstop = () => { stream.getTracks().forEach(track => track.stop()); void saveRecording(next.mimeType); };
@@ -196,6 +196,11 @@ export default function LeadAssistant({ values, notes, onApply, onMeeting, onNot
       <textarea className="mt-1 w-full rounded-xl border p-3 font-normal" rows={3} maxLength={6000} value={notes} onChange={event => onNotes(event.target.value)} />
     </label>
     <button type="button" disabled={!notes && !Object.values(values).some(Boolean)} onClick={downloadBrief} className={secondary}>Download discovery brief</button>
+    {!emailDraft && (values.legalName || values.nextAction) && <button type="button" className={secondary} onClick={() => {
+      setEmailDraft([`Hello${values.contactName ? ' ' + values.contactName : ''},`, '', 'Thank you for speaking with XTRA-CASH.',
+        values.nextAction ? `I’m following up on: ${values.nextAction}.` : 'Please let me know a convenient time to continue the discussion.',
+        '', 'XTRA-CASH Business Development'].join('\n'));
+    }}>Prepare follow-up email</button>}
     {emailDraft && <div className="space-y-2">
       <label className="block text-sm font-medium">Follow-up email draft<textarea className="mt-1 w-full rounded-xl border p-3 font-normal" rows={6} maxLength={1800}
         value={emailDraft} onChange={event => setEmailDraft(event.target.value)} /></label>
