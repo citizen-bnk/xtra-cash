@@ -16,6 +16,14 @@ Independent native Android/iOS staff application within the XTRA-CASH platform. 
 4. A super-administrator reviews readiness and sets the employee to **ACTIVE**. Inactive employees cannot create or change field records; published remuneration remains available.
 5. Reps capture employer leads and visits. Operations verifies employer agreements, lender commercials and payroll reconciliation evidence before setting an employer to **ACTIVE**.
 
+## Meeting intake in the employee web portal
+
+1. Open **Employers → Add employer lead**. Use the conversation guide during discovery. Capture an agreed recording in the browser or import a completed transcript by ID from Fireflies.ai or Otter.ai. Use a provider key authorised for that recording. XTRA-CASH keeps the imported transcript and source reference with the saved employer lead. The provider retains its recording.
+2. Paste relevant business email excerpts or meeting notes under **Recording, transcript or email evidence**. Review quoted evidence before accepting a suggested answer. Use the reviewed facts to download a discovery brief and open an editable follow-up email draft. Record the next action and date with the lead. Use **Due follow-ups** to see outstanding work.
+3. Under **Representative replies**, choose the outstanding questions and create a private seven-day link. Open a prepared email or WhatsApp message and send it to the intended representative. The representative answers a question at a time and reviews their responses before submitting. Refresh replies and review the answers before adding them to a lead. Revoke an open link to invalidate it.
+
+The native field app uses the same employer pipeline. The guided conversation and sharing experience is available in the employee web portal. Fireflies and Otter imports require access to those providers' APIs. Browser audio uploads are limited to 4 MB. Automatic transcription of browser recordings requires `OPENAI_API_KEY`; lead drafting uses the configured Vercel AI Gateway. The source references for these integrations are [Fireflies transcript API](https://docs.fireflies.ai/graphql-api/query/transcript), [Otter Enterprise Public API](https://help.otter.ai/hc/en-us/articles/36130822688279-Otter-ai-Public-API) and [Vercel AI Gateway authentication](https://vercel.com/docs/ai-gateway/authentication-and-byok).
+
 ## Native development and installation
 
 From the repository root: `pnpm dev:payday` starts Metro. The Android and iOS JavaScript/Hermes bundles can be validated with `pnpm --filter @xtra/payday export`.

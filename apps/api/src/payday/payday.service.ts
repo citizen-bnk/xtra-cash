@@ -50,10 +50,11 @@ export class PaydayService {
     const [award] = await conn.select().from(awards).where(eq(awards.employerId, e.id));
     return recoveryResult(e,r,award);
   }
-  async list(a: AuthUser, page = 1, search = '') {
+  async list(a: AuthUser, page = 1, search = '', due = false) {
     page = Math.max(1, Math.min(10000, Number(page) || 1));
-    const where = and(isAdmin(a) ? undefined : eq(employers.ownerId, a.id), search ? or(ilike(employers.legalName, `%${search.slice(0,100)}%`), ilike(employers.registrationNumber, `%${search.slice(0,100)}%`)) : undefined);
-    const [rows, [total]] = await Promise.all([this.db.select().from(employers).where(where).orderBy(desc(employers.createdAt)).limit(50).offset((page - 1) * 50), this.db.select({ n: count() }).from(employers).where(where)]);
+    const where = and(isAdmin(a) ? undefined : eq(employers.ownerId, a.id), search ? or(ilike(employers.legalName, `%${search.slice(0,100)}%`), ilike(employers.registrationNumber, `%${search.slice(0,100)}%`)) : undefined,
+      due ? sql`${employers.followUpAt} <= now() AND ${employers.stage} NOT IN ('ACTIVE','SUSPENDED','LOST')` : undefined);
+    const [rows, [total]] = await Promise.all([this.db.select().from(employers).where(where).orderBy(due ? employers.followUpAt : desc(employers.createdAt), employers.id).limit(50).offset((page - 1) * 50), this.db.select({ n: count() }).from(employers).where(where)]);
     const ids=rows.map(e=>e.id);
     const [ledger,earned]=ids.length?await Promise.all([this.db.select({employerId:entries.employerId,...totals()}).from(entries).where(inArray(entries.employerId,ids)).groupBy(entries.employerId),this.db.select().from(awards).where(inArray(awards.employerId,ids))]):[[],[]];
     const byEmployer=new Map(ledger.map(r=>[r.employerId,r])),byAward=new Map(earned.map(a=>[a.employerId,a]));
@@ -70,7 +71,7 @@ export class PaydayService {
     if(isAdmin(a)&&!input.ownerId)throw new BadRequestException('Assign an employee to the lead');
     const ownerId = isAdmin(a) ? input.ownerId! : a.id;
     if (ownerId !== a.id || !isAdmin(a)) await this.employee(ownerId);
-    const { meetingId, ...fields } = input;
+    const { meetingId, intakeId, ...fields } = input;
     const value = { ...fields, ownerId, registrationNumber: input.registrationNumber.toUpperCase().replace(/[^A-Z0-9]/g,''), followUpAt: new Date(input.followUpAt), createdBy: a.id, policyVersion: PAYDAY_POLICY.version, commissionCents: PAYDAY_POLICY.commissionCents, bufferCents: PAYDAY_POLICY.bufferCents, onboardingCents: PAYDAY_POLICY.onboardingCents, requestHash: digest(input) };
     if (value.registrationNumber.length < 5) throw new BadRequestException('Enter a valid employer registration identifier');
     return this.db.transaction(async tx => {
@@ -79,6 +80,11 @@ export class PaydayService {
       if (meetingId) {
         const evidence = await tx.execute(sql`UPDATE payday_meeting_evidence SET employer_id=${row.id} WHERE id=${meetingId} AND employee_id=${a.id} AND employer_id IS NULL RETURNING id`);
         if (!evidence.rows.length) throw new ForbiddenException('Recording is unavailable for this lead.');
+      }
+      if (intakeId) {
+        const linked = await tx.execute(sql`UPDATE payday_intake_links SET employer_id=${row.id}
+          WHERE id=${intakeId} AND owner_id=${a.id} AND employer_id IS NULL AND submitted_at IS NOT NULL RETURNING id`);
+        if (!linked.rows.length) throw new ForbiddenException('Representative answers are unavailable for this lead.');
       }
       await this.audit.log(a,'PAYDAY_LEAD_CREATED','payday_employer',row.id,{},tx); return presentEmployer(row);
     });

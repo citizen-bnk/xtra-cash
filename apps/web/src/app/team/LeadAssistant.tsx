@@ -1,13 +1,18 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@xtra/ui';
+import { PAYDAY_QUESTIONS } from '@xtra/shared';
 
 export type LeadDraft = { legalName: string; registrationNumber: string; contactName: string; contactChannel: string; address: string; headcount: string; permissionReference: string; nextAction: string; followUpAt: string };
 type Suggestion = { field: keyof LeadDraft; value: string; sourceQuote: string };
-type Reply = { message: string; values: Suggestion[]; meetingNotes: string[]; contractFacts: string[] };
+type Reply = { message: string; values: Suggestion[]; meetingNotes: string[]; contractFacts: string[]; followUpDraft?: string };
 type Meeting = { id: string; sha256: string; transcript: string | null; transcriptionStatus: string; message: string };
 
-export default function LeadAssistant({ onApply, onMeeting, onNotes, onBusy }: { onApply: (values: Partial<LeadDraft>) => void; onMeeting: (id: string) => void; onNotes: (notes: string) => void; onBusy: (busy: boolean) => void }) {
+const guide = ['legalName','registrationNumber','contactName','contactChannel','address','headcount','nextAction','followUpAt'] as const;
+const label = (key: keyof LeadDraft) => key in PAYDAY_QUESTIONS ? PAYDAY_QUESTIONS[key as keyof typeof PAYDAY_QUESTIONS].label :
+  key === 'nextAction' ? 'Next action' : 'Contact permission evidence';
+
+export default function LeadAssistant({ values, notes, onApply, onMeeting, onNotes, onBusy }: { values: LeadDraft; notes: string; onApply: (values: Partial<LeadDraft>) => void; onMeeting: (id: string) => void; onNotes: (notes: string) => void; onBusy: (busy: boolean) => void }) {
   const { client } = useAuth();
   const [chat, setChat] = useState<{ role: 'employee' | 'assistant'; text: string }[]>([]);
   const [message, setMessage] = useState('');
@@ -23,8 +28,9 @@ export default function LeadAssistant({ onApply, onMeeting, onNotes, onBusy }: {
   const streamRef = useRef<MediaStream | null>(null);
   const alive = useRef(false);
   const [starting, setStarting] = useState(false);
-  const [reviewedNotes, setReviewedNotes] = useState('');
   const [status, setStatus] = useState('');
+  const [emailDraft, setEmailDraft] = useState('');
+  const nextQuestion = guide.find(key => !values[key]);
 
   useEffect(() => {
     alive.current = true;
@@ -46,11 +52,43 @@ export default function LeadAssistant({ onApply, onMeeting, onNotes, onBusy }: {
     if (!text.trim() || busy) return;
     setBusy(true); setError('');
     try {
-      const answer = await client.request<Reply>('POST', '/payday/lead-assistant', { message: text, history: chat.slice(-12), transcript: source || undefined });
+      const answer = await client.request<Reply>('POST', '/payday/lead-assistant', { message: text, history: chat.slice(-12), transcript: source || undefined, known: guide.filter(key => values[key]) });
       setChat(current => [...current, { role: 'employee' as const, text }, { role: 'assistant' as const, text: answer.message }].slice(-12));
       setReply(answer); setMessage('');
+      if (answer.followUpDraft) setEmailDraft(answer.followUpDraft);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'The assistant is unavailable. Enter the lead manually.'); }
     finally { setBusy(false); }
+  }
+
+  async function importMeeting(form: HTMLFormElement) {
+    if (busy || !consent || meetingId) return;
+    const inputs = new FormData(form);
+    const data = { provider:inputs.get('provider'), transcriptId:inputs.get('transcriptId'), apiKey:inputs.get('apiKey'), consent:true };
+    form.reset();
+    setBusy(true);
+    setError('');
+    try {
+      const imported = await client.request<{ id: string; transcript: string; truncated: boolean }>('POST','/payday/lead-assistant/import',data);
+      setMeetingId(imported.id);
+      onMeeting(imported.id);
+      setTranscript(imported.transcript);
+      setStatus(imported.truncated
+        ? 'Imported the first 20,000 characters. Review remaining decisions in the provider and add relevant excerpts below.'
+        : 'Transcript imported. Prepare the meeting brief and follow-up below.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not import this meeting.'); }
+    finally { setBusy(false); }
+  }
+
+  function downloadBrief() {
+    const fields = Object.entries(values).filter(([,value]) => value.trim())
+      .map(([key,value]) => label(key as keyof LeadDraft) + ': ' + value);
+    const body = ['XTRA-CASH | EMPLOYER DISCOVERY BRIEF', 'Draft for internal review', '', ...fields, '', notes].join('\n');
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(new Blob([body], { type:'text/plain' }));
+    link.href = url;
+    link.download = 'xtra-cash-employer-discovery.txt';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url),1000);
   }
 
   async function startRecording() {
@@ -62,7 +100,7 @@ export default function LeadAssistant({ onApply, onMeeting, onNotes, onBusy }: {
       if (!alive.current) { stream.getTracks().forEach(track => track.stop()); return; }
       streamRef.current = stream;
       const options = ['audio/webm;codecs=opus','audio/mp4','audio/webm'].find(type => MediaRecorder.isTypeSupported(type));
-      const next = new MediaRecorder(stream, options ? { mimeType: options } : undefined);
+      const next = new MediaRecorder(stream, { ...(options ? { mimeType: options } : {}), audioBitsPerSecond: 24000 });
       chunks.current = [];
       next.ondataavailable = event => { if (event.data.size) chunks.current.push(event.data); };
       next.onstop = () => { stream.getTracks().forEach(track => track.stop()); void saveRecording(next.mimeType); };
@@ -91,9 +129,85 @@ export default function LeadAssistant({ onApply, onMeeting, onNotes, onBusy }: {
     finally { setBusy(false); }
   }
 
-  return <section className="space-y-4 rounded-3xl border border-purple-200 bg-[#fbf7ff] p-5"><div><h3 className="text-lg font-bold">Lead assistant</h3><p className="text-sm text-slate-600">Tell the assistant about the business or record an agreed meeting. Review every suggested detail before saving.</p></div><div className="max-h-52 space-y-2 overflow-auto" aria-live="polite">{chat.map((entry, index) => <p key={index} className={`rounded-xl p-3 text-sm ${entry.role === 'employee' ? 'bg-purple-100' : 'bg-white'}`}>{entry.text}</p>)}</div><form className="flex gap-2" onSubmit={event => { event.preventDefault(); void ask(); }}><input aria-label="Message the lead assistant" className="min-w-0 flex-1 rounded-xl border p-3" value={message} maxLength={4000} onChange={event => setMessage(event.target.value)} placeholder="What did the business tell you?" /><button type="submit" disabled={busy || !message.trim()} className="rounded-xl bg-purple-700 px-4 text-white disabled:opacity-50">Send</button></form><div className="space-y-3 border-t pt-4"><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /><span>I confirmed everyone in this meeting agreed to audio recording.</span></label><button type="button" disabled={busy || starting || !!meetingId || (!recording && !consent)} className="rounded-xl border border-purple-700 px-4 py-2 font-semibold text-purple-700 disabled:opacity-50" onClick={() => recording ? (setBusy(true), recorder.current?.stop(), setRecording(false)) : void startRecording()}>{recording ? 'Stop and save recording' : 'Record meeting'}</button>{meetingId && <p className="text-xs text-slate-600">Recording saved as evidence {meetingId.slice(0, 8)}. A recording is not a signed agreement.</p>}<label className="block text-sm">Meeting transcript or notes<textarea className="mt-1 w-full rounded-xl border p-3" rows={4} maxLength={20000} value={transcript} onChange={event => setTranscript(event.target.value)} placeholder="Review the transcript or type meeting notes here" /></label><button type="button" disabled={busy || !transcript.trim()} className="rounded-xl border px-4 py-2 text-sm disabled:opacity-50" onClick={() => void ask('Prepare lead details and meeting minutes from these notes.')}>Prepare from notes</button></div>{reply && <div className="space-y-3 border-t pt-4"><p className="text-sm">{reply.message}</p>{reply.values.map(value => <p key={value.field} className="rounded-xl bg-white p-3 text-sm"><strong>{value.field}:</strong> {value.value}<small className="block text-slate-500">Source: “{value.sourceQuote}”</small></p>)}{reply.values.length > 0 && <button type="button" className="rounded-xl bg-purple-700 px-4 py-2 font-semibold text-white" onClick={() => onApply(Object.fromEntries(reply.values.map(value => [value.field, value.value])) as Partial<LeadDraft>)}>Use suggested details</button>}{reply.meetingNotes.length > 0 && <div><strong>Meeting minutes to review</strong><ul className="list-inside list-disc text-sm">{reply.meetingNotes.map((note, index) => <li key={index}>{note}</li>)}</ul></div>}{reply.contractFacts.length > 0 && <div><strong>Facts for contract preparation</strong><ul className="list-inside list-disc text-sm">{reply.contractFacts.map((fact, index) => <li key={index}>{fact}</li>)}</ul><p className="text-xs text-slate-500">Legal terms and signatures still need human review.</p></div>}</div>}{reply && (reply.meetingNotes.length > 0 || reply.contractFacts.length > 0) && <button type="button" className="rounded-xl border border-purple-700 px-4 py-2 text-sm text-purple-700" onClick={() => {
-    const notes = [...reply.meetingNotes, ...(reply.contractFacts.length ? ['', 'Facts for contract preparation', ...reply.contractFacts] : [])].join('\n').slice(0, 6000);
-    setReviewedNotes(notes);
-    onNotes(notes);
-  }}>Use these notes</button>}<label className="block text-sm font-medium">Notes to save with the lead<textarea className="mt-1 w-full rounded-xl border p-3 font-normal" rows={3} maxLength={6000} value={reviewedNotes} onChange={event => { setReviewedNotes(event.target.value); onNotes(event.target.value); }} /></label>{status && <p role="status" className="text-sm text-slate-600">{status}</p>}{error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm">{error}</p>}</section>;
+  const secondary = 'rounded-xl border border-purple-700 px-4 py-2 text-sm font-semibold text-purple-700 disabled:opacity-50';
+  return <section className="space-y-4 rounded-3xl border border-purple-200 bg-[#fbf7ff] p-5">
+    <div><h3 className="text-lg font-bold">Lead assistant</h3><p className="text-sm text-slate-600">Talk through the lead, import a transcript or paste a business email. Review the proposed details before saving.</p></div>
+    {nextQuestion && <p className="rounded-2xl bg-white p-3 text-sm font-semibold">
+      {nextQuestion === 'nextAction' ? 'What did you agree to do next?' : PAYDAY_QUESTIONS[nextQuestion].prompt}
+    </p>}
+    <div className="max-h-52 space-y-2 overflow-auto" aria-live="polite">
+      {chat.map((entry, index) => <p key={index} className={`rounded-xl p-3 text-sm ${entry.role === 'employee' ? 'bg-purple-100' : 'bg-white'}`}>{entry.text}</p>)}
+    </div>
+    <form className="space-y-2" onSubmit={event => { event.preventDefault(); void ask(); }}>
+      <textarea aria-label="Message the lead assistant" className="w-full rounded-xl border p-3" value={message} maxLength={4000}
+        onChange={event => setMessage(event.target.value)} placeholder="Tell the assistant what the business said" rows={3} />
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" disabled={busy || !message.trim()} className="rounded-xl bg-purple-700 p-3 text-sm font-semibold text-white disabled:opacity-50">Ask assistant</button>
+        {nextQuestion && <button type="button" className={secondary} disabled={busy || !message.trim()} onClick={() => {
+          const value = message.trim();
+          const question = nextQuestion === 'nextAction' ? { limit:200 } : PAYDAY_QUESTIONS[nextQuestion];
+          if (value.length > question.limit || (nextQuestion === 'headcount' && !/^[1-9]\d{0,6}$/.test(value)) ||
+              (nextQuestion === 'followUpAt' && !/^\d{4}-\d{2}-\d{2}$/.test(value))) {
+            setError('Enter a direct answer in the requested format. Use YYYY-MM-DD for dates.');
+            return;
+          }
+          onApply({ [nextQuestion]:value });
+          setMessage('');
+          setError('');
+        }}>Use as answer to this question</button>}
+      </div>
+    </form>
+    <details className="space-y-3 border-t pt-3">
+      <summary className="cursor-pointer font-bold">Recording, transcript or email evidence</summary>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
+        <span>I confirmed that all participants agreed to recording and that I may use this transcript for lead intake.</span></label>
+      <button type="button" disabled={busy || starting || !!meetingId || (!recording && !consent)} className={secondary}
+        onClick={() => recording ? (setBusy(true), recorder.current?.stop(), setRecording(false)) : void startRecording()}>
+        {recording ? 'Stop and save recording' : 'Record meeting here'}
+      </button>
+      {!meetingId && <form className="grid gap-2 sm:grid-cols-2" onSubmit={event => { event.preventDefault(); void importMeeting(event.currentTarget); }}>
+        <label className="block text-sm">Meeting provider<select name="provider" className="block w-full rounded-xl border bg-white p-2"><option value="fireflies">Fireflies.ai</option><option value="otter">Otter.ai</option></select></label>
+        <label className="block text-sm">Transcript or conversation ID<input name="transcriptId" required pattern="[a-zA-Z0-9_-]{5,160}" className="block w-full rounded-xl border p-2" /></label>
+        <label className="block text-sm">Your provider API key<input name="apiKey" required type="password" autoComplete="off" maxLength={512} className="block w-full rounded-xl border p-2" /></label>
+        <button type="submit" disabled={!consent || busy || recording || starting} className={secondary + ' self-end'}>Import meeting transcript</button>
+        <p className="text-xs text-slate-600 sm:col-span-2">Use a key authorised for this recording. XTRA-CASH uses it for this import and does not store it.</p>
+      </form>}
+      {meetingId && <p className="text-xs text-slate-600">Meeting evidence attached to this draft.</p>}
+      <label className="block text-sm">Meeting transcript, notes or relevant business email
+        <textarea className="mt-1 w-full rounded-xl border p-3" rows={4} maxLength={20000} value={transcript} onChange={event => setTranscript(event.target.value)}
+          placeholder="Paste only the relevant business details" />
+      </label>
+      <button type="button" disabled={busy || !transcript.trim()} className={secondary}
+        onClick={() => void ask('Prepare lead details, meeting minutes and a follow-up email from these notes.')}>Prepare from evidence</button>
+    </details>
+    {reply && <div className="space-y-3 border-t pt-4">
+      {reply.values.map(item => <div key={item.field + item.sourceQuote} className="rounded-xl bg-white p-3 text-sm">
+        <p><strong>{label(item.field)}</strong> · {item.value}</p><small className="block text-slate-500">“{item.sourceQuote}”</small>
+        <button type="button" className="mt-1 text-brand-purple underline" disabled={values[item.field] === item.value}
+          onClick={() => onApply({[item.field]:item.value})}>{values[item.field] === item.value ? 'Accepted' : 'Accept answer'}</button>
+      </div>)}
+      {!!(reply.meetingNotes.length || reply.contractFacts.length) && <div className="space-y-2">
+        {[...reply.meetingNotes,...reply.contractFacts].map((note,index) => <p key={index} className="text-sm">{note}</p>)}
+        <button type="button" className={secondary} onClick={() => onNotes([...reply.meetingNotes,
+          ...(reply.contractFacts.length ? ['', 'Facts for contract preparation', ...reply.contractFacts] : [])].join('\n').slice(0,6000))}>Use reviewed notes</button>
+      </div>}
+    </div>}
+    <label className="block text-sm font-medium">Notes to save with the lead
+      <textarea className="mt-1 w-full rounded-xl border p-3 font-normal" rows={3} maxLength={6000} value={notes} onChange={event => onNotes(event.target.value)} />
+    </label>
+    <button type="button" disabled={!notes && !Object.values(values).some(Boolean)} onClick={downloadBrief} className={secondary}>Download discovery brief</button>
+    {!emailDraft && (values.legalName || values.nextAction) && <button type="button" className={secondary} onClick={() => {
+      setEmailDraft([`Hello${values.contactName ? ' ' + values.contactName : ''},`, '', 'Thank you for speaking with XTRA-CASH.',
+        values.nextAction ? `I’m following up on: ${values.nextAction}.` : 'Please let me know a convenient time to continue the discussion.',
+        '', 'XTRA-CASH Business Development'].join('\n'));
+    }}>Prepare follow-up email</button>}
+    {emailDraft && <div className="space-y-2">
+      <label className="block text-sm font-medium">Follow-up email draft<textarea className="mt-1 w-full rounded-xl border p-3 font-normal" rows={6} maxLength={1800}
+        value={emailDraft} onChange={event => setEmailDraft(event.target.value)} /></label>
+      <a className="text-sm font-semibold text-brand-purple underline"
+        href={`mailto:${values.contactChannel.includes('@') ? encodeURIComponent(values.contactChannel) : ''}?subject=XTRA-CASH%20meeting%20follow-up&body=${encodeURIComponent(emailDraft)}`}>Open reviewed email draft</a>
+    </div>}
+    {status && <p role="status" className="text-sm text-slate-600">{status}</p>}
+    {error && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm">{error}</p>}
+  </section>;
 }

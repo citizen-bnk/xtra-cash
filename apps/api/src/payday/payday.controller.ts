@@ -30,7 +30,7 @@ export class PaydayController {
   @Get('kit') kit(@CurrentUser() a:AuthUser){return this.service.myKit(a);}
   @Post('kit/:id/acknowledge') @HttpCode(200) kitAck(@CurrentUser() a:AuthUser,@Param('id') id:string){return this.service.kitAction(a,id);}
   @Get('statements') statements(@CurrentUser() a:AuthUser){return this.service.myStatements(a);}
-  @Get('employers') list(@CurrentUser() a:AuthUser,@Query('page') page?:string,@Query('q') q?:string){return this.service.list(a,Number(page),q);}
+  @Get('employers') list(@CurrentUser() a:AuthUser,@Query('page') page?:string,@Query('q') q?:string,@Query('due') due?:string){return this.service.list(a,Number(page),q,due==='1');}
   @Get('employers/:id') detail(@CurrentUser() a:AuthUser,@Param('id') id:string){return this.service.detail(a,id);}
   @Post('employers') create(@CurrentUser() a:AuthUser,@Body() body:unknown){return this.service.create(a,dto.parse(dto.leadInput,body));}
   @Post('employers/:id') @HttpCode(200) update(@CurrentUser() a:AuthUser,@Param('id') id:string,@Body() body:unknown){return this.service.update(a,id,dto.parse(dto.leadUpdate,body));}
