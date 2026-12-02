@@ -1,6 +1,6 @@
 'use client';
 import Image from 'next/image';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Banknote, ChevronRight, FileText, Sparkles } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
 import { Alert, Button, Loading, PersonalSettlementView, StatusBadge, useApi, useAuth } from '@xtra/ui';
@@ -8,13 +8,20 @@ import { SimpleLoanRequest } from './SimpleLoanRequest';
 import { ApplicantDataVault } from './ApplicantDataVault';
 
 type View = 'LIST' | 'CREATE' | 'VAULT' | 'APPLICATION';
-const progress: Record<string, number> = { SUBMITTED: 15, REFERRED: 25, UNDER_REVIEW: 50, ACTION_REQUIRED: 50, OFFERED: 75, ACCEPTED: 90, FUNDING_PENDING: 90, DISBURSED: 100 };
-const actionLabel: Record<string, string> = { ACTION_REQUIRED: 'Respond', OFFERED: 'Review offer', ACCEPTED: 'Payment', FUNDING_PENDING: 'Payment', DISBURSED: 'Repayments' };
+const progress: Record<string, number> = { SUBMITTED: 15, REFERRED: 25, UNDER_REVIEW: 50, ACTION_REQUIRED: 50, OFFERS_AVAILABLE: 65, OFFERED: 75, ACCEPTED: 90, FUNDING_PENDING: 90, DISBURSED: 100 };
+const actionLabel: Record<string, string> = { ACTION_REQUIRED: 'Respond', OFFERS_AVAILABLE: 'Compare offers', OFFERED: 'Review offer', ACCEPTED: 'Payment', FUNDING_PENDING: 'Payment', DISBURSED: 'Repayments' };
 
 export function PersonalLoanWorkspace({ title = 'Loans' }: { title?: string }) {
   const { me } = useAuth();
   const applications = useApi(c => c.consumer.personalApplications());
   const vault = useApi(c => c.consumer.applicantVault());
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden && navigator.onLine) void applications.reload(); };
+    const timer = window.setInterval(refresh,15000);
+    window.addEventListener('focus',refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus',refresh); };
+  }, [applications.reload]);
+
   const [view, setView] = useState<View>('LIST'), [active, setActive] = useState<string | null>(null);
   const close = () => { setView('LIST'); setActive(null); applications.reload(); vault.reload(); };
   const back = () => <button type="button" onClick={close} className="inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-[#5c2394]"><ArrowLeft className="h-4 w-4" /> Back to loans</button>;

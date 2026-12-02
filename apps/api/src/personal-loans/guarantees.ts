@@ -22,7 +22,7 @@ const approvalInput = z.object({
 const signInput = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/), password: z.string().min(1).max(128),
 }).strict();
-const reviewStates = sql`('SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED')`;
+const reviewStates = sql`('SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED', 'OFFERS_AVAILABLE')`;
 
 @Controller('personal-guarantees')
 export class PersonalGuaranteesController {

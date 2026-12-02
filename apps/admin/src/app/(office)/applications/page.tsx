@@ -6,6 +6,7 @@ import { Alert, Card, Loading, PageHeader, RecordActions, RecordLine, useApi } f
 function progress(status: string) {
   if (status === 'SUBMITTED') return 15;
   if (status === 'REFERRED') return 25;
+  if (status === 'OFFERS_AVAILABLE') return 65;
   if (status === 'UNDER_REVIEW' || status === 'ACTION_REQUIRED') return 50;
   if (status === 'OFFERED') return 75;
   if (status === 'ACCEPTED' || status === 'FUNDING_PENDING') return 90;

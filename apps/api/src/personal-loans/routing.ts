@@ -76,7 +76,7 @@ const consentSchema = z
     (x) => (x.latitude === undefined) === (x.longitude === undefined),
     "Provide both location coordinates",
   );
-const openStates = ["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED"];
+const openStates = ["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED", "OFFERS_AVAILABLE"];
 export function distanceKm(
   a: { latitude: number; longitude: number },
   b: { latitude: number; longitude: number },

@@ -10,7 +10,7 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
    for (const statement of migration.sql) if (statement.trim()) await pg.exec(statement);
  }
  const module=await Test.createTestingModule({imports:[AppModule]}).overrideProvider('DB_BUNDLE').useValue({db,pool:{query:(...args)=>pg.query(...args),end:()=>pg.close()}}).compile();
- const app=module.createNestApplication({logger:false});configureApp(app);await app.listen(0,'127.0.0.1');
+ const app=module.createNestApplication({logger:false,rawBody:true});configureApp(app);await app.listen(0,'127.0.0.1');
  try{
   const users=await db.insert(schema.users).values(['LENDER','LENDER','CONSUMER','ADMIN','SUPER_ADMIN'].map((role,i)=>({email:`perf${i}@example.test`,firstName:'Test',lastName:'Account',roles:[role],referralCode:`PERF${i}`}))).returning();
   const orgs=await db.insert(schema.lenderOrgs).values(users.slice(0,2).map((u,i)=>({ownerUserId:u.id,name:`Test lender ${i}`,contactEmail:u.email,contactPhone:'+27820000000',availableCents:100000,accreditationStatus:'ACCREDITED',ncrNumber:'NCRCP-TEST-'+i}))).returning();
@@ -138,6 +138,79 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   assert.ok(walletNotice.some(item => item.url?.endsWith('/app/wallet') && item.title === 'Wallet top-up confirmed'));
   console.log('PASS: super admin settled deposit is credited once, appears in the wallet and sends a wallet alert.');
   console.log('PASS: submission and signing alerts, saved signature, confirmed lender funding, and wallet top-up without double credit.');
+
+  // Wallet loan-bill payment retries must apply a single debit and preserve ownership.
+  const payable = (await db.select().from(schema.loans))[0];
+  const beforeWallet = (await http().get('/wallet').set(headers[2]).expect(200)).body.availableCents;
+  const repayment = {amountCents:10000,idempotencyKey:'loan-bill-payment-001'};
+  await http().post('/me/loans/'+payable.id+'/repay').set(headers[0]).send(repayment).expect(404);
+  await http().post('/me/loans/'+payable.id+'/repay').set(headers[2]).send(repayment).expect(200);
+  await http().post('/me/loans/'+payable.id+'/repay').set(headers[2]).send(repayment).expect(200);
+  await http().post('/me/loans/'+payable.id+'/repay').set(headers[2]).send({...repayment,amountCents:20000}).expect(409);
+  assert.equal((await http().get('/wallet').set(headers[2]).expect(200)).body.availableCents,beforeWallet-10000);
+  assert.equal((await db.select().from(schema.repayments).where(eq(schema.repayments.idempotencyKey,repayment.idempotencyKey))).length,1);
+  console.log('PASS: wallet loan repayment, one debit on retry, changed-amount rejection and ownership.');
+
+  const aiSchema = require('../dist/personal-loans/lender-ai.schema');
+  const {createHmac} = require('node:crypto');
+  process.env.LENDER_AUTO_OFFERS_ENABLED='true';
+  process.env.LENDER_ASSESSMENT_WEBHOOK_SECRET='isolated-assessment-provider-secret-32';
+  await pg.query('UPDATE lender_orgs SET available_cents=10000000 WHERE id=ANY($1::text[])',[orgs.map(o=>o.id)]);
+  const products = await db.insert(schema.loanOffers).values([100,200].map((rate,index)=>({
+    lenderId:orgs[0].id,name:'Goal product '+index,productType:'PERSONAL',active:true,incomeMultiple:0,
+    termMonths:3,monthlyInterestRateBps:rate,initiationFeeCents:0,monthlyServiceFeeCents:0,
+    minAmountCents:50000,maxAmountPerUserCents:200000,minMonthlyIncomeCents:0,minCreditScore:0,
+  }))).returning();
+  const [otherProduct]=await db.insert(schema.loanOffers).values({
+    lenderId:orgs[1].id,name:'Second lender product',productType:'PERSONAL',active:true,incomeMultiple:0,
+    termMonths:3,monthlyInterestRateBps:150,minAmountCents:50000,maxAmountPerUserCents:200000,
+  }).returning();
+  const policy={mode:'AUTO_OFFER',offerId:products[0].id,productIds:[products[1].id],amountLimitCents:200000,
+    dailyOfferLimit:10,expiryHours:24,legalReference:'TEST-LEGAL-APPROVED',
+    agreementTerms:'Isolated test lender approved agreement. '.repeat(6),automationReviewReference:'TEST-AUTOMATION',confirmed:true};
+  await http().put('/lender/ai/settings').set(headers[1]).send({...policy,offerId:otherProduct.id,productIds:[],version:0,goal:'COMPETITIVE_PRICE'}).expect(200);
+  let version=0;
+  for(const [goal,product] of [['COMPETITIVE_PRICE',products[0]],['MAXIMISE_RETURN',products[1]]]){
+    const settings=(await http().put('/lender/ai/settings').set(headers[0]).send({...policy,version,goal}).expect(200)).body;
+    version=settings.version;
+    const [goalApp]=await db.insert(schema.personalLoanApplications).values({
+      userId:borrowerId,amountCents:100000,termMonths:3,purpose:'Other',monthlyIncomeCents:10000000,
+      monthlyExpensesCents:1000000,idempotencyKey:'goal-'+goal,consentAt:new Date(),
+    }).returning();
+    await db.insert(aiSchema.loanCompetitions).values({applicationId:goalApp.id,releasedBy:borrowerId,authorityReference:'APPLICANT_SUBMISSION'});
+    for(const offer of products){
+      const evidence={eventId:'assessment-'+goal+'-'+offer.id,applicationId:goalApp.id,lenderId:orgs[0].id,
+        offerId:offer.id,assessmentReference:'TEST-ASSESSMENT',mandateReference:'TEST-MANDATE',
+        assessedAt:new Date(Date.now()-60000).toISOString(),expiresAt:new Date(Date.now()+86400000).toISOString(),
+        decision:'APPROVED',checks:{identity:true,income:true,credit:true,affordability:true,mandate:true}};
+      const raw=JSON.stringify(evidence),time=String(Math.floor(Date.now()/1000));
+      const sig=createHmac('sha256',process.env.LENDER_ASSESSMENT_WEBHOOK_SECRET).update(time+'.'+raw).digest('hex');
+      await http().post('/lender-ai/assessment').set('content-type','application/json')
+        .set('x-assessment-timestamp',time).set('x-assessment-signature',sig).send(raw).expect(201);
+    }
+    const run=(await http().post('/lender/ai/process').set(headers[0]).send({}).expect(201)).body;
+    assert.ok(run.outcomes.some(x=>x.applicationId===goalApp.id&&x.result==='OFFERED'),JSON.stringify(run));
+    const candidates=await db.select().from(aiSchema.applicationCandidateOffers).where(eq(aiSchema.applicationCandidateOffers.applicationId,goalApp.id));
+    assert.equal(candidates.length,1);assert.equal(candidates[0].offerId,product.id);
+    const current=await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,goalApp.id)});
+    assert.equal(current.status,'OFFERS_AVAILABLE');assert.equal(current.lenderId,null);
+    await http().post('/lender/ai/process').set(headers[0]).send({}).expect(201);
+    assert.equal((await db.select().from(aiSchema.applicationCandidateOffers).where(eq(aiSchema.applicationCandidateOffers.applicationId,goalApp.id))).length,1);
+    const secondEvidence={eventId:'second-lender-'+goal,applicationId:goalApp.id,lenderId:orgs[1].id,offerId:otherProduct.id,
+      assessmentReference:'SECOND-LENDER-ASSESSMENT',mandateReference:'SECOND-LENDER-MANDATE',
+      assessedAt:new Date(Date.now()-60000).toISOString(),expiresAt:new Date(Date.now()+86400000).toISOString(),
+      decision:'APPROVED',checks:{identity:true,income:true,credit:true,affordability:true,mandate:true}};
+    const secondRaw=JSON.stringify(secondEvidence),secondTime=String(Math.floor(Date.now()/1000));
+    const secondSig=createHmac('sha256',process.env.LENDER_ASSESSMENT_WEBHOOK_SECRET).update(secondTime+'.'+secondRaw).digest('hex');
+    await http().post('/lender-ai/assessment').set('content-type','application/json').set('x-assessment-timestamp',secondTime)
+      .set('x-assessment-signature',secondSig).send(secondRaw).expect(201);
+    const secondRun=(await http().post('/lender/ai/process').set(headers[1]).send({}).expect(201)).body;
+    assert.ok(secondRun.outcomes.some(x=>x.applicationId===goalApp.id&&x.result==='OFFERED'),JSON.stringify(secondRun));
+    assert.equal((await db.select().from(aiSchema.applicationCandidateOffers).where(eq(aiSchema.applicationCandidateOffers.applicationId,goalApp.id))).length,2);
+    assert.equal((await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,goalApp.id)})).status,'OFFERS_AVAILABLE');
+
+  }
+  console.log('PASS: verified lender-policy automation chooses the goal-specific product, advances the first offer and safely retries without duplicates.');
  }finally{await app.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
 

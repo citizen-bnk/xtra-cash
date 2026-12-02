@@ -8,6 +8,9 @@ import {
 import { and, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { z } from "zod";
+import { LoanOperationsService } from "./loan-operations";
+import { CreditService } from "../consumer/credit.service";
+import { offerCapacity } from "../consumer/credit-engine";
 import { quoteLoan } from "@xtra/shared";
 import { InjectDb } from "../common/db.module";
 import { Db, DbOrTx } from "../db/client";
@@ -28,6 +31,7 @@ import {
   lenderAgentPolicies,
   lenderAssessments,
   lenderAgentRuns,
+  loanCompetitions,
   type DecisionConversation,
   type DecisionDraft,
   type AgentPolicy,
@@ -42,7 +46,13 @@ import { LenderAiModel } from "./lender-ai-model";
 import { decryptIdentity, encryptIdentity } from "../auth/identity-crypto";
 const hash = (x: unknown) =>
   createHash("sha256").update(JSON.stringify(x)).digest("hex");
-const reviewable = ["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED"];
+const reviewable = [
+  "SUBMITTED",
+  "REFERRED",
+  "UNDER_REVIEW",
+  "ACTION_REQUIRED",
+  "OFFERS_AVAILABLE",
+];
 const admin = (a: AuthUser) =>
   a.roles.some((r) => r === "ADMIN" || r === "SUPER_ADMIN");
 const blankPolicy: AgentPolicy = {
@@ -115,6 +125,8 @@ export class LenderAiService {
     private settlement: SettlementService,
     private model: LenderAiModel,
     private audit: AuditService,
+    private operations: LoanOperationsService,
+    private credit: CreditService,
   ) {}
   private async org(a: AuthUser, tx: DbOrTx = this.db) {
     const [l] = await tx
@@ -189,7 +201,8 @@ export class LenderAiService {
       .select()
       .from(lenderAssessments)
       .where(eq(lenderAssessments.applicationId, app.id));
-    const productPolicy=policy?.policy.offerId===app.offerId?policy:undefined;
+    const productPolicy =
+      policy?.policy.offerId === app.offerId ? policy : undefined;
     const defaults: DecisionDraft = {
       offerId: app.offerId ?? policy?.policy.offerId,
       legalReference: productPolicy?.policy.legalReference,
@@ -515,8 +528,8 @@ export class LenderAiService {
         const status =
           c.nextAction === "REQUEST_INFORMATION"
             ? "ACTION_REQUIRED"
-            : application.status === "OFFERED"
-              ? "OFFERED"
+            : ["OFFERED", "OFFERS_AVAILABLE"].includes(application.status)
+              ? application.status
               : "UNDER_REVIEW";
         await tx
           .update(applications)
@@ -620,7 +633,12 @@ export class LenderAiService {
     return {
       mode: setting?.mode ?? "MANUAL",
       version: setting?.version ?? 0,
-      policy: setting?.policy ?? blankPolicy,
+      policy: {
+        ...blankPolicy,
+        goal: "COMPETITIVE_PRICE",
+        productIds: [],
+        ...setting?.policy,
+      },
       offers,
       runs,
       automaticOffersEnabled: process.env.LENDER_AUTO_OFFERS_ENABLED === "true",
@@ -692,20 +710,29 @@ export class LenderAiService {
     const l = await this.org(a);
     const { version, mode, confirmed, ...policy } = input;
     if (mode !== "MANUAL") {
-      const [p] = await this.db
-        .select()
-        .from(loanOffers)
-        .where(
-          and(
-            eq(loanOffers.id, policy.offerId),
-            eq(loanOffers.lenderId, l.id),
-            eq(loanOffers.active, true),
-            eq(loanOffers.productType, "PERSONAL"),
-          ),
-        );
-      if (!p || policy.amountLimitCents > p.maxAmountPerUserCents)
+      const ids = [
+        ...new Set([policy.offerId, ...(policy.productIds ?? [])]),
+      ].filter(Boolean);
+      const products = ids.length
+        ? await this.db
+            .select()
+            .from(loanOffers)
+            .where(
+              and(
+                inArray(loanOffers.id, ids),
+                eq(loanOffers.lenderId, l.id),
+                eq(loanOffers.active, true),
+                eq(loanOffers.productType, "PERSONAL"),
+              ),
+            )
+        : [];
+      if (
+        !ids.length ||
+        products.length !== ids.length ||
+        products.some((p) => p.suspended || p.applicationId)
+      )
         throw new BadRequestException(
-          "Choose your own active product and a limit within its terms.",
+          "Choose your own active personal-loan products.",
         );
     }
     if (
@@ -784,12 +811,58 @@ export class LenderAiService {
       .select()
       .from(applications)
       .where(eq(applications.id, input.applicationId));
-    if (!app || app.lenderId !== input.lenderId) throw new NotFoundException();
-    if(app.offerId!==input.offerId)throw new BadRequestException('Assessment must refer to the assigned product.');
+    if (
+      !app ||
+      app.userId ===
+        (
+          await this.db
+            .select()
+            .from(lenderOrgs)
+            .where(eq(lenderOrgs.id, input.lenderId))
+        )[0]?.ownerUserId
+    )
+      throw new NotFoundException();
+    const [product] = await this.db
+      .select()
+      .from(loanOffers)
+      .where(
+        and(
+          eq(loanOffers.id, input.offerId),
+          eq(loanOffers.lenderId, input.lenderId),
+          eq(loanOffers.active, true),
+          eq(loanOffers.productType, "PERSONAL"),
+        ),
+      );
+    if (
+      !product ||
+      (app.lenderId && app.lenderId !== input.lenderId) ||
+      (app.offerId && app.offerId !== input.offerId)
+    )
+      throw new BadRequestException(
+        "Assessment must refer to an available lender product.",
+      );
+    if (!app.lenderId) {
+      const [competition] = await this.db
+        .select()
+        .from(loanCompetitions)
+        .where(
+          and(
+            eq(loanCompetitions.applicationId, app.id),
+            eq(loanCompetitions.status, "OPEN"),
+          ),
+        );
+      if (!competition) throw new NotFoundException();
+    }
     const [existing] = await this.db
       .select()
       .from(lenderAssessments)
-      .where(eq(lenderAssessments.applicationId, app.id));
+      .where(
+        and(
+          eq(lenderAssessments.applicationId, app.id),
+          eq(lenderAssessments.lenderId, input.lenderId),
+          eq(lenderAssessments.offerId, input.offerId),
+        ),
+      );
     if (existing) {
       if (existing.payloadHash !== hash(input))
         throw new ConflictException(
@@ -846,7 +919,7 @@ export class LenderAiService {
       .from(lenderAgentPolicies)
       .where(inArray(lenderAgentPolicies.mode, ["AUTO_ENGAGE", "AUTO_OFFER"]));
     const owned = a ? await this.org(a) : null;
-    const outcomes = [];
+    const outcomes: { applicationId: string; result: string }[] = [];
     for (const policy of policies
       .filter((p) => !owned || p.lenderId === owned.id)
       .slice(0, 20)) {
@@ -855,11 +928,19 @@ export class LenderAiService {
         .from(applications)
         .where(
           and(
-            eq(applications.lenderId, policy.lenderId),
-            inArray(applications.status, ["REFERRED", "UNDER_REVIEW"]),
+            inArray(
+              applications.status,
+              reviewable as (typeof applications.$inferSelect.status)[],
+            ),
+            sql`(${applications.lenderId} = ${policy.lenderId} OR (${applications.lenderId} IS NULL AND EXISTS
+            (SELECT 1 FROM loan_competitions c WHERE c.application_id=${applications.id} AND c.status='OPEN')))`,
           ),
         )
-        .orderBy(sql`coalesce((select max(r.created_at) from lender_agent_runs r where r.application_id=${applications.id} and r.step='CHECK'),timestamptz '1970-01-01') asc`,applications.createdAt)
+        .orderBy(
+          sql`coalesce((select max(r.created_at) from lender_agent_runs r where r.application_id=${applications.id}
+          and r.lender_id=${policy.lenderId} and r.step='CHECK'),timestamptz '1970-01-01') asc`,
+          applications.createdAt,
+        )
         .limit(20);
       for (const candidate of apps) {
         try {
@@ -889,18 +970,14 @@ export class LenderAiService {
               .from(applications)
               .where(eq(applications.id, candidate.id))
               .for("update");
-            if (!app || !["REFERRED", "UNDER_REVIEW"].includes(app.status))
+            if (
+              !app ||
+              !reviewable.includes(app.status) ||
+              app.userId === owner.id ||
+              (app.lenderId && app.lenderId !== l.id)
+            )
               return "ALREADY_REVIEWED";
-            const [engaged] = await tx
-              .select()
-              .from(lenderAgentRuns)
-              .where(
-                and(
-                  eq(lenderAgentRuns.applicationId, app.id),
-                  eq(lenderAgentRuns.step, "ENGAGE"),
-                ),
-              );
-            const [humanReview] = await tx
+            const [human] = await tx
               .select()
               .from(lenderAgentRuns)
               .where(
@@ -910,50 +987,121 @@ export class LenderAiService {
                   eq(lenderAgentRuns.result, "OPEN"),
                 ),
               );
-            if (humanReview) return "HUMAN_REVIEW_REQUESTED";
+            if (human) return "HUMAN_REVIEW_REQUESTED";
+            const [engaged] = await tx
+              .select()
+              .from(lenderAgentRuns)
+              .where(
+                and(
+                  eq(lenderAgentRuns.applicationId, app.id),
+                  eq(lenderAgentRuns.lenderId, l.id),
+                  eq(lenderAgentRuns.step, "ENGAGE"),
+                ),
+              );
             if (!engaged) {
+              const status =
+                app.status === "OFFERS_AVAILABLE" ? app.status : "UNDER_REVIEW";
               await tx
                 .update(applications)
-                .set({
-                  status: "UNDER_REVIEW",
-                  reviewNotes:
-                    "Your selected lender has acknowledged your application. You can request a human review at any time.",
-                })
+                .set({ status })
                 .where(eq(applications.id, app.id));
-              await tx.insert(applicationEvents).values({
-                applicationId: app.id,
-                status: "UNDER_REVIEW",
-                message:
-                  "Your lender’s XTRA-Lender-AI workflow has started the review. No lending offer or payment has been authorised yet.",
-              });
-              await tx.insert(lenderAgentRuns).values({
-                applicationId: app.id,
-                lenderId: l.id,
-                policyVersion: p.version,
-                step: "ENGAGE",
-                result: "ACKNOWLEDGED",
-              });
+              await tx
+                .insert(applicationEvents)
+                .values({
+                  applicationId: app.id,
+                  actorId: owner.id,
+                  status,
+                  message:
+                    "A lender's automated workflow started reviewing your application.",
+                });
+              await tx
+                .insert(lenderAgentRuns)
+                .values({
+                  applicationId: app.id,
+                  lenderId: l.id,
+                  policyVersion: p.version,
+                  step: "ENGAGE",
+                  result: "ACKNOWLEDGED",
+                });
             }
             if (p.mode !== "AUTO_OFFER") return "ENGAGED";
             if (process.env.LENDER_AUTO_OFFERS_ENABLED !== "true")
               return "AWAITING_AUTOMATION_ACTIVATION";
-            const [assessment] = await tx
-              .select()
-              .from(lenderAssessments)
-              .where(eq(lenderAssessments.applicationId, app.id));
-            if (
-              !assessment ||
-              assessment.decision !== "APPROVED" ||
-              assessment.expiresAt.getTime() <= Date.now() ||
-              !Object.values(assessment.checks).every(Boolean)
-            )
-              return "AWAITING_VERIFIED_LENDER_DECISION";
-            if (
-              assessment.lenderId !== l.id ||
-              assessment.offerId !== p.policy.offerId ||
-              app.amountCents > p.policy.amountLimitCents
-            )
+            if (app.amountCents > p.policy.amountLimitCents)
               return "OUTSIDE_POLICY";
+            const ids = [
+              ...new Set([p.policy.offerId, ...(p.policy.productIds ?? [])]),
+            ].filter(Boolean);
+            const assessed = await tx
+              .select({ assessment: lenderAssessments, product: loanOffers })
+              .from(lenderAssessments)
+              .innerJoin(
+                loanOffers,
+                eq(loanOffers.id, lenderAssessments.offerId),
+              )
+              .where(
+                and(
+                  eq(lenderAssessments.applicationId, app.id),
+                  eq(lenderAssessments.lenderId, l.id),
+                  inArray(loanOffers.id, ids),
+                  eq(loanOffers.lenderId, l.id),
+                  eq(loanOffers.active, true),
+                  eq(loanOffers.productType, "PERSONAL"),
+                ),
+              );
+            const context = await this.credit.context(
+              app.userId,
+              tx,
+              "PERSONAL",
+              app,
+            );
+            const valid = assessed.filter(({ assessment, product }) => {
+              const match = context.eligible.find(
+                (x) => x.offerId === product.id,
+              );
+              return (
+                assessment.decision === "APPROVED" &&
+                assessment.expiresAt.getTime() > Date.now() &&
+                Object.values(assessment.checks).every(Boolean) &&
+                !product.suspended &&
+                (!app.offerId || app.offerId === product.id) &&
+                (!product.applicationId || product.applicationId === app.id) &&
+                product.termMonths === app.termMonths &&
+                !!match &&
+                app.amountCents >= product.minAmountCents &&
+                app.amountCents <= offerCapacity(match, context.affordableCents)
+              );
+            });
+            if (!valid.length) return "AWAITING_VERIFIED_LENDER_DECISION";
+            const goal = p.policy.goal ?? "COMPETITIVE_PRICE";
+            valid.sort((a, b) => {
+              const aq = quoteLoan(app.amountCents, a.product),
+                bq = quoteLoan(app.amountCents, b.product);
+              const score =
+                goal === "MAXIMISE_RETURN"
+                  ? bq.costOfCreditCents - aq.costOfCreditCents
+                  : goal === "LOWEST_RATE"
+                    ? a.product.monthlyInterestRateBps -
+                      b.product.monthlyInterestRateBps
+                    : aq.totalRepayableCents - bq.totalRepayableCents;
+              return (
+                score ||
+                aq.totalRepayableCents - bq.totalRepayableCents ||
+                a.product.id.localeCompare(b.product.id)
+              );
+            });
+            const { assessment, product } = valid[0];
+            const [already] = await tx
+              .select()
+              .from(lenderAgentRuns)
+              .where(
+                and(
+                  eq(lenderAgentRuns.applicationId, app.id),
+                  eq(lenderAgentRuns.lenderId, l.id),
+                  eq(lenderAgentRuns.step, "OFFER"),
+                ),
+              );
+            if (already) return "OFFER_ALREADY_SENT";
             const [today] = await tx
               .select({ n: count() })
               .from(lenderAgentRuns)
@@ -968,55 +1116,35 @@ export class LenderAiService {
                 ),
               );
             if (today.n >= p.policy.dailyOfferLimit) return "DAILY_LIMIT";
-            const outstanding = await tx
-              .select({ principal: agreements.terms })
-              .from(agreements)
-              .where(
-                and(
-                  eq(agreements.lenderId, l.id),
-                  inArray(agreements.status, ["OFFERED", "ACCEPTED"]),
-                  gte(agreements.expiresAt, new Date()),
-                ),
-              );
-            if (
-              l.availableCents <
-              app.amountCents +
-                outstanding.reduce((n, x) => n + x.principal.principalCents, 0)
-            )
-              return "LENDER_CAPACITY";
-            const actor: AuthUser = {
-              id: owner.id,
-              email: owner.email,
-              roles: owner.roles,
-            };
-            const expiresAt = new Date(
-              Math.min(
-                Date.now() + p.policy.expiryHours * 3600000,
-                assessment.expiresAt.getTime(),
-              ),
-            ).toISOString();
-            await this.settlement.approve(
-              actor,
+            await this.operations.offer(
+              { id: owner.id, email: owner.email, roles: owner.roles },
               app.id,
               {
-                offerId: assessment.offerId,
+                offerId: product.id,
                 assessmentReference: assessment.assessmentReference,
                 mandateReference: assessment.mandateReference,
                 assessedAt: assessment.assessedAt.toISOString(),
-                expiresAt,
+                expiresAt: new Date(
+                  Math.min(
+                    Date.now() + p.policy.expiryHours * 3600000,
+                    assessment.expiresAt.getTime(),
+                  ),
+                ).toISOString(),
                 legalReference: p.policy.legalReference,
                 agreementTerms: p.policy.agreementTerms,
                 responsibleLendingConfirmed: true,
               },
               tx,
             );
-            await tx.insert(lenderAgentRuns).values({
-              applicationId: app.id,
-              lenderId: l.id,
-              policyVersion: p.version,
-              step: "OFFER",
-              result: "VERIFIED_LENDER_DECISION_EXECUTED",
-            });
+            await tx
+              .insert(lenderAgentRuns)
+              .values({
+                applicationId: app.id,
+                lenderId: l.id,
+                policyVersion: p.version,
+                step: "OFFER",
+                result: "VERIFIED_LENDER_DECISION_EXECUTED",
+              });
             await this.audit.log(
               null,
               "lender_ai.delegated_offer_created",
@@ -1027,12 +1155,35 @@ export class LenderAiService {
                 policyVersion: p.version,
                 authorisedBy: p.authorisedBy,
                 assessmentEventId: assessment.eventId,
+                goal,
+                offerId: product.id,
+                consideredProducts: valid.map((v) => v.product.id),
               },
               tx,
             );
             return "OFFERED";
           });
-          await this.db.insert(lenderAgentRuns).values({applicationId:candidate.id,lenderId:policy.lenderId,policyVersion:policy.version,step:'CHECK',result}).onConflictDoUpdate({target:[lenderAgentRuns.applicationId,lenderAgentRuns.step],set:{result,policyVersion:policy.version,createdAt:new Date()}});
+          await this.db
+            .insert(lenderAgentRuns)
+            .values({
+              applicationId: candidate.id,
+              lenderId: policy.lenderId,
+              policyVersion: policy.version,
+              step: "CHECK",
+              result,
+            })
+            .onConflictDoUpdate({
+              target: [
+                lenderAgentRuns.applicationId,
+                lenderAgentRuns.lenderId,
+                lenderAgentRuns.step,
+              ],
+              set: {
+                result,
+                policyVersion: policy.version,
+                createdAt: new Date(),
+              },
+            });
           outcomes.push({ applicationId: candidate.id, result });
         } catch {
           outcomes.push({

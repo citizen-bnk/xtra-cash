@@ -1,8 +1,9 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, count, desc, eq, inArray, lt, ne, SQL, sql } from 'drizzle-orm';
 import { InjectDb } from '../common/db.module';
 import { Db } from '../db/client';
 import { cardTransactions, installments, lenderOrgs, loanOffers, loans, repayments, users } from '../db/schema';
+import { agreements, applicationEvents } from '../personal-loans/settlement.schema';
 import { Accounts, LedgerService } from '../common/ledger.service';
 import { SettingsService } from '../common/settings.service';
 import { PAYMENT_GATEWAY } from '../integrations/integrations.module';
@@ -114,12 +115,21 @@ export class LoansService {
   }
 
   /** Repays a loan from the consumer's wallet, oldest installment first. */
-  async repay(userId: string, loanId: string, requestedCents: number, method = 'WALLET') {
+  async repay(userId: string, loanId: string, requestedCents: number, method = 'WALLET', idempotencyKey?: string) {
+    if (!Number.isSafeInteger(requestedCents) || requestedCents < 1) throw new BadRequestException('Enter a valid repayment amount.');
     const s = await this.settings.get();
     await this.db.transaction(async (tx) => {
       const [user] = await tx.select().from(users).where(eq(users.id, userId)).for('update');
       const [loan] = await tx.select().from(loans).where(and(eq(loans.id, loanId), eq(loans.userId, userId))).for('update');
       if (!loan) throw new NotFoundException('Loan not found');
+      if (!user || user.status !== 'ACTIVE') throw new ForbiddenException('An active account is required.');
+      if (idempotencyKey) {
+        const [existing] = await tx.select().from(repayments).where(and(eq(repayments.loanId, loanId), eq(repayments.idempotencyKey, idempotencyKey)));
+        if (existing) {
+          if (existing.requestedCents !== requestedCents) throw new ConflictException('This payment reference was used for a different amount.');
+          return;
+        }
+      }
       if (loan.status === 'SETTLED') throw new BadRequestException('This loan is already settled');
       const amount = Math.min(requestedCents, loan.outstandingCents);
       if (user.walletBalanceCents < amount) {
@@ -163,8 +173,17 @@ export class LoansService {
       await tx.update(lenderOrgs).set({ availableCents: sql`${lenderOrgs.availableCents} + ${lenderShare}` }).where(eq(lenderOrgs.id, loan.lenderId));
       const [r] = await tx
         .insert(repayments)
-        .values({ loanId, amountCents: amount, lenderShareCents: lenderShare, platformShareCents: platformShare, method })
+        .values({ loanId, amountCents: amount, lenderShareCents: lenderShare, platformShareCents: platformShare, method, idempotencyKey, requestedCents })
         .returning({ id: repayments.id });
+      const [agreement] = await tx.select().from(agreements).where(eq(agreements.loanId, loanId));
+      if (agreement) {
+        await tx.insert(applicationEvents).values({
+          applicationId: agreement.applicationId,
+          actorId: userId,
+          status: 'DISBURSED',
+          message: outstanding <= 0 ? 'Loan repaid in full from the wallet.' : 'A wallet repayment was received and applied to the loan.',
+        });
+      }
       await this.ledger.post(tx, { type: 'loan_repayment', refType: 'repayment', refId: r.id }, [
         { account: Accounts.consumerWallet(userId), amountCents: amount },
         { account: Accounts.lenderFunds(loan.lenderId), amountCents: -lenderShare },

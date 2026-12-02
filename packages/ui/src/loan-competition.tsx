@@ -269,16 +269,16 @@ export function LoanJourney({
     { label: "Funds to wallet", icon: WalletCards },
     { label: "Manage & repay", icon: CheckCircle2 },
   ];
-  const index = ["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED"].includes(status)
+  const index = status === "OFFERS_AVAILABLE" ? 2 : ["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED"].includes(status)
     ? 1
     : status === "OFFERED" ? 2
       : status === "ACCEPTED" ? 3
         : status === "FUNDING_PENDING" ? 4
           : status === "DISBURSED" ? 5 : 0;
-  const complete = status === "DISBURSED" ? 6 : status === "FUNDING_PENDING" ? 3 : status === "ACCEPTED" ? 2 : status === "OFFERED" ? 1 : 0;
+  const complete = status === "DISBURSED" ? 6 : status === "FUNDING_PENDING" ? 3 : status === "ACCEPTED" ? 2 : ["OFFERED","OFFERS_AVAILABLE"].includes(status) ? 1 : 0;
   const currentStep = steps[index];
   const StepIcon = currentStep.icon;
-  const message = status === "OFFERED"
+  const message = status === "OFFERED" || status === "OFFERS_AVAILABLE"
     ? "Your lender has sent an offer. Compare the full costs and repayment schedule, then accept only if you agree."
     : status === "ACCEPTED"
       ? "Your agreement is accepted. After the lender sends the funds, XTRA-CASH admin confirms the transfer and credits your wallet."

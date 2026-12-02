@@ -268,7 +268,7 @@ export const personalLoanApplications = pgTable('personal_loan_applications', {
   amountCents: integer('amount_cents').notNull(), termMonths: integer('term_months').notNull(),
   purpose: text('purpose').notNull(), monthlyIncomeCents: integer('monthly_income_cents').notNull(),
   monthlyExpensesCents: integer('monthly_expenses_cents').notNull(),
-  status: text('status').$type<'SUBMITTED' | 'REFERRED' | 'UNDER_REVIEW' | 'ACTION_REQUIRED' | 'OFFERED' | 'ACCEPTED' | 'FUNDING_PENDING' | 'DISBURSED' | 'FUNDING_FAILED' | 'DECLINED' | 'CANCELLED'>().notNull().default('SUBMITTED'),
+  status: text('status').$type<'SUBMITTED' | 'REFERRED' | 'UNDER_REVIEW' | 'ACTION_REQUIRED' | 'OFFERS_AVAILABLE' | 'OFFERED' | 'ACCEPTED' | 'FUNDING_PENDING' | 'DISBURSED' | 'FUNDING_FAILED' | 'DECLINED' | 'CANCELLED'>().notNull().default('SUBMITTED'),
   reviewNotes: text('review_notes'), reviewedAt: ts('reviewed_at'),
   lenderId: text('lender_id').references(() => lenderOrgs.id), offerId: text('offer_id').references(() => loanOffers.id),
   vaultSnapshot: jsonb('vault_snapshot').$type<Record<string, unknown>>(),
@@ -360,6 +360,8 @@ export const installments = pgTable(
 );
 
 export const repayments = pgTable('repayments', {
+  idempotencyKey: text('idempotency_key'),
+  requestedCents: integer('requested_cents'),
   id: id(),
   loanId: text('loan_id').notNull().references(() => loans.id),
   amountCents: integer('amount_cents').notNull(),
@@ -367,7 +369,7 @@ export const repayments = pgTable('repayments', {
   platformShareCents: integer('platform_share_cents').notNull(),
   method: text('method').notNull(),
   createdAt: createdAt(),
-});
+}, t => [uniqueIndex('repayment_loan_request').on(t.loanId,t.idempotencyKey)]);
 
 // ---------------------------------------------------------------- affiliates
 export const affiliateProfiles = pgTable('affiliate_profiles', {

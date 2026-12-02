@@ -304,7 +304,7 @@ export function DecisionAiWorkspace({
               "SUBMITTED",
               "REFERRED",
               "UNDER_REVIEW",
-              "ACTION_REQUIRED",
+              "ACTION_REQUIRED", "OFFERS_AVAILABLE",
             ].includes(d.applicationStatus) &&
               !(
                 d.applicationStatus === "OFFERED" &&
@@ -321,6 +321,8 @@ export function DecisionAiWorkspace({
 }
 type Policy = {
   offerId: string;
+  productIds?: string[];
+  goal?: "COMPETITIVE_PRICE" | "MAXIMISE_RETURN" | "LOWEST_RATE";
   amountLimitCents: number;
   dailyOfferLimit: number;
   expiryHours: number;
@@ -455,6 +457,19 @@ export function LenderAiSettingsView() {
             ))}
           </Select>
         </Field>
+        <Field label="Lender goal">
+          <Select value={d.policy.goal ?? "COMPETITIVE_PRICE"} onChange={e => policy({goal:e.target.value as Policy["goal"]})}>
+            <option value="COMPETITIVE_PRICE">Win on price · lowest total customer cost</option>
+            <option value="MAXIMISE_RETURN">Maximise contractual return within approved terms</option>
+            <option value="LOWEST_RATE">Lead with the lowest interest rate</option>
+          </Select>
+        </Field>
+        <fieldset className="space-y-2"><legend className="text-sm font-semibold">Additional approved products to compare</legend>
+          {d.offers.filter(o => o.id !== d.policy.offerId).map(o => <label key={o.id} className="flex min-h-11 items-center gap-3 rounded-xl border px-3 text-sm">
+            <input type="checkbox" checked={(d.policy.productIds ?? []).includes(o.id)} onChange={e => policy({productIds:e.target.checked ? [...(d.policy.productIds ?? []),o.id] : (d.policy.productIds ?? []).filter(id=>id!==o.id)})} />{o.name}
+          </label>)}
+          <p className="text-xs text-muted">The workflow compares approved products with current verified assessments for this application. It sends the best eligible offer for your goal. The applicant chooses which lender offer to accept.</p>
+        </fieldset>
         <Field label="Maximum offer amount">
           <MoneyInput
             cents={d.policy.amountLimitCents}

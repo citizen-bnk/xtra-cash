@@ -6,6 +6,7 @@ import {
   jsonb,
   timestamp,
   uniqueIndex,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { users, lenderOrgs, personalLoanApplications, loanOffers } from "../db/schema";
 const time = (name: string) =>
@@ -84,6 +85,8 @@ export interface DecisionDraft {
 }
 export interface AgentPolicy {
   offerId: string;
+  productIds?: string[];
+  goal?: "COMPETITIVE_PRICE" | "MAXIMISE_RETURN" | "LOWEST_RATE";
   amountLimitCents: number;
   dailyOfferLimit: number;
   expiryHours: number;
@@ -130,7 +133,7 @@ export const lenderAgentPolicies = pgTable("lender_agent_policies", {
 });
 export const lenderAssessments = pgTable("lender_verified_assessments", {
   applicationId: text("application_id")
-    .primaryKey()
+    .notNull()
     .references(() => personalLoanApplications.id),
   lenderId: text("lender_id")
     .notNull()
@@ -153,7 +156,7 @@ export const lenderAssessments = pgTable("lender_verified_assessments", {
       mandate: boolean;
     }>(),
   createdAt: time("created_at").notNull().defaultNow(),
-});
+}, t => [primaryKey({columns:[t.applicationId,t.lenderId,t.offerId]})]);
 export const lenderAgentRuns = pgTable(
   "lender_agent_runs",
   {
@@ -171,7 +174,7 @@ export const lenderAgentRuns = pgTable(
     result: text("result").notNull(),
     createdAt: time("created_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("lender_agent_run_step").on(t.applicationId, t.step)],
+  (t) => [uniqueIndex("lender_agent_run_step").on(t.applicationId, t.lenderId, t.step)],
 );
 export const workAssistantPreferences = pgTable("work_assistant_preferences", {
   userId: text("user_id")

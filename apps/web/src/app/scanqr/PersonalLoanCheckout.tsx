@@ -28,7 +28,7 @@ export default function PersonalLoanCheckout({ tableToken, shortfall, onClose }:
   const offer = data.data?.offers.find(item => item.id === selected);
   const applications = useApi(c => applicationId ? c.consumer.personalApplications() : Promise.resolve(undefined), [applicationId]);
   const application = applications.data?.find(item => item.id === applicationId);
-  const awaitingLenders = application && ['SUBMITTED', 'REFERRED', 'UNDER_REVIEW', 'ACTION_REQUIRED'].includes(application.status);
+  const awaitingLenders = application && ['SUBMITTED', 'REFERRED', 'UNDER_REVIEW', 'ACTION_REQUIRED', 'OFFERS_AVAILABLE'].includes(application.status);
   useEffect(() => {
     try { setSelected(sessionStorage.getItem(storageKey + '.offer') || ''); setApplicationId(sessionStorage.getItem(storageKey + '.application') || ''); } catch { /* Optional session memory. */ }
   }, [storageKey]);

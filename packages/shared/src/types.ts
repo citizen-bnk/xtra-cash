@@ -126,7 +126,7 @@ export interface PersonalLoanMatch {
 }
 export interface PersonalLoanApplication extends PersonalLoanInput {
   accessMode?: 'SELECTED_LENDER' | 'SHARED_VIEW' | 'OPEN_POOL';
-  id: string; userId: string; status: 'SUBMITTED' | 'REFERRED' | 'UNDER_REVIEW' | 'ACTION_REQUIRED' | 'OFFERED' | 'ACCEPTED' | 'FUNDING_PENDING' | 'DISBURSED' | 'FUNDING_FAILED' | 'DECLINED' | 'CANCELLED'; createdAt: string;
+  id: string; userId: string; status: 'SUBMITTED' | 'REFERRED' | 'UNDER_REVIEW' | 'ACTION_REQUIRED' | 'OFFERS_AVAILABLE' | 'OFFERED' | 'ACCEPTED' | 'FUNDING_PENDING' | 'DISBURSED' | 'FUNDING_FAILED' | 'DECLINED' | 'CANCELLED'; createdAt: string;
   reviewNotes?: string | null;
   lenderId: string | null; firstName?: string; lastName?: string;
 }
