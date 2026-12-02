@@ -29,3 +29,8 @@ export class PurchaseDto {
 export class AmountDto {
   @IsInt() @Min(100) @Max(MAX_TX) amountCents: number;
 }
+
+export class RepayDto {
+  @IsInt() @Min(1) @Max(MAX_TX) amountCents: number;
+  @IsOptional() @IsString() @MinLength(8) @MaxLength(100) idempotencyKey?: string;
+}

@@ -115,7 +115,7 @@ export class SettlementService {
         .select()
         .from(lenderOrgs)
         .where(eq(lenderOrgs.ownerUserId, a.id));
-      const openForOffer = !app.lenderId && ["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED"].includes(app.status);
+      const openForOffer = !app.lenderId && ["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED", "OFFERS_AVAILABLE"].includes(app.status);
       if (!l || l.accreditationStatus !== "ACCREDITED" || (!openForOffer && l.id !== app.lenderId))
         throw new NotFoundException();
     }
@@ -220,7 +220,7 @@ export class SettlementService {
       const app = await this.app(a, id, tx, true);
       if (app.userId === a.id) throw new ForbiddenException();
       if (
-        !["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED"].includes(
+        !["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED", "OFFERS_AVAILABLE"].includes(
           app.status,
         )
       )
@@ -281,7 +281,7 @@ export class SettlementService {
           "You cannot approve your own application.",
         );
       if (
-        !["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED"].includes(
+        !["SUBMITTED", "REFERRED", "UNDER_REVIEW", "ACTION_REQUIRED", "OFFERS_AVAILABLE"].includes(
           app.status,
         )
       )
@@ -491,7 +491,7 @@ export class SettlementService {
           "SUBMITTED",
           "REFERRED",
           "UNDER_REVIEW",
-          "ACTION_REQUIRED",
+          "ACTION_REQUIRED", "OFFERS_AVAILABLE",
           "OFFERED",
           "ACCEPTED",
         ].includes(app.status)

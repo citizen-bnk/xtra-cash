@@ -62,7 +62,7 @@ export class VaultService {
     const [org] = await this.db.select().from(lenderOrgs).where(and(eq(lenderOrgs.ownerUserId, actor.id), eq(lenderOrgs.accreditationStatus, 'ACCREDITED')));
     if (!app || !org) throw new NotFoundException();
     const [grant] = await this.db.select().from(applicationLenderAccess).where(and(eq(applicationLenderAccess.applicationId, applicationId), eq(applicationLenderAccess.lenderId, org.id), eq(applicationLenderAccess.active, 1)));
-    const open = ['SUBMITTED', 'REFERRED', 'UNDER_REVIEW', 'ACTION_REQUIRED'].includes(app.status);
+    const open = ['SUBMITTED', 'REFERRED', 'UNDER_REVIEW', 'ACTION_REQUIRED', 'OFFERS_AVAILABLE'].includes(app.status);
     if (app.lenderId !== org.id && !grant && !open) throw new NotFoundException();
     return { app, org };
   }
@@ -98,7 +98,7 @@ export class VaultService {
     const app = await this.db.query.personalLoanApplications.findFirst({ where: eq(personalLoanApplications.id, applicationId) });
     const admin = actor.roles.some(r => r === 'ADMIN' || r === 'SUPER_ADMIN');
     if (!app || (app.userId !== actor.id && !admin)) throw new NotFoundException();
-    if (!['SUBMITTED', 'REFERRED', 'UNDER_REVIEW', 'ACTION_REQUIRED'].includes(app.status)) throw new BadRequestException('Documents can only be added while the application is under review.');
+    if (!['SUBMITTED', 'REFERRED', 'UNDER_REVIEW', 'ACTION_REQUIRED', 'OFFERS_AVAILABLE'].includes(app.status)) throw new BadRequestException('Documents can only be added while the application is under review.');
     return app;
   }
 

@@ -35,7 +35,7 @@ const reviewStates = [
   "SUBMITTED",
   "REFERRED",
   "UNDER_REVIEW",
-  "ACTION_REQUIRED",
+  "ACTION_REQUIRED", "OFFERS_AVAILABLE",
 ];
 export function PersonalSettlementView({
   applicationId,
@@ -389,7 +389,7 @@ export function PersonalSettlementView({
           "SUBMITTED",
           "REFERRED",
           "UNDER_REVIEW",
-          "ACTION_REQUIRED",
+          "ACTION_REQUIRED", "OFFERS_AVAILABLE",
           "OFFERED",
           "ACCEPTED",
         ].includes(d.application.status) && (

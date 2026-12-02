@@ -18,6 +18,8 @@ export const lenderPolicyInput = z
     version: z.number().int().min(0),
     mode: z.enum(["MANUAL", "AUTO_ENGAGE", "AUTO_OFFER"]),
     offerId: z.string().max(100),
+    productIds: z.array(z.string().min(1).max(100)).max(20).optional(),
+    goal: z.enum(["COMPETITIVE_PRICE", "MAXIMISE_RETURN", "LOWEST_RATE"]).optional(),
     amountLimitCents: z.number().int().min(50000).max(10000000),
     dailyOfferLimit: z.number().int().min(1).max(100),
     expiryHours: z.number().int().min(1).max(72),

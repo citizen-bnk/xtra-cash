@@ -13,7 +13,7 @@ import { CardsService } from './cards.service';
 import { AuthorizationService } from './authorization.service';
 import { LoansService } from './loans.service';
 import { AuditService } from '../common/audit.service';
-import { AmountDto, KycDto, PurchaseDto, QuoteDto } from './consumer.dto';
+import { AmountDto, RepayDto, KycDto, PurchaseDto, QuoteDto } from './consumer.dto';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { and, sql } from 'drizzle-orm';
 
@@ -154,8 +154,8 @@ export class ConsumerController {
 
   @HttpCode(200)
   @Post('loans/:id/repay')
-  repay(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: AmountDto) {
-    return this.loans.repay(u.id, id, dto.amountCents);
+  repay(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: RepayDto) {
+    return this.loans.repay(u.id, id, dto.amountCents, 'WALLET', dto.idempotencyKey);
   }
 
   @HttpCode(200)

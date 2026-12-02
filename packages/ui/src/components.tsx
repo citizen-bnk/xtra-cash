@@ -134,6 +134,7 @@ const STATUS_TONES: Record<string, Tone> = {
   PENDING: 'amber',
   SUBMITTED: 'amber',
   UNDER_REVIEW: 'amber',
+  OFFERS_AVAILABLE: 'green',
   REQUESTED: 'amber',
   DUE: 'gray',
   UPLOADED: 'gray',

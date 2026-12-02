@@ -248,7 +248,7 @@ export class XtraClient {
     transactions: (page = 1) => this.request<Paginated<Transaction>>('GET', '/me/transactions', undefined, { page }),
     loans: () => this.request<Loan[]>('GET', '/me/loans'),
     loan: (id: string) => this.request<Loan>('GET', `/me/loans/${id}`),
-    repay: (id: string, amountCents: number) => this.request<Loan>('POST', `/me/loans/${id}/repay`, { amountCents }),
+    repay: (id: string, amountCents: number, idempotencyKey?: string) => this.request<Loan>('POST', `/me/loans/${id}/repay`, { amountCents, idempotencyKey }),
     topUp: (amountCents: number) => this.request<{ walletBalanceCents: number }>('POST', '/me/wallet/topup', { amountCents }),
   };
 

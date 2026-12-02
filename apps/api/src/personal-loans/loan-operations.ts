@@ -53,7 +53,7 @@ const openStates: (typeof applications.$inferSelect.status)[] = [
   "SUBMITTED",
   "REFERRED",
   "UNDER_REVIEW",
-  "ACTION_REQUIRED",
+  "ACTION_REQUIRED", "OFFERS_AVAILABLE",
 ];
 const office = (a: AuthUser) =>
   a.roles.some((r) => r === "ADMIN" || r === "SUPER_ADMIN");
@@ -376,16 +376,17 @@ export class LoanOperationsService {
     });
   }
 
-  async offer(a: AuthUser, id: string, input: z.infer<typeof approveInput>) {
-    return this.db.transaction(async (tx) => {
+  async offer(a: AuthUser, id: string, input: z.infer<typeof approveInput>, existingTx?: DbOrTx) {
+    const perform = async (tx: DbOrTx) => {
       const [app] = await tx
         .select()
         .from(applications)
         .where(eq(applications.id, id))
         .for("update");
       if (!app) throw new NotFoundException();
-      await this.visible(id, tx);
       const org = await this.org(a, tx);
+      if (!app.lenderId) await this.visible(id, tx);
+      else if (app.lenderId !== org.id) throw new NotFoundException();
       if (app.userId === a.id) throw new NotFoundException();
       const [template] = await tx
         .select()
@@ -437,7 +438,8 @@ export class LoanOperationsService {
           );
       }
       return this.recordOffer(tx, a, app, product, { ...input, applicationOnly: undefined, offerId: product.id });
-    });
+    };
+    return existingTx ? perform(existingTx) : this.db.transaction(perform);
   }
 
   private async recordOffer(
@@ -447,6 +449,7 @@ export class LoanOperationsService {
     product: typeof loanOffers.$inferSelect,
     decisionPayload: z.infer<typeof approveInput>,
   ) {
+    if (!openStates.includes(app.status)) throw new ConflictException("This application is no longer accepting offers.");
     const quote = quoteLoan(app.amountCents, product);
     const [previous] = await tx.select().from(applicationCandidateOffers).where(and(
       eq(applicationCandidateOffers.applicationId, app.id),
@@ -464,8 +467,9 @@ export class LoanOperationsService {
       totalRepayableCents: quote.totalRepayableCents,
       costOfCreditCents: quote.costOfCreditCents,
     }).returning();
+    await tx.update(applications).set({ status: "OFFERS_AVAILABLE", reviewedAt: new Date() }).where(eq(applications.id, app.id));
     await tx.insert(applicationEvents).values({
-      applicationId: app.id, actorId: actor.id, status: app.status,
+      applicationId: app.id, actorId: actor.id, status: "OFFERS_AVAILABLE",
       message: previous ? 'A lender updated its offer.' : 'A lender sent an offer.',
     });
     await this.audit.log(actor, 'personal_loan.candidate_offer_submitted', 'personal_loan_application', app.id,
@@ -740,7 +744,7 @@ export class LoanOperationsService {
       SELECT g.id,g.status,g.signer_id=${a.id} AS signer FROM personal_guarantees g
       JOIN personal_loan_applications a ON a.id=g.application_id
       WHERE (g.signer_id=${a.id} AND g.status='READY' AND g.expires_at>now()
-        AND a.status IN ('SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED'))
+        AND a.status IN ('SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED','OFFERS_AVAILABLE'))
         OR (g.applicant_id=${a.id} AND g.status IN ('SIGNED','DECLINED'))
       ORDER BY g.created_at LIMIT 20
     `);
@@ -875,7 +879,7 @@ export class LoanOperationsService {
     const [assessment] = await this.db
       .select()
       .from(lenderAssessments)
-      .where(eq(lenderAssessments.applicationId, id));
+      .where(and(eq(lenderAssessments.applicationId, id), lenderId ? eq(lenderAssessments.lenderId,lenderId) : undefined));
     const [policy] = lenderId
       ? await this.db
           .select()
