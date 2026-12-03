@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { SignatureInput } from './signature-input';
 import { BadgeCheck } from "lucide-react";
-import { CandidateOffers, LoanJourney } from "./loan-competition";
+import { CandidateOffers, LoanJourney, LoanConversations } from "./loan-competition";
 import { RequestGuarantee } from './personal-guarantees';
 import {
   formatZAR,
@@ -47,7 +47,7 @@ export function PersonalSettlementView({
   officeView?: boolean;
 }) {
   const { client, me } = useAuth();
-  const [panel, setPanel] = useState<null | 'details' | 'documents' | 'activity' | 'journey' | 'guarantee'>(null);
+  const [panel, setPanel] = useState<null | 'details' | 'documents' | 'activity' | 'journey' | 'guarantee' | 'messages'>(null);
   const [intervening, setIntervening] = useState(false);
   const [paymentNote, setPaymentNote] = useState('');
   const [paymentConfirmed, setPaymentConfirmed] = useState(false);
@@ -174,6 +174,7 @@ export function PersonalSettlementView({
         title={isOffice ? "Loan progress and intervention" : reviewer ? "Loan request" : "Your loan application"}
         subtitle={`${formatZAR(d.application.amountCents)} · ${d.application.termMonths} months · ${d.application.purpose}`}
         actions={reviewer ? <div className="flex flex-wrap items-center gap-2">{canReview && reviewStates.includes(d.application.status) && <Button size="sm" onClick={() => { setOfferSent(false); setDecisionOpen(true); }}>Make an offer</Button>}<RecordActions actions={[
+          { label: 'Loan messages', onSelect: () => setPanel('messages') },
           { label: 'Refresh application', onSelect: data.reload },
           ...(isOffice ? [{ label: intervening ? 'Exit lender controls' : 'Open lender controls', onSelect: () => setIntervening(!intervening) }] : []),
           ...(isOffice && reviewStates.includes(d.application.status) ? [{ label: 'Amend application', onSelect: () => { setEditAmount((d.application.amountCents / 100).toFixed(2)); setEditTerm(String(d.application.termMonths)); setEditPurpose(d.application.purpose); setEditIncome((d.application.monthlyIncomeCents / 100).toFixed(2)); setEditExpenses((d.application.monthlyExpensesCents / 100).toFixed(2)); setEditOpen(true); } }] : []),
@@ -189,10 +190,12 @@ export function PersonalSettlementView({
           { label: 'View activity and tracking', onSelect: () => { setPanel('activity'); void data.reload(); } },
           { label: 'View loan journey', onSelect: () => setPanel('journey') },
           ...(!ag && reviewStates.includes(d.application.status) ? [{ label: 'Request a guarantee', onSelect: () => setPanel('guarantee') }] : []),
+          { label: 'Loan messages', onSelect: () => setPanel('messages') },
           { label: 'Refresh application', onSelect: data.reload },
         ]} />}
       />
       <StatusBadge status={d.application.status} />
+      <Modal open={panel === 'messages'} title="Loan messages" onClose={() => setPanel(null)}>{panel === 'messages' && <LoanConversations applicationId={applicationId} />}</Modal>
       {offerSent && <Alert tone="green">Offer sent. The applicant can review it from their loan application.</Alert>}
       {reviewer && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-3 text-sm"><strong>{formatZAR(d.application.amountCents)}</strong><span>· {d.application.termMonths} months</span><span className="truncate">· {d.application.purpose}</span></div>}
       <Modal open={!reviewer && panel === 'details'} title="Application submission" onClose={() => setPanel(null)}>

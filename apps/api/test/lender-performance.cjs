@@ -3,7 +3,7 @@ require('reflect-metadata');
 const assert=require('node:assert/strict'),path=require('node:path');
 const {PGlite}=require('@electric-sql/pglite'),{drizzle}=require('drizzle-orm/pglite'),{readMigrationFiles}=require('drizzle-orm/migrator');
 const {Test}=require('@nestjs/testing'),request=require('supertest');
-process.env.JWT_SECRET='isolated-performance-secret-more-than-32';process.env.RATE_LIMIT_PER_MIN='100000';process.env.DEMO_MODE='false';
+process.env.JWT_SECRET='isolated-performance-secret-more-than-32';process.env.IDENTITY_ENCRYPTION_KEY='isolated-launch-test-encryption-key-32';process.env.RATE_LIMIT_PER_MIN='100000';process.env.DEMO_MODE='false';
 const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.module'),{configureApp}=require('../dist/setup'),{AuthService}=require('../dist/auth/auth.service');
 (async()=>{
  const pg=new PGlite(),db=drizzle(pg,{schema});for (const migration of readMigrationFiles({ migrationsFolder: path.join(__dirname, '../drizzle') })) {
@@ -87,9 +87,41 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   assert.match((await http().get(offerList).set(headers[2]).expect(200)).body.find(o=>o.id===current.id).selectionIssue,/capacity/i);
   await http().post(offerList + '/' + current.id + '/select').set(headers[2]).send({}).expect(409);
   await pg.query('UPDATE lender_capacity SET personal_limit=200000 WHERE lender_id=$1', [orgs[0].id]);
+  // Applicant choices and lender conversations are private, persistent and retry safe.
+  const messagePath = '/loan-operations/competitions/' + application.id + '/lenders/' + orgs[0].id + '/messages';
+  const message = {body:'Can we discuss the repayment date?',clientKey:require('node:crypto').randomUUID()};
+  await http().post(messagePath).set(headers[1]).send(message).expect(404);
+  await http().get(messagePath).set(headers[1]).expect(404);
+  await http().post(messagePath).set(headers[2]).send({...message,body:' '}).expect(400);
+  await http().post(messagePath).set(headers[2]).send(message).expect(201);
+  await http().post(messagePath).set(headers[2]).send(message).expect(201);
+  await http().post(messagePath).set(headers[2]).send({...message,body:'Changed retry'}).expect(409);
+  const received = (await http().get(messagePath).set(headers[0]).expect(200)).body;
+  assert.equal(received.length,1); assert.equal(received[0].mine,false);
+  await http().post(messagePath).set(headers[0]).send({body:'Yes, please suggest a date.',clientKey:require('node:crypto').randomUUID()}).expect(201);
+  const replies = (await http().get(messagePath).set(headers[2]).expect(200)).body;
+  assert.equal(replies.length,2); assert.equal(replies[0].mine,true); assert.equal(replies[1].mine,false);
+  assert.ok((await http().get('/loan-operations/notifications').set(headers[2]).expect(200)).body.notifications.some(n=>n.title==='Your lender sent you a message'));
+  const declineId=available.find(o=>o.id!==current.id).id;
+  await http().post(offerList+'/'+declineId+'/decline').set(headers[0]).send({}).expect(404);
+  await http().post(offerList+'/'+declineId+'/decline').set(headers[2]).send({}).expect(201);
+  await http().post(offerList+'/'+declineId+'/decline').set(headers[2]).send({}).expect(201);
+  const remaining=(await http().get(offerList).set(headers[2]).expect(200)).body;
+  assert.equal(remaining.length,3); assert.ok(!remaining.some(o=>o.id===declineId));
+  await http().post(offerList+'/'+declineId+'/select').set(headers[2]).send({}).expect(409);
+  console.log('PASS: decline removes only its offer; private two-way lender messages persist once and notify the recipient.');
+  // Launch rehearsal must allow verified test accounts to review and sign in production mode.
+  await db.update(schema.users).set({firstName:'Demo Applicant',email:'launch-rehearsal@example.invalid'}).where(eq(schema.users.id,borrowerId));
+  const priorNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV='production';
   const choices = await Promise.all([0,1].map(() => http().post(offerList + '/' + current.id + '/select').set(headers[2]).send({})));
   assert.deepEqual(choices.map(r=>r.status).sort(),[201,409]);
   assert.equal((await db.query.personalLoanApplications.findFirst()).status, 'OFFERED');
+  process.env.NODE_ENV=priorNodeEnv;
+  assert.deepEqual((await http().get(offerList).set(headers[2]).expect(200)).body,[]);
+  await http().post(offerList+'/'+remaining.find(o=>o.id!==current.id).id+'/select').set(headers[2]).send({}).expect(409);
+  await http().post(offerList+'/'+current.id+'/decline').set(headers[2]).send({}).expect(409);
+  assert.equal((await http().get(messagePath).set(headers[2]).expect(200)).body.length,2);
   console.log('PASS: offer without evidence or product, borrower notification, old-quote rejection, verification gate, and agreement preparation.');
   const before=await db.query.loans.findMany();
   const response=await http().get(`/lender/performance?lenderId=${orgs[1].id}`).set(headers[0]).expect(200);
@@ -108,8 +140,10 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   const applicationUrl = '/personal-loans/applications/' + application.id;
   const agreement = (await http().get(applicationUrl).set(headers[2]).expect(200)).body.agreement;
   assert.equal((await http().get('/me/signature').set(headers[0]).expect(200)).body.signature,null);
+  process.env.NODE_ENV='production';
   await http().post(applicationUrl + '/accept').set(headers[2]).send({digest:agreement.digest,acknowledged:true,password,signature}).expect(201);
   assert.equal((await http().get('/me/signature').set(headers[2]).expect(200)).body.signature,signature);
+  process.env.NODE_ENV=priorNodeEnv;
   const accepted = (await http().get('/loan-operations/notifications').set(headers[0]).expect(200)).body.notifications;
   assert.ok(accepted.some(item => item.title === 'Applicant signed your loan agreement'));
   await http().post(applicationUrl + '/external-payment').set(headers[3]).send({confirmed:true,note:'Confirmed test bank receipt'}).expect(201);
@@ -208,8 +242,25 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
     assert.ok(secondRun.outcomes.some(x=>x.applicationId===goalApp.id&&x.result==='OFFERED'),JSON.stringify(secondRun));
     assert.equal((await db.select().from(aiSchema.applicationCandidateOffers).where(eq(aiSchema.applicationCandidateOffers.applicationId,goalApp.id))).length,2);
     assert.equal((await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,goalApp.id)})).status,'OFFERS_AVAILABLE');
+    const goalOffers='/loan-operations/competitions/'+goalApp.id+'/offers';
+    for (const candidate of (await http().get(goalOffers).set(headers[2]).expect(200)).body) {
+      await http().post(goalOffers+'/'+candidate.id+'/decline').set(headers[2]).send({}).expect(201);
+    }
+    assert.deepEqual((await http().get(goalOffers).set(headers[2]).expect(200)).body,[]);
+    assert.equal((await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,goalApp.id)})).status,'UNDER_REVIEW');
 
   }
+  const settledApplication = (await http().get(applicationUrl).set(headers[2]).expect(200)).body;
+  assert.equal(settledApplication.application.status,'DISBURSED');
+  const fundedLoanId = settledApplication.agreement.loanId;
+  const fundedBefore = (await http().get('/me/loans/'+fundedLoanId).set(headers[2]).expect(200)).body;
+  const billAmount = fundedBefore.nextDue.amountCents-fundedBefore.nextDue.paidCents;
+  const billRequest={amountCents:billAmount,idempotencyKey:'full-launch-rehearsal-repayment'};
+  await http().post('/me/loans/'+fundedLoanId+'/repay').set(headers[2]).send(billRequest).expect(200);
+  await http().post('/me/loans/'+fundedLoanId+'/repay').set(headers[2]).send(billRequest).expect(200);
+  const fundedAfter=(await http().get('/me/loans/'+fundedLoanId).set(headers[2]).expect(200)).body;
+  assert.equal(fundedAfter.outstandingCents,fundedBefore.outstandingCents-billAmount);
+  console.log('PASS: production-mode demo account reviews and signs the agreement, receives test funding and repays its own loan once from wallet.');
   console.log('PASS: verified lender-policy automation chooses the goal-specific product, advances the first offer and safely retries without duplicates.');
  }finally{await app.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

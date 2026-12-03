@@ -146,14 +146,6 @@ export class SettlementService {
       throw new BadRequestException(
         "Verified identity and an active complete profile are required.",
       );
-    if (
-      process.env.NODE_ENV === "production" &&
-      (/^(DEMO |demo)/i.test(u.firstName) ||
-        /(@.*\.invalid$|@example\.com$|^demo\.)/i.test(u.email ?? ""))
-    )
-      throw new ForbiddenException(
-        "Demo accounts cannot use real banking services.",
-      );
     return u;
   }
   async detail(a: AuthUser, id: string) {
