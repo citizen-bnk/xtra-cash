@@ -532,13 +532,89 @@ export class LoanOperationsService {
     return candidates.map((row, index) => {
       const { candidate, product, lenderName } = row;
       return {
-      id: candidate.id, rank: index + 1, lenderName, offerName: product.name,
+      id: candidate.id, lenderId: candidate.lenderId, rank: index + 1, lenderName, offerName: product.name,
       monthlyInterestRateBps: product.monthlyInterestRateBps, initiationFeeCents: product.initiationFeeCents,
       monthlyServiceFeeCents: product.monthlyServiceFeeCents, monthlyInstallmentCents: candidate.monthlyInstallmentCents,
       amountCents: app.amountCents, termMonths: app.termMonths,
       selectionIssue: this.selectionIssue(app, row, credit),
       totalRepayableCents: candidate.totalRepayableCents, costOfCreditCents: candidate.costOfCreditCents, createdAt: candidate.createdAt,
       };
+    });
+  }
+
+  async declineCandidate(a: AuthUser, id: string, candidateId: string) {
+    return this.db.transaction(async tx => {
+      const [app] = await tx.select().from(applications).where(and(eq(applications.id, id), eq(applications.userId, a.id))).for('update');
+      if (!app) throw new NotFoundException();
+      if (!openStates.includes(app.status)) throw new ConflictException('An offer has already been chosen or this request is closed.');
+      const [candidate] = await tx.select().from(applicationCandidateOffers).where(and(eq(applicationCandidateOffers.applicationId, id), eq(applicationCandidateOffers.id, candidateId)));
+      if (!candidate) throw new NotFoundException();
+      if (candidate.status === 'DECLINED') return { ok: true };
+      if (candidate.status !== 'SUBMITTED') throw new ConflictException('This offer is no longer available.');
+      await tx.update(applicationCandidateOffers).set({ status: 'DECLINED', updatedAt: new Date() }).where(eq(applicationCandidateOffers.id, candidateId));
+      const remaining = await this.currentCandidates(app, tx);
+      const status = remaining.length ? 'OFFERS_AVAILABLE' : 'UNDER_REVIEW';
+      await tx.update(applications).set({ status }).where(eq(applications.id, id));
+      await tx.insert(applicationEvents).values({ applicationId: id, actorId: a.id, status,
+        message: remaining.length ? 'You declined a lender offer. Your other offers remain available.' : 'You declined the available offer. Your request remains open for further lender offers.' });
+      await this.audit.log(a, 'personal_loan.candidate_offer_declined', 'personal_loan_application', id, { candidateOfferId: candidateId }, tx);
+      return { ok: true };
+    });
+  }
+
+  async conversations(a: AuthUser, id: string) {
+    const [app] = await this.db.select().from(applications).where(eq(applications.id, id));
+    if (!app) throw new NotFoundException();
+    const own = app.userId === a.id;
+    const lender = !own && !office(a) ? await this.org(a) : null;
+    const rows = await this.db.selectDistinct({ lenderId: lenderOrgs.id, lenderName: lenderOrgs.name })
+      .from(applicationCandidateOffers).innerJoin(lenderOrgs, eq(lenderOrgs.id, applicationCandidateOffers.lenderId))
+      .where(and(eq(applicationCandidateOffers.applicationId, id), lender ? eq(lenderOrgs.id, lender.id) : undefined));
+    if (!own && !office(a) && !rows.length) throw new NotFoundException();
+    return rows;
+  }
+
+  private async messageAccess(a: AuthUser, id: string, lenderId: string, conn: DbOrTx = this.db) {
+    const [app] = await conn.select().from(applications).where(eq(applications.id, id));
+    const [lender] = await conn.select().from(lenderOrgs).where(eq(lenderOrgs.id, lenderId));
+    if (!app || !lender || (app.userId !== a.id && lender.ownerUserId !== a.id && !office(a))) throw new NotFoundException();
+    if (app.userId !== a.id && !office(a) && (await this.org(a, conn)).id !== lenderId) throw new NotFoundException();
+    const [candidate] = await conn.select({ id: applicationCandidateOffers.id }).from(applicationCandidateOffers)
+      .where(and(eq(applicationCandidateOffers.applicationId, id), eq(applicationCandidateOffers.lenderId, lenderId))).limit(1);
+    if (!candidate) throw new NotFoundException();
+    return { app, lender };
+  }
+
+  async messages(a: AuthUser, id: string, lenderId: string) {
+    await this.messageAccess(a, id, lenderId);
+    const result = await this.db.execute<{ id: string; body: string; sender_id: string; created_at: string }>(sql`
+      SELECT id,body,sender_id,created_at FROM (
+        SELECT id,body,sender_id,created_at FROM application_lender_messages
+        WHERE application_id=${id} AND lender_id=${lenderId} ORDER BY created_at DESC,id DESC LIMIT 100
+      ) recent ORDER BY created_at,id`);
+    return result.rows.map(row => ({ id: row.id, body: row.body, mine: row.sender_id === a.id, createdAt: row.created_at }));
+  }
+
+  async sendMessage(a: AuthUser, id: string, lenderId: string, input: { body: string; clientKey: string }) {
+    return this.db.transaction(async tx => {
+      const { app, lender } = await this.messageAccess(a, id, lenderId, tx);
+      const inserted = await tx.execute<{ id: string }>(sql`INSERT INTO application_lender_messages(application_id,lender_id,sender_id,body,client_key)
+        VALUES(${id},${lenderId},${a.id},${input.body},${input.clientKey}) ON CONFLICT(sender_id,client_key) DO NOTHING RETURNING id`);
+      if (!inserted.rows.length) {
+        const existing = await tx.execute<{ application_id: string; lender_id: string; body: string }>(sql`SELECT application_id,lender_id,body FROM application_lender_messages WHERE sender_id=${a.id} AND client_key=${input.clientKey}`);
+        const prior = existing.rows[0];
+        if (!prior || prior.application_id !== id || prior.lender_id !== lenderId || prior.body !== input.body) throw new ConflictException('This message changed. Please send it again.');
+        return { ok: true };
+      }
+      const fromApplicant = app.userId === a.id;
+      const recipient = fromApplicant ? lender.ownerUserId : app.userId;
+      const path = fromApplicant ? `/lender/applications/${id}` : `/app/applications/${id}`;
+      await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,application_id,title,body,path,cta,owner)
+        VALUES(${recipient},${'loan-message:' + inserted.rows[0].id},${id},${fromApplicant ? 'Applicant sent you a message' : 'Your lender sent you a message'},
+        ${'Open your loan application to read and reply.'},${path},'Open messages',${fromApplicant ? 'Lender' : 'Applicant'}) ON CONFLICT DO NOTHING`);
+      await tx.insert(applicationEvents).values({ applicationId: id, actorId: a.id, status: app.status,
+        message: fromApplicant ? 'You sent a private message to a lender.' : 'A lender sent you a private message. Open lender messages to respond.' });
+      return { ok: true };
     });
   }
 
@@ -556,7 +632,7 @@ export class LoanOperationsService {
       if (issue) throw new ConflictException(issue);
       await tx.update(applications).set({ lenderId: row.candidate.lenderId, offerId: row.candidate.offerId, status: 'REFERRED' }).where(eq(applications.id, id));
       const agreement = await this.settlement.approve({ id: row.ownerUserId, email: null, roles: ['LENDER'] }, id, approveInput.parse(row.candidate.decisionPayload), tx);
-      await tx.update(applicationCandidateOffers).set({ status: sql`CASE WHEN ${applicationCandidateOffers.id} = ${candidateId} THEN 'SELECTED' ELSE 'NOT_SELECTED' END`, updatedAt: new Date() }).where(eq(applicationCandidateOffers.applicationId, id));
+      await tx.update(applicationCandidateOffers).set({ status: sql`CASE WHEN ${applicationCandidateOffers.id} = ${candidateId} THEN 'SELECTED' WHEN ${applicationCandidateOffers.status} = 'DECLINED' THEN 'DECLINED' ELSE 'NOT_SELECTED' END`, updatedAt: new Date() }).where(eq(applicationCandidateOffers.applicationId, id));
       await tx.update(loanCompetitions).set({ status: 'CLOSED', winnerLenderId: row.candidate.lenderId, version: sql`${loanCompetitions.version} + 1` }).where(eq(loanCompetitions.applicationId, id));
       await this.audit.log(a, 'personal_loan.candidate_offer_selected', 'personal_loan_application', id, { candidateOfferId: candidateId, agreementId: agreement.id }, tx);
       return agreement;
@@ -955,6 +1031,18 @@ export class LoanOperationsController {
   }
   @Get("competitions/:id/offers") candidateOffers(@CurrentUser() a: AuthUser, @Param("id") id: string) {
     return this.service.candidateOffers(a, id);
+  }
+  @Post("competitions/:id/offers/:candidateId/decline") declineCandidate(@CurrentUser() a: AuthUser, @Param("id") id: string, @Param("candidateId") candidateId: string) {
+    return this.service.declineCandidate(a, id, candidateId);
+  }
+  @Get("competitions/:id/conversations") conversations(@CurrentUser() a: AuthUser, @Param("id") id: string) {
+    return this.service.conversations(a, id);
+  }
+  @Get("competitions/:id/lenders/:lenderId/messages") messages(@CurrentUser() a: AuthUser, @Param("id") id: string, @Param("lenderId") lenderId: string) {
+    return this.service.messages(a, id, lenderId);
+  }
+  @Post("competitions/:id/lenders/:lenderId/messages") sendMessage(@CurrentUser() a: AuthUser, @Param("id") id: string, @Param("lenderId") lenderId: string, @Body() body: unknown) {
+    return this.service.sendMessage(a, id, lenderId, parse(z.object({ body: z.string().trim().min(1).max(2000), clientKey: z.string().uuid() }).strict(), body));
   }
   @Post("competitions/:id/offers/:candidateId/select") selectCandidate(@CurrentUser() a: AuthUser, @Param("id") id: string, @Param("candidateId") candidateId: string) {
     return this.service.selectCandidate(a, id, candidateId);

@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ArrowRight, BadgeCheck, CheckCircle2, Clock3, FileCheck2, HandCoins, WalletCards } from "lucide-react";
+import { BadgeCheck, CheckCircle2, Clock3, FileCheck2, HandCoins, WalletCards, Check, X, MessageCircle } from "lucide-react";
 import { formatZAR, type LoanOffer } from "@xtra/shared";
 import { RecordActions } from "./record-actions";
 import { useApi, useAuth } from "./api";
-import { Alert, Button, Card, Field, Input, Select, Modal } from "./components";
+import { Alert, Button, Card, Field, Input, Select, Modal, Textarea } from "./components";
 
 export function CompetitionRelease({
   applicationId,
@@ -94,8 +94,8 @@ export function CompetitionRelease({
       </h2>
       <p className="my-2 text-sm">
         {reviewer
-          ? "Use this when no current product matches, or when you want lenders to compete. After applicant consent and document review, all active accredited lenders can review the request and create a matching product. The first valid authorised offer wins."
-          : "If current products do not match, you may let all active accredited lenders see a limited opportunity and review your declared finances to prepare an offer. Administration must release the request. The first valid authorised offer is presented to you; you still choose whether to accept the agreement."}
+          ? "Use this when no current product matches, or when you want lenders to compete. After applicant consent and document review, all active accredited lenders can review the request and create a matching product. Applicants can compare multiple lender offers and choose one."
+          : "If current products do not match, you may let all active accredited lenders see a limited opportunity and review your declared finances to prepare an offer. Administration must release the request. You can compare lender offers and choose one before signing the agreement."}
       </p>
       {(error || data.error) && <Alert tone="red">{error || data.error}</Alert>}
       {data.data?.competition ? (
@@ -195,61 +195,118 @@ export function CompetitionRelease({
     </Card>
   );
 }
-type CandidateOffer = { selectionIssue: string | null; amountCents: number; termMonths: number; id: string; rank: number; lenderName: string; offerName: string; monthlyInterestRateBps: number; initiationFeeCents: number; monthlyServiceFeeCents: number; monthlyInstallmentCents: number; totalRepayableCents: number; costOfCreditCents: number };
+type CandidateOffer = { lenderId: string; selectionIssue: string | null; amountCents: number; termMonths: number; id: string; rank: number; lenderName: string; offerName: string; monthlyInterestRateBps: number; initiationFeeCents: number; monthlyServiceFeeCents: number; monthlyInstallmentCents: number; totalRepayableCents: number; costOfCreditCents: number };
+
+export function OfferConversation({ applicationId, lenderId }: { applicationId: string; lenderId: string }) {
+  const { client } = useAuth();
+  const path = `/loan-operations/competitions/${applicationId}/lenders/${lenderId}/messages`;
+  const messages = useApi(c => c.request<{id: string; body: string; mine: boolean; createdAt: string}[]>('GET', path), [path]);
+  const [body, setBody] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [key, setKey] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = window.setInterval(() => { if (!document.hidden && navigator.onLine) void messages.reload(); }, 10000);
+    return () => window.clearInterval(timer);
+  }, [messages.reload]);
+  async function send() {
+    if (!body.trim() || busy) return;
+    setBusy(true); setError('');
+    const clientKey = key ?? crypto.randomUUID(); setKey(clientKey);
+    try { await client.request('POST', path, {body: body.trim(), clientKey}); setBody(''); setKey(null); void messages.reload(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not send message'); }
+    finally { setBusy(false); }
+  }
+  return <div className="space-y-3">
+    <p className="text-sm text-muted">Private conversation about this loan. Please do not send passwords, PINs or full card details.</p>
+    {(error || messages.error) && <Alert tone="red">{error || messages.error}</Alert>}
+    <div className="max-h-72 space-y-3 overflow-y-auto" aria-live="polite" aria-label="Conversation messages">
+      {messages.loading && !messages.data && <p className="text-sm text-muted">Loading messages…</p>}
+      {messages.data?.length === 0 && <p className="text-sm text-muted">Start a conversation about this offer.</p>}
+      {messages.data?.map(message => <div key={message.id} className={`rounded-xl p-3 text-sm ${message.mine ? 'ml-6 bg-purple-50' : 'mr-6 bg-surface'}`}><p className="mb-1 text-xs text-muted">{message.mine ? 'You' : 'Reply'} · {new Date(message.createdAt).toLocaleString('en-ZA')}</p><p className="whitespace-pre-wrap break-words">{message.body}</p></div>)}
+    </div>
+    <Field label="Your message"><Textarea maxLength={2000} value={body} disabled={busy} onChange={e => { setBody(e.target.value); setKey(null); }} /></Field>
+    <Button loading={busy} disabled={!body.trim() || busy} onClick={() => void send()}><MessageCircle size={16} /> Send message</Button>
+  </div>;
+}
+
+export function LoanConversations({ applicationId }: { applicationId: string }) {
+  const threads = useApi(c => c.request<{lenderId: string; lenderName: string}[]>('GET', `/loan-operations/competitions/${applicationId}/conversations`), [applicationId]);
+  const [selected, setSelected] = useState('');
+  const lenderId = selected || threads.data?.[0]?.lenderId;
+  return <div className="space-y-3">{threads.error && <Alert tone="red">{threads.error}</Alert>}
+    {!threads.data?.length && <p className="text-sm text-muted">Conversations become available when a lender sends an offer.</p>}
+    {!!threads.data?.length && <Field label="Lender"><Select value={lenderId} onChange={e => setSelected(e.target.value)}>{threads.data.map(thread => <option key={thread.lenderId} value={thread.lenderId}>{thread.lenderName}</option>)}</Select></Field>}
+    {lenderId && <OfferConversation key={lenderId} applicationId={applicationId} lenderId={lenderId} />}
+  </div>;
+}
+
 export function CandidateOffers({ applicationId, onSelected, autoRefresh = false }: { applicationId: string; onSelected: () => void; autoRefresh?: boolean }) {
   const { client } = useAuth();
   const offers = useApi((c) => c.request<CandidateOffer[]>('GET', `/loan-operations/competitions/${applicationId}/offers`), [applicationId]);
-  const [busy, setBusy] = useState(''), [error, setError] = useState('');
+  const [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [reviewId, setReviewId] = useState<string | null>(null);
+  const [decision, setDecision] = useState<{offer: CandidateOffer; action: 'select' | 'decline'} | null>(null);
+  const [conversation, setConversation] = useState<CandidateOffer | null>(null);
   const reviewing = offers.data?.find(offer => offer.id === reviewId);
   useEffect(() => {
     if (!autoRefresh) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden && navigator.onLine) void offers.reload();
-    }, 15000);
+    const timer = window.setInterval(() => { if (!document.hidden && navigator.onLine) void offers.reload(); }, 15000);
     return () => window.clearInterval(timer);
   }, [autoRefresh, offers.reload]);
-  if (offers.loading && !offers.data) return <p className="text-sm text-muted">Loading offers...</p>;
-  if (!offers.data?.length && !offers.error) return <Alert tone="blue">Your request is with active accredited lenders. You will be notified when an offer is ready.</Alert>;
-  async function select(id: string) {
-    setBusy(id); setError('');
-    try { await client.request('POST', `/loan-operations/competitions/${applicationId}/offers/${id}/select`, {}); onSelected(); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not select this offer'); void offers.reload(); }
+  async function act() {
+    if (!decision || busy) return;
+    setBusy(decision.offer.id); setError(''); setNotice('');
+    try {
+      await client.request('POST', `/loan-operations/competitions/${applicationId}/offers/${decision.offer.id}/${decision.action}`, {});
+      const selected = decision.action === 'select'; setDecision(null); setReviewId(null);
+      if (selected) onSelected();
+      else { setNotice('Offer declined. Your request remains open for other offers.'); void offers.reload(); onSelected(); }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not save your choice'); void offers.reload(); }
     finally { setBusy(''); }
   }
-  return (
-    <section className="space-y-3" aria-label="Lender offers">
-      <h2 className="text-lg font-bold">Choose your offer</h2>
-      {(error || offers.error) && <Alert tone="red">{error || offers.error}</Alert>}
-      <Button variant="secondary" size="sm" loading={offers.loading} onClick={() => void offers.reload()}>Refresh offers</Button>
-      {offers.data?.map(offer => (
-        <div key={offer.id} className="flex items-center gap-2 rounded-xl border border-line bg-white px-3 py-2">
-          <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setReviewId(offer.id)}>
-            <span className="block truncate text-sm font-bold">{offer.lenderName} · {formatZAR(offer.monthlyInstallmentCents)} / month</span>
-            <span className="block truncate text-xs text-muted">{offer.termMonths} months · {formatZAR(offer.totalRepayableCents)} total{offer.selectionIssue ? ' · Action needed' : offer.rank === 1 ? ' · Lowest total cost' : ''}</span>
-          </button>
-          <RecordActions label={`Actions for ${offer.lenderName} offer`} actions={[{ label: 'Review offer', onSelect: () => setReviewId(offer.id) }]} />
-        </div>
-      ))}
-      <Modal open={reviewId !== null} title="Review offer" onClose={() => setReviewId(null)}>
-        {reviewing ? <div className="space-y-4">
-          <h3 className="font-bold">{reviewing.lenderName} · {reviewing.offerName}</h3>
-          <p className="text-sm">{formatZAR(reviewing.amountCents)} over {reviewing.termMonths} months</p>
-          <dl className="grid grid-cols-2 gap-3 text-sm">
-            <div><dt>Monthly instalment</dt><dd className="font-bold">{formatZAR(reviewing.monthlyInstallmentCents)}</dd></div>
-            <div><dt>Total repayment</dt><dd className="font-bold">{formatZAR(reviewing.totalRepayableCents)}</dd></div>
-            <div><dt>Cost of credit</dt><dd>{formatZAR(reviewing.costOfCreditCents)}</dd></div>
-            <div><dt>Monthly interest</dt><dd>{(reviewing.monthlyInterestRateBps / 100).toFixed(2)}%</dd></div>
-            <div><dt>Initiation fee</dt><dd>{formatZAR(reviewing.initiationFeeCents)}</dd></div>
-            <div><dt>Monthly service fee</dt><dd>{formatZAR(reviewing.monthlyServiceFeeCents)}</dd></div>
-          </dl>
-          {reviewing.selectionIssue && <Alert tone="amber">{reviewing.selectionIssue}</Alert>}
-          {error && <Alert tone="red">{error}</Alert>}
-          <Button loading={busy === reviewing.id} disabled={!!busy || !!reviewing.selectionIssue} onClick={() => void select(reviewing.id)}>Review agreement <ArrowRight size={16} /></Button>
-        </div> : <Alert tone="amber">This offer is no longer available. Close this window to review current offers.</Alert>}
-      </Modal>
-    </section>
-  );
+  function later() { setReviewId(null); setNotice('You can return to these offers from your loan application. Offers remain subject to their expiry and availability.'); }
+  function actions(offer: CandidateOffer) {
+    return <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" disabled={!!busy || !!offer.selectionIssue} onClick={() => { setError(''); setDecision({offer, action:'select'}); }}><Check size={16} /> Accept offer</Button>
+      <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => { setError(''); setDecision({offer, action:'decline'}); }}><X size={16} /> Decline</Button>
+      <Button size="sm" variant="secondary" onClick={later}><Clock3 size={16} /> Act later</Button>
+      <Button size="sm" variant="secondary" onClick={() => { setReviewId(null); setConversation(offer); }}><MessageCircle size={16} /> Message lender</Button>
+    </div>;
+  }
+  if (offers.loading && !offers.data) return <p className="text-sm text-muted">Loading offers...</p>;
+  return <section className="space-y-3" aria-label="Lender offers">
+    <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-bold">Choose your offer</h2><Button variant="secondary" size="sm" loading={offers.loading} onClick={() => void offers.reload()}>Refresh</Button></div>
+    {(error || offers.error) && <Alert tone="red">{error || offers.error}</Alert>}
+    {notice && <Alert tone="blue">{notice}</Alert>}
+    {!offers.data?.length && !offers.error && <Alert tone="blue">Your request is with active accredited lenders. You will be notified when an offer is ready.</Alert>}
+    {offers.data?.map(offer => <div key={offer.id} className="space-y-3 rounded-xl border border-line bg-white p-3">
+      <div className="flex items-center gap-2"><button type="button" className="min-w-0 flex-1 text-left" onClick={() => setReviewId(offer.id)}>
+        <span className="block truncate text-sm font-bold">{offer.lenderName} · {formatZAR(offer.monthlyInstallmentCents)} / month</span>
+        <span className="block truncate text-xs text-muted">{offer.termMonths} months · {formatZAR(offer.totalRepayableCents)} total{offer.rank === 1 ? ' · Lowest total cost' : ''}</span>
+      </button><RecordActions label={`Actions for ${offer.lenderName} offer`} actions={[{label:'Offer details', onSelect:() => setReviewId(offer.id)}]} /></div>
+      {offer.selectionIssue && <p className="text-sm text-amber-800">{offer.selectionIssue}</p>}
+      {actions(offer)}
+    </div>)}
+    <Modal open={reviewId !== null && !decision} title="Offer details" onClose={() => setReviewId(null)}>
+      {reviewing ? <div className="space-y-4"><h3 className="font-bold">{reviewing.lenderName} · {reviewing.offerName}</h3><p className="text-sm">{formatZAR(reviewing.amountCents)} over {reviewing.termMonths} months</p>
+        <dl className="grid grid-cols-2 gap-3 text-sm">
+          <div><dt>Monthly instalment</dt><dd className="font-bold">{formatZAR(reviewing.monthlyInstallmentCents)}</dd></div>
+          <div><dt>Total repayment</dt><dd className="font-bold">{formatZAR(reviewing.totalRepayableCents)}</dd></div>
+          <div><dt>Cost of credit</dt><dd>{formatZAR(reviewing.costOfCreditCents)}</dd></div>
+          <div><dt>Monthly interest</dt><dd>{(reviewing.monthlyInterestRateBps / 100).toFixed(2)}%</dd></div>
+          <div><dt>Initiation fee</dt><dd>{formatZAR(reviewing.initiationFeeCents)}</dd></div>
+          <div><dt>Monthly service fee</dt><dd>{formatZAR(reviewing.monthlyServiceFeeCents)}</dd></div>
+        </dl>{reviewing.selectionIssue && <Alert tone="amber">{reviewing.selectionIssue}</Alert>}{actions(reviewing)}
+      </div> : <Alert tone="amber">This offer is no longer available. Close this window to see current offers.</Alert>}
+    </Modal>
+    <Modal open={!!decision} title={decision?.action === 'select' ? 'Accept this offer?' : 'Decline this offer?'} onClose={() => { if (!busy) setDecision(null); }}>
+      {decision && <div className="space-y-4"><p className="font-bold">{decision.offer.lenderName} · {formatZAR(decision.offer.monthlyInstallmentCents)} / month</p><p className="text-sm">{decision.offer.termMonths} months · {formatZAR(decision.offer.totalRepayableCents)} total repayment</p>
+        <p className="text-sm">{decision.action === 'select' ? 'This selects your lender and closes all other offers for this application. You will then read and sign the loan agreement before funding can proceed.' : 'This removes only this offer. Your application stays open for other lender offers.'}</p>
+        {error && <Alert tone="red">{error}</Alert>}
+        <div className="flex gap-2"><Button loading={!!busy} disabled={!!busy} onClick={() => void act()}>{decision.action === 'select' ? 'Accept and continue' : 'Decline offer'}</Button><Button variant="secondary" disabled={!!busy} onClick={() => setDecision(null)}>Cancel</Button></div>
+      </div>}
+    </Modal>
+    <Modal open={!!conversation} title={`Message ${conversation?.lenderName ?? 'lender'}`} onClose={() => setConversation(null)}>{conversation && <OfferConversation key={conversation.lenderId} applicationId={applicationId} lenderId={conversation.lenderId} />}</Modal>
+  </section>;
 }
 
 export function LoanJourney({
