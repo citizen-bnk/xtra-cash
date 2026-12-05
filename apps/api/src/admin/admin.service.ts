@@ -1,3 +1,4 @@
+import { REQUIRED_DOCUMENTS } from '@xtra/shared';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { and, arrayContains, count, desc, eq, gte, ilike, or, sql, SQL } from 'drizzle-orm';
 import { InjectDb } from '../common/db.module';
@@ -240,6 +241,12 @@ export class AdminService {
       if (status === 'ACCREDITED') {
         if (l.assistedAccreditation && !l.accreditationFeePaid) throw new BadRequestException('The assisted accreditation fee has not been paid');
         if (!l.ncrNumber) throw new BadRequestException('Capture the lender NCR registration number before accrediting');
+        const managed = await tx.execute(sql`SELECT claimed_at FROM lender_onboarding_invites WHERE lender_id=${id} ORDER BY created_at DESC LIMIT 1`);
+        if (managed.rows.length) {
+          if (!managed.rows[0].claimed_at) throw new BadRequestException('The lender must activate their account before accreditation.');
+          const documents = await tx.select({type:accreditationDocuments.type}).from(accreditationDocuments).where(and(eq(accreditationDocuments.lenderId,id),eq(accreditationDocuments.status,'ACCEPTED')));
+          if (REQUIRED_DOCUMENTS.some(type => !documents.some(document => document.type===type))) throw new BadRequestException('Accept every required accreditation document before approving this lender.');
+        }
       }
       if ((status === 'REJECTED' || status === 'SUSPENDED') && !notes) throw new BadRequestException('Notes are required');
       const [updated] = await tx

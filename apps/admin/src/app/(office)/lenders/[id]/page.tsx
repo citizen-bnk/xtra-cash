@@ -4,7 +4,7 @@ import { FeeCommitment } from './FeeCommitment';
 import { LenderCapacity } from '@xtra/ui';
 import { use, useState } from 'react';
 import { ArrowLeft, FileText } from 'lucide-react';
-import { bpsToPercent, DOCUMENT_LABELS, formatZAR } from '@xtra/shared';
+import { bpsToPercent, DOCUMENT_LABELS, type DocumentType, formatZAR } from '@xtra/shared';
 import { Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 export default function LenderDetail({ params }: { params: Promise<{ id: string }> }) {
@@ -12,6 +12,24 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
   const { client } = useAuth();
   const toast = useToast();
   const lender = useApi((c) => c.admin.lender(id), [id]);
+  const [requesting,setRequesting]=useState(false);
+  const [message,setMessage]=useState('Please sign in to your XTRA-CASH lender profile and upload the outstanding documents.');
+  const requestDocuments=useAction(async()=>{
+    const result=await client.request<{kind:string}>('POST',`/lender-onboarding/organisations/${id}/message`,{message});
+    toast(result.kind==='invitation'?'Registration invitation queued':'Document request queued');
+    setRequesting(false);
+  });
+  const submitRecord=useAction(async ()=>{
+    await client.request('POST',`/lender-onboarding/organisations/${id}/submit`);
+    toast('Submitted for accreditation review');
+    await lender.reload();
+  });
+  const upload=useAction(async(form:HTMLFormElement)=>{
+    await client.request('POST',`/lender-onboarding/organisations/${id}/documents`,new FormData(form));
+    form.reset();
+    toast('Document uploaded for review');
+    await lender.reload();
+  });
   const [decision, setDecision] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [ncr, setNcr] = useState('');
@@ -59,6 +77,8 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
           <div className="flex items-center gap-2">
             <StatusBadge status={st} />
             <RecordActions label={`Actions for ${l.name}`} actions={[
+              {label:'Request documents or resend invitation',onSelect:()=>setRequesting(true)},
+              ...(['DRAFT','REJECTED'].includes(st)?[{label:'Submit completed record',onSelect:()=>submitRecord.run(),disabled:submitRecord.loading}]:[]),
               ...(st === 'SUBMITTED' ? [{ label: 'Start accreditation review', onSelect: () => setDecision('UNDER_REVIEW') }] : []),
               ...(['SUBMITTED', 'UNDER_REVIEW', 'SUSPENDED', 'REJECTED'].includes(st) ? [{ label: 'Accredit lender', onSelect: () => setDecision('ACCREDITED') }] : []),
               ...(['SUBMITTED', 'UNDER_REVIEW'].includes(st) ? [{ label: 'Reject lender', onSelect: () => setDecision('REJECTED') }] : []),
@@ -67,6 +87,15 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
           </div>
         }
       />
+      {submitRecord.error&&<Alert tone="red">{submitRecord.error}</Alert>}
+      {requesting&&<Modal open title="Contact lender" onClose={()=>{if(!requestDocuments.loading)setRequesting(false);}}>
+        <form className="space-y-3" onSubmit={e=>{e.preventDefault();requestDocuments.run();}}>
+          <p className="text-sm text-muted">Unregistered lenders receive a fresh invitation. Registered lenders receive your message with a secure profile link.</p>
+          <Field label="Document request"><Textarea value={message} onChange={e=>setMessage(e.target.value)} required maxLength={1000}/></Field>
+          {requestDocuments.error&&<Alert tone="red">{requestDocuments.error}</Alert>}
+          <Button type="submit" loading={requestDocuments.loading}>Queue email</Button>
+        </form>
+      </Modal>}
       <FeeCommitment lenderId={id} />
       <LenderCapacity path={`/admin/lenders/${id}/capacity`} />
       {l.assistedAccreditation && (
@@ -90,6 +119,14 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <h2 className="mb-3 font-bold">Accreditation documents</h2>
+          <form className="space-y-2 rounded-xl border border-line p-3" onSubmit={e=>{e.preventDefault();upload.run(e.currentTarget);}}>
+            <Field label="Document type"><select name="type" required className="w-full rounded-xl border border-line p-2">
+              {Object.entries(DOCUMENT_LABELS).map(([key,label])=><option value={key as DocumentType} key={key}>{label}</option>)}
+            </select></Field>
+            <Field label="Document file" hint="PDF, JPG or PNG up to 4 MB"><Input name="file" type="file" required accept="application/pdf,image/jpeg,image/png"/></Field>
+            {upload.error&&<Alert tone="red">{upload.error}</Alert>}
+            <Button size="sm" type="submit" loading={upload.loading}>Upload for lender</Button>
+          </form>
           {(l.documents ?? []).length === 0 && <p className="text-sm text-muted">No documents uploaded.</p>}
           <div className="divide-y divide-line">
             {(l.documents ?? []).map((d) => (

@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { and, count, desc, eq, gte, inArray, isNull, lte, sql, SQL } from 'drizzle-orm';
-import { REQUIRED_DOCUMENTS, type PlatformSettings } from '@xtra/shared';
+import { DocumentType, REQUIRED_DOCUMENTS, type PlatformSettings } from '@xtra/shared';
 import { InjectDb } from '../common/db.module';
 import { Db, DbOrTx } from '../db/client';
 import { accreditationDocuments, kycProfiles, lenderFunding, lenderOrgs, loanOffers, loans, personalLoanApplications } from '../db/schema';
@@ -52,15 +52,26 @@ export class LenderService {
   }
 
   async uploadDocument(user: AuthUser, type: string, file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('file is required');
-    const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
-    if (!allowed.includes(file.mimetype)) throw new BadRequestException('Only PDF, JPG or PNG files are accepted');
     const org = await this.orgFor(user.id);
+    return this.storeDocument(user, org.id, type, file);
+  }
+
+  async storeDocument(user: AuthUser, lenderId: string, type: string, file: Express.Multer.File) {
+    if (!file?.buffer?.length || file.buffer.length > 4 * 1024 * 1024) throw new BadRequestException('Select a file up to 4 MB.');
+    if (!Object.values(DocumentType).includes(type as DocumentType)) throw new BadRequestException('Select a document type.');
+    const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
+    const signatures: Record<string, string> = { 'application/pdf':'255044462d','image/jpeg':'ffd8ff','image/png':'89504e470d0a1a0a' };
+    if (!allowed.includes(file.mimetype) || !file.buffer.subarray(0,8).toString('hex').startsWith(signatures[file.mimetype]!))
+      throw new BadRequestException('Select a valid PDF, JPG or PNG document.');
+    const lender = await this.db.query.lenderOrgs.findFirst({ where: eq(lenderOrgs.id,lenderId) });
+    if (!lender) throw new NotFoundException('Lender unavailable.');
+    if (lender.ownerUserId !== user.id && !user.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN')) throw new ForbiddenException();
     const key = await this.storage.put(file.buffer, file.originalname);
     const [doc] = await this.db
       .insert(accreditationDocuments)
-      .values({ lenderId: org.id, type: type as any, fileName: file.originalname.slice(0, 200), storageKey: key })
+      .values({ lenderId, type: type as DocumentType, fileName: file.originalname.slice(0, 200), storageKey: key })
       .returning();
+    await this.audit.log(user, 'lender.document_uploaded', 'lender', lenderId, { documentId:doc.id, type });
     return presentDoc(doc);
   }
 
@@ -72,9 +83,22 @@ export class LenderService {
     return { doc, buffer: await this.storage.get(doc.storageKey) };
   }
 
-  async submitAccreditation(user: AuthUser, assisted: boolean) {
-    const org = await this.orgFor(user.id);
-    if (!EDITABLE.includes(org.accreditationStatus)) throw new BadRequestException(`Accreditation is already ${org.accreditationStatus}`);
+  async submitAccreditation(user: AuthUser, assisted: boolean, lenderId?: string) {
+    let ownerId=user.id;
+    if (lenderId) {
+      if (user.supportSessionId || !user.roles.some(role => role==='ADMIN' || role==='SUPER_ADMIN')) throw new ForbiddenException();
+      const row=await this.db.query.lenderOrgs.findFirst({where:eq(lenderOrgs.id,lenderId),with:{owner:true}});
+      if (!row) throw new NotFoundException('Lender unavailable.');
+      if (row.owner.status!=='ACTIVE') throw new BadRequestException('The lender must activate their account before submission.');
+      ownerId=row.ownerUserId;
+    }
+    const org = await this.orgFor(ownerId);
+    if (!['DRAFT','REJECTED','UNDER_REVIEW'].includes(org.accreditationStatus)) throw new BadRequestException(`Accreditation is already ${org.accreditationStatus}`);
+    if (org.accreditationStatus === 'UNDER_REVIEW') {
+      const requiresCorrection=org.documents.some(d=>d.status==='REJECTED');
+      if (!requiresCorrection) throw new BadRequestException('The application is already under review.');
+      assisted=org.assistedAccreditation;
+    }
     const s = await this.settings.get();
     if (!assisted) {
       const have = new Set(org.documents.filter((d) => d.status !== 'REJECTED').map((d) => d.type));
@@ -84,16 +108,18 @@ export class LenderService {
         throw new BadRequestException('An NCR registration number is required. Choose assisted accreditation if you need help registering.');
       }
     }
-    await this.db
+    const updated = await this.db
       .update(lenderOrgs)
       .set({
         accreditationStatus: 'SUBMITTED',
         assistedAccreditation: assisted,
         accreditationFeeCents: assisted ? s.assistedAccreditationFeeCents : 0,
       })
-      .where(eq(lenderOrgs.id, org.id));
+      .where(and(eq(lenderOrgs.id,org.id),eq(lenderOrgs.accreditationStatus,org.accreditationStatus)))
+      .returning({ id:lenderOrgs.id });
+    if (!updated.length) throw new BadRequestException('The application changed. Refresh before submitting.');
     await this.audit.log(user, 'lender.accreditation_submitted', 'lender', org.id, { assisted });
-    return this.orgFor(user.id);
+    return this.orgFor(ownerId);
   }
 
   async payAccreditationFee(user: AuthUser) {

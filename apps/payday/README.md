@@ -51,3 +51,7 @@ Basic pay is separate. Administrators draft payroll statements from externally c
 `pnpm --filter @xtra/api build` and `pnpm --filter @xtra/api test:payday` exercise the complete staff/lead/finance flow against isolated PGlite. `pnpm typecheck` includes the new native app. The local-only `payday-preview.cjs` fixture supports browser verification without production records or credentials.
 
 The additive migration `0006_even_scrambler.sql` adds the sales role and ten staff operations tables; existing consumer wallets, loans and affiliate awards are not migrated into this subsystem. Actual credit provider integrations and payroll deduction services remain separate launch requirements.
+
+## Lender onboarding email
+
+Set `RESEND_API_KEY` and `NOTIFICATION_FROM_EMAIL` on the production XTRA-CASH API. The sender must belong to a verified Resend domain. Set `CUSTOMER_APP_URL` when the lender portal uses a custom hostname. The existing notification worker sends stage emails and retries queued delivery. Use **Team → Micro-lenders** to check invitation status, and **Credit Mall lenders** to add a record or send another request. The seven-day registration link is single use. Registered lenders authenticate before opening upload or review pages.
