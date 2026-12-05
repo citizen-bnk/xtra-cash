@@ -60,6 +60,6 @@ export function AccreditationGuide({org,onClose,onChange}:{org:LenderOrg;onClose
       {!form.ncrNumber&&<p className="text-sm text-muted">Add your NCR number or use the assisted accreditation option below.</p>}
       <Button disabled={!form.ncrNumber} loading={submit.loading} onClick={()=>submit.run()}>Submit application</Button>
     </div>}
-    <Button variant="secondary" onClick={onClose}>Save for later or manage profile manually</Button>
+    <Button variant="secondary" onClick={onClose}>Manage profile manually</Button>
   </Card>;
 }

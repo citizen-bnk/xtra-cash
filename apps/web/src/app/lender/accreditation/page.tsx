@@ -70,6 +70,7 @@ export default function AccreditationPage() {
       </Card>
       {o.reviewNotes && <Alert tone={o.accreditationStatus === 'ACCREDITED' ? 'green' : 'amber'} title="Notes from compliance">{o.reviewNotes}</Alert>}
 
+      {!guided && ['DRAFT','REJECTED'].includes(o.accreditationStatus) && <Button variant="secondary" onClick={()=>setGuided(true)}>Open guided application</Button>}
       {guided && ['DRAFT','REJECTED'].includes(o.accreditationStatus) && <AccreditationGuide key={o.id} org={o} onClose={()=>setGuided(false)} onChange={org.reload} />}
       <details open={!guided || !['DRAFT','REJECTED'].includes(o.accreditationStatus)} className="space-y-4">
       <summary className="cursor-pointer font-semibold">Manage business profile and documents</summary>
