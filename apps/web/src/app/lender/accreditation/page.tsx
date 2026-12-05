@@ -5,6 +5,8 @@ import { DOCUMENT_LABELS, DocumentType, formatZAR, REQUIRED_DOCUMENTS, type Lend
 import { Alert, Button, Card, Field, Input, Loading, PageHeader, StatusBadge, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 import { openBlob } from '@/components/PortalShell';
 
+import { AccreditationGuide } from './AccreditationGuide';
+
 const STEPS = ['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'ACCREDITED'];
 
 export default function AccreditationPage() {
@@ -13,6 +15,7 @@ export default function AccreditationPage() {
   const org = useApi((c) => c.lender.org());
   const info = useApi((c) => c.lender.fundingInstructions());
   const [form, setForm] = useState({ name: '', tradingName: '', registrationNumber: '', ncrNumber: '', contactEmail: '', contactPhone: '' });
+  const [guided,setGuided]=useState(true);
   const [assisted, setAssisted] = useState(false);
 
   useEffect(() => {
@@ -67,6 +70,10 @@ export default function AccreditationPage() {
       </Card>
       {o.reviewNotes && <Alert tone={o.accreditationStatus === 'ACCREDITED' ? 'green' : 'amber'} title="Notes from compliance">{o.reviewNotes}</Alert>}
 
+      {!guided && ['DRAFT','REJECTED'].includes(o.accreditationStatus) && <Button variant="secondary" onClick={()=>setGuided(true)}>Open guided application</Button>}
+      {guided && ['DRAFT','REJECTED'].includes(o.accreditationStatus) && <AccreditationGuide key={o.id} org={o} onClose={()=>setGuided(false)} onChange={org.reload} />}
+      <details open={!guided || !['DRAFT','REJECTED'].includes(o.accreditationStatus)} className="space-y-4">
+      <summary className="cursor-pointer font-semibold">Manage business profile and documents</summary>
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <h2 className="mb-4 font-bold">Business details</h2>
@@ -85,6 +92,12 @@ export default function AccreditationPage() {
         <Documents org={o} onChange={() => org.reload()} />
       </div>
 
+      </details>
+
+      {o.accreditationStatus === 'UNDER_REVIEW' && o.documents?.some(d=>d.status==='REJECTED') && <Card className="space-y-3">
+        <p>After uploading corrections, submit them for review.</p><Button loading={submit.loading} onClick={()=>submit.run()}>Submit corrections</Button>
+        {submit.error&&<Alert tone="red">{submit.error}</Alert>}
+      </Card>}
       {editable && o.accreditationStatus !== 'SUBMITTED' && (
         <Card>
           <h2 className="font-bold">Submit for accreditation</h2>

@@ -20,6 +20,66 @@ try{
  await http().post(`/payday/employees/${rows[2].id}`).set(A).send({status:'ACTIVE',territory:'Sandton',employmentReference:'test-contract',basicCents:550000,weeklyHours:40}).expect(400);
  for(const H of [R,S]){await http().post('/payday/me/onboarding').set(H).send({acknowledged:true}).expect(200);await http().post(`/payday/training/${course.id}/complete`).set(H).send({revision:1,acknowledged:true}).expect(200);}
  for(const u of rows.slice(2,4))await http().post(`/payday/employees/${u.id}`).set(A).send({status:'ACTIVE',territory:'Sandton',employmentReference:'test-contract',basicCents:550000,weeklyHours:40}).expect(200);
+ const lenderInvite=(await http().post('/lender-onboarding/invitations').set(R).send({name:'Field Lender',email:'field-lender@test.invalid'}).expect(201)).body;
+ const track=(await http().get('/lender-onboarding/invitations').set(R).expect(200)).body[0];
+ assert.equal(track.lender_id,lenderInvite.id);
+ assert.equal(track.email_status,'QUEUED');
+ assert.equal((await http().get('/lender-onboarding/invitations').set(S).expect(200)).body.length,0);
+ await http().post('/lender-onboarding/invitations').set(C).send({name:'Consumer invite',email:'other@test.invalid'}).expect(403);
+ const {lenderInviteToken}=require('../dist/lender/onboarding-token');
+ const token=lenderInviteToken(track.id);
+ await http().post('/lender-onboarding/open').send({token:token.slice(0,-1)+(token.endsWith('A')?'B':'A')}).expect(404);
+ assert.equal((await http().post('/lender-onboarding/open').send({token}).expect(201)).body.name,'Field Lender');
+ await http().post('/lender-onboarding/invitations').set(B).send({name:'Duplicate',email:'field-lender@test.invalid'}).expect(409);
+ await http().post('/lender-onboarding/organisations/'+lenderInvite.id+'/message').set(R).send({message:'Please upload proof.'}).expect(403);
+ await http().post('/lender-onboarding/organisations/'+lenderInvite.id+'/message').set(A).send({message:'Please upload proof.'}).expect(201);
+ await http().post('/lender-onboarding/open').send({token}).expect(404);
+ const current=(await http().get('/lender-onboarding/invitations').set(A).expect(200)).body.find(x=>x.lender_id===lenderInvite.id&&!x.revoked_at);
+ const claim={token:lenderInviteToken(current.id),firstName:'Field',lastName:'Lender',password:'A-unique-demo-password',consent:true};
+ await http().post('/lender-onboarding/claim').send({...claim,consent:false}).expect(400);
+ await http().post('/lender-onboarding/claim').send(claim).expect(201);
+ await http().post('/lender-onboarding/claim').send(claim).expect(404);
+ const account=await db.query.users.findFirst({where:eq(schema.users.email,'field-lender@test.invalid')});
+ const lend={Authorization:'Bearer '+(await app.get(AuthService).issueTokens(account)).accessToken};
+ await http().put('/lender/org').set(lend).send({name:'Field Lender',contactEmail:'field-lender@test.invalid',contactPhone:'0821234567',ncrNumber:'NCRCP9999'}).expect(200);
+ await http().post('/admin/lenders/'+lenderInvite.id+'/review').set(A).send({status:'ACCREDITED'}).expect(400);
+ const {REQUIRED_DOCUMENTS}=require('@xtra/shared');
+ for (const type of REQUIRED_DOCUMENTS) {
+   const doc=(await http().post('/lender-onboarding/organisations/'+lenderInvite.id+'/documents').set(B)
+     .field('type',type).attach('file',Buffer.from('%PDF-1.4\nSample fixture'),'test.pdf').expect(201)).body;
+   await http().post('/admin/lenders/'+lenderInvite.id+'/documents/'+doc.id).set(B).send({status:'ACCEPTED'}).expect(200);
+ }
+ await http().post('/lender-onboarding/organisations/'+lenderInvite.id+'/submit').set(R).expect(403);
+ await http().post('/lender-onboarding/organisations/'+lenderInvite.id+'/submit').set(B).expect(201);
+ await http().post('/admin/lenders/'+lenderInvite.id+'/review').set(A).send({status:'UNDER_REVIEW'}).expect(200);
+ await http().post('/admin/lenders/'+lenderInvite.id+'/review').set(B).send({status:'ACCREDITED'}).expect(200);
+ await http().post('/lender-onboarding/organisations/'+lenderInvite.id+'/message').set(B).send({message:'Please upload your current letter.'}).expect(201);
+ const activity=(await pg.query('SELECT cta,path,title FROM activity_notifications WHERE user_id=$1',[account.id])).rows;
+ for(const title of ['Your lender account is ready','Lender application submitted','Lender application under review','Lender accreditation approved','Action requested on your lender profile'])
+   assert(activity.some(row=>row.title===title && row.path==='/lender/accreditation'));
+ const {ActivityNotifications,notificationUrl}=require('../dist/personal-loans/activity-notifications');
+ assert.match(notificationUrl('/lender-invite/'+current.id),/\/lender-invite#invite=/);
+ const previousFetch=global.fetch;
+ let sent=0;
+ process.env.RESEND_API_KEY='test-resend-not-real';
+ process.env.NOTIFICATION_FROM_EMAIL='XTRA-CASH <sender@test.invalid>';
+ try {
+   global.fetch=async (url,params)=>{
+     assert.equal(url,'https://api.resend.com/emails');
+     assert.match(params.headers['Idempotency-Key'],/^xtra-notification\//);
+     const data=JSON.parse(params.body);
+     assert.deepEqual(data.to,['field-lender@test.invalid']);
+     assert.match(data.html,/XTRA-CASH/);
+     assert.match(data.text,/https:\/\/.*\/lender\/accreditation/);
+     return Response.json({id:'test-provider-'+(++sent)});
+   };
+   await app.get(ActivityNotifications).process(20);
+   assert.equal(sent,5);
+ } finally {
+   global.fetch=previousFetch;
+   delete process.env.RESEND_API_KEY; delete process.env.NOTIFICATION_FROM_EMAIL;
+ }
+ console.log('PASS: lender invitations, staff attribution, single-use registration, documents, review and email queue');
  const payload={clientKey:'lead-once',legalName:'Test Employer',registrationNumber:'2026/123456/07',contactName:'Payroll Test',contactChannel:'payroll@test.invalid',address:'Sandton',headcount:200,permissionReference:'in-person permission recorded',nextAction:'HR meeting',followUpAt:'2026-11-05T07:00:00.000Z'};
  const lead=(await http().post('/payday/employers').set(R).send(payload).expect(201)).body;
  // A link can be created before the lead exists. The bearer is never returned in staff listings.

@@ -10,8 +10,18 @@ import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
 import { decryptIdentity, encryptIdentity } from '../auth/identity-crypto';
 import { parse } from '../payday/payday.dto';
 
+import { lenderInviteId, lenderInviteToken, lenderPortalPath } from '../lender/onboarding-token';
+
+const escapeHtml = (s: string) => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+
 export function notificationUrl(path: string) {
-  if (!/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|pay|wallet)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
+  const inviteId = path.startsWith('/lender-invite/') ? path.slice('/lender-invite/'.length) : '';
+  if (lenderInviteId.test(inviteId)) {
+    const url = new URL('/lender-invite', process.env.CUSTOMER_APP_URL || 'https://xtra-cash.vercel.app');
+    url.hash = 'invite=' + lenderInviteToken(inviteId);
+    return url.toString();
+  }
+  if (path !== lenderPortalPath && !/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|pay|wallet)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
     throw new BadRequestException('Notification destination unavailable.');
   const admin = path === '/money' || path.startsWith('/applications/');
   const origin = admin ? process.env.ADMIN_APP_URL || 'https://xtra-cash-admin.vercel.app'
@@ -68,7 +78,7 @@ export class ActivityNotifications {
       "UPDATE notification_deliveries SET status='SENDING',lease_until=now()+interval '2 minutes',attempts=attempts+1 WHERE id IN (SELECT id FROM notification_deliveries WHERE (status IN ('QUEUED','FAILED','UNAVAILABLE') OR (status='SENDING' AND lease_until<now())) AND next_attempt<=now() AND attempts<8 AND ((channel='EMAIL' AND $1) OR (channel='PUSH' AND $2)) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT $3) RETURNING id",
       [config.email,config.push,limit]);
     await Promise.all(leased.rows.map(async job => {
-      const result = await this.pool.query('SELECT d.*,n.title,n.body,n.path,n.cta,u.email,s.payload_encrypted,s.active FROM notification_deliveries d JOIN activity_notifications n ON n.id=d.notification_id JOIN users u ON u.id=n.user_id LEFT JOIN notification_devices s ON s.id=d.device_id AND s.user_id=n.user_id WHERE d.id=$1 AND u.status=$2', [job.id,'ACTIVE']);
+      const result = await this.pool.query('SELECT d.*,n.title,n.body,n.path,n.cta,n.user_id,u.email,s.payload_encrypted,s.active FROM notification_deliveries d JOIN activity_notifications n ON n.id=d.notification_id JOIN users u ON u.id=n.user_id LEFT JOIN notification_devices s ON s.id=d.device_id AND s.user_id=n.user_id WHERE d.id=$1 AND (u.status=$2 OR n.path LIKE $3)', [job.id,'ACTIVE','/lender-invite/%']);
       const row = result.rows[0];
       if (!row) {
         await this.pool.query("UPDATE notification_deliveries SET status='UNAVAILABLE',attempts=8,error_code='ACCOUNT_UNAVAILABLE',lease_until=NULL WHERE id=$1", [job.id]);
@@ -76,6 +86,13 @@ export class ActivityNotifications {
       }
       let status = 'ACCEPTED', code: string | null = null, reference: string | null = null;
       try {
+        if (row.path.startsWith('/lender-invite/')) {
+          const invite = await this.pool.query("SELECT i.id FROM lender_onboarding_invites i JOIN lender_orgs l ON l.id=i.lender_id WHERE i.id::text=$1 AND l.owner_user_id=$2 AND i.expires_at>now() AND i.claimed_at IS NULL AND i.revoked_at IS NULL", [row.path.slice('/lender-invite/'.length),row.user_id]);
+          if (!invite.rows.length) {
+            await this.pool.query("UPDATE notification_deliveries SET status='UNAVAILABLE',attempts=8,error_code='INVITE_CLOSED',lease_until=NULL WHERE id=$1",[job.id]);
+            return;
+          }
+        }
         const url = notificationUrl(row.path);
         if (row.channel === 'EMAIL') {
           if (!row.email) { status = 'UNAVAILABLE'; code = 'NO_EMAIL'; }
@@ -86,9 +103,9 @@ export class ActivityNotifications {
               body: JSON.stringify({ from: process.env.NOTIFICATION_FROM_EMAIL, to: [row.email],
                 subject: 'XTRA-CASH · ' + row.title, text: row.body + '\n\n' + row.cta + '\n' + url,
                 html: '<div style="font-family:Arial,sans-serif;color:#27123b;max-width:560px;margin:auto;padding:24px">'
-                  + '<h2 style="color:#7100ad">XTRA-CASH</h2><h3>' + row.title + '</h3><p>' + row.body
+                  + '<h2 style="color:#7100ad">XTRA-CASH</h2><h3>' + escapeHtml(row.title) + '</h3><p>' + escapeHtml(row.body).replaceAll('\n','<br>')
                   + '</p><a style="display:inline-block;background:#7100ad;color:white;padding:14px 20px;border-radius:12px;text-decoration:none" href="'
-                  + url + '">' + row.cta + '</a><p style="font-size:12px">Sign in to securely view your account.</p></div>' }),
+                  + escapeHtml(url) + '">' + escapeHtml(row.cta) + '</a><p style="font-size:12px">Sign in to securely view your account.</p></div>' }),
               signal: AbortSignal.timeout(7000) });
             if (!response.ok) throw new Error('EMAIL_HTTP_' + response.status);
             const sent = await response.json() as { id?: string };
@@ -127,7 +144,7 @@ export class NotificationDispatchInterceptor implements NestInterceptor {
   constructor(private notifications: ActivityNotifications) {}
   intercept(context: ExecutionContext, next: CallHandler) {
     const req = context.switchToHttp().getRequest();
-    const relevant = req.method !== 'GET' && /personal-loans|loan-operations|wallet\/deposits/.test(req.url);
+    const relevant = req.method !== 'GET' && /personal-loans|loan-operations|wallet\/deposits|lender-onboarding|lender\/accreditation|admin\/lenders/.test(req.url);
     return relevant ? next.handle().pipe(mergeMap(async value => {
       try { await this.notifications.process(4); } catch { /* The durable queue retries through the scheduled job. */ }
       return value;

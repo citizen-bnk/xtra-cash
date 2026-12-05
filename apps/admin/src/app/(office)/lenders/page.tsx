@@ -2,13 +2,17 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatZAR } from '@xtra/shared';
-import { Badge, Loading, PageHeader, RecordActions, StatusBadge, Table, Tabs, useApi, useClient } from '@xtra/ui';
+import { Alert, Badge, Button, Field, Input, Loading, Modal, PageHeader, RecordActions, StatusBadge, Table, Tabs, useApi, useClient } from '@xtra/ui';
 const WEB_URL = (process.env.NEXT_PUBLIC_WEB_URL ?? 'https://xtra-cash.vercel.app').replace(/\/$/, '');
 
 export default function LendersPage() {
   const router = useRouter();
+  const [adding,setAdding]=useState(false);
+  const [working,setWorking]=useState(false);
+  const [error,setError]=useState('');
   const [status, setStatus] = useState('');
   const lenders = useApi((c) => c.admin.lenders(status || undefined), [status]);
+  const delivery=useApi(c=>c.request<{email:boolean}>('GET','/notifications/configuration'));
   const client = useClient();
   const openLenderSupport = async (lenderId: string) => {
     const tab = window.open('about:blank', '_blank');
@@ -23,7 +27,27 @@ export default function LendersPage() {
   };
   return (
     <div>
-      <PageHeader title="Credit Mall lenders" subtitle="Accreditation, liquidity and compliance for every lending stall." />
+      <PageHeader title="Credit Mall lenders" subtitle="Accreditation, liquidity and compliance for every lending stall." actions={<Button onClick={()=>{setError('');setAdding(true);}}>Add lender</Button>} />
+      {delivery.data?.email===false&&<Alert tone="amber">Email delivery is awaiting setup. New invitations will remain queued.</Alert>}
+      {adding&&<Modal open title="Add a micro-lender" onClose={()=>{if(!working)setAdding(false);}}>
+        <form className="space-y-3" onSubmit={async e=>{
+          e.preventDefault();
+          if(working)return;
+          const values=Object.fromEntries(Array.from(new FormData(e.currentTarget)).filter(([,value])=>String(value).trim()));
+          setWorking(true);setError('');
+          try{const lender=await client.request<{id:string}>('POST','/lender-onboarding/invitations',values);router.push('/lenders/'+lender.id);}
+          catch(cause){setError(cause instanceof Error?cause.message:'Could not add lender.');}
+          finally{setWorking(false);}
+        }}>
+          {error&&<Alert tone="red">{error}</Alert>}
+          <Field label="Registered business name"><Input name="name" required minLength={2} maxLength={120}/></Field>
+          <Field label="Representative’s account email"><Input name="email" type="email" required maxLength={254}/></Field>
+          <Field label="Business phone (optional)"><Input name="contactPhone" type="tel" minLength={10} maxLength={15}/></Field>
+          <Field label="Company registration number (optional)"><Input name="registrationNumber" maxLength={40}/></Field>
+          <Field label="NCR number (optional)"><Input name="ncrNumber" maxLength={40}/></Field>
+          <Button loading={working} type="submit">Create record and queue invitation</Button>
+        </form>
+      </Modal>}
       <Tabs
         value={status}
         onChange={setStatus}
