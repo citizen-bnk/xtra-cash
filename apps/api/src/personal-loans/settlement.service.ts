@@ -59,6 +59,9 @@ const digest = (v: unknown) =>
 export const loanDepositReference = (applicationId: string) => `XC${digest(applicationId).slice(0, 16).toUpperCase()}`;
 const isAdmin = (a: AuthUser) =>
   a.roles.some((r) => r === "ADMIN" || r === "SUPER_ADMIN");
+import { lockBankReference } from './bank-reference';
+import type { ExternalPaymentInput } from './settlement.dto';
+const calendar = new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Johannesburg',dateStyle:'short'});
 const reserve = (id: string) => `liability:funding_reserved:${id}`;
 const hold = (id: string) => `liability:withdrawal_pending:${id}`;
 const safeMovement = (m: typeof movements.$inferSelect) => {
@@ -197,7 +200,8 @@ export class SettlementService {
       .where(and(eq(vaultDocumentReviews.applicationId, id), inArray(vaultDocumentReviews.documentId, linkedDocuments.map(x => x.document.id)))) : [];
     return {
       depositReference: agreement?.terms.depositReference ?? (agreement ? loanDepositReference(id) : undefined),
-      externalPayment: externalPayment ? { depositReference: externalPayment.depositReference, amountCents: externalPayment.amountCents, note: externalPayment.note, confirmedAt: externalPayment.confirmedAt } : null,
+      externalPayment: externalPayment ? { depositReference: externalPayment.depositReference, amountCents: externalPayment.amountCents, note: isAdmin(a) ? externalPayment.note : null, confirmedAt: externalPayment.confirmedAt,
+        route:externalPayment.route, bankReference:externalPayment.bankReference, paidAt:externalPayment.paidAt } : null,
       humanReviewPending:!!humanReview,
       application: app,
       documents: linkedDocuments.map(({ document }) => ({ id: document.id, type: document.type, originalName: document.originalName, status: document.status, processingNote: document.processingNote, createdAt: document.createdAt, reviews: docReviews.filter(review => review.documentId === document.id).map(review => ({ status: review.status, comment: review.comment, createdAt: review.createdAt })) })),
@@ -517,13 +521,18 @@ export class SettlementService {
       return { ok: true };
     });
   }
-  async confirmExternalPayment(a: AuthUser, id: string, input: {confirmed: true; note: string}) {
+  async confirmExternalPayment(a: AuthUser, id: string, input: ExternalPaymentInput) {
     if (!isAdmin(a)) throw new ForbiddenException();
     return this.db.transaction(async tx => {
       const app = await this.app(a, id, tx, true);
       if (app.userId === a.id) throw new ForbiddenException('You cannot confirm payment to yourself.');
       const [prior] = await tx.select().from(externalLoanPayments).where(eq(externalLoanPayments.applicationId, id));
-      if (prior) return {ok: true, depositReference: prior.depositReference};
+      if (prior) {
+        if ('route' in input && (prior.route !== input.route || prior.bankReference !== input.bankReference ||
+            prior.amountCents !== input.amountCents || !prior.paidAt || calendar.format(prior.paidAt)!==input.paidOn))
+          throw new ConflictException('A different disbursement is already recorded for this application.');
+        return {ok: true, depositReference: prior.depositReference};
+      }
       const [ag] = await tx.select().from(agreements).where(eq(agreements.applicationId, id)).for('update');
       if (!ag || app.status !== 'ACCEPTED' || ag.status !== 'ACCEPTED' || !ag.acceptedAt || ag.loanId)
         throw new ConflictException('An accepted agreement is required before confirming payment.');
@@ -531,20 +540,43 @@ export class SettlementService {
       if (pending) throw new ConflictException('A platform funding transfer already exists. Reconcile it before recording an external payment.');
       const [review] = await tx.select().from(lenderAgentRuns).where(and(eq(lenderAgentRuns.applicationId,id),eq(lenderAgentRuns.step,'HUMAN_REVIEW'),eq(lenderAgentRuns.result,'OPEN')));
       if (review) throw new ConflictException('Resolve the requested human review first.');
-      const t = ag.terms, q = quoteLoan(t.principalCents,t), paidAt = new Date();
+      const t = ag.terms, q = quoteLoan(t.principalCents,t);
+      const details = 'route' in input ? input : null;
+      const route = details?.route ?? 'WALLET_DEPOSIT';
+      const paidAt = details ? new Date(details.paidOn + 'T00:00:00+02:00') : new Date();
+      if (details && (details.amountCents!==t.principalCents || details.paidOn>calendar.format(new Date()) ||
+          details.paidOn<calendar.format(ag.acceptedAt))) throw new BadRequestException('Match the signed principal and use a payment date between acceptance and today.');
+      if (details) {
+        await lockBankReference(tx,details.bankReference);
+        const walletDeposit=await tx.execute(sql`SELECT 1 FROM wallet_deposits WHERE upper(bank_reference)=${details.bankReference} LIMIT 1`);
+        if (walletDeposit.rows.length) throw new ConflictException('This reference has already been used to credit a wallet.');
+        const [used] = await tx.select({id:externalLoanPayments.id}).from(externalLoanPayments).where(eq(externalLoanPayments.bankReference,details.bankReference));
+        if (used) throw new ConflictException('This bank payment reference is already recorded.');
+      }
       const [loan] = await tx.insert(loans).values({userId:app.userId, offerId:t.offerId, lenderId:ag.lenderId, principalCents:t.principalCents, termMonths:t.termMonths, monthlyInterestRateBps:t.monthlyInterestRateBps, initiationFeeCents:t.initiationFeeCents, monthlyServiceFeeCents:t.monthlyServiceFeeCents, totalRepayableCents:q.totalRepayableCents, outstandingCents:q.totalRepayableCents}).returning();
       await tx.insert(installments).values(q.schedule.map(i=>({loanId:loan.id,seq:i.seq,dueDate:addMonths(paidAt,i.seq),amountCents:i.amountCents})));
       const reference = t.depositReference ?? loanDepositReference(id);
-      const [payment] = await tx.insert(externalLoanPayments).values({applicationId:id,agreementId:ag.id,depositReference:reference,amountCents:t.principalCents,note:input.note,confirmedBy:a.id}).returning();
-      await tx.update(users).set({ walletBalanceCents: sql`${users.walletBalanceCents}+${t.principalCents}` }).where(eq(users.id, app.userId));
+      const [payment] = await tx.insert(externalLoanPayments).values({applicationId:id,agreementId:ag.id,depositReference:reference,amountCents:t.principalCents,note:input.note,confirmedBy:a.id,route,bankReference:details?.bankReference,paidAt}).returning();
+      if (route==='WALLET_DEPOSIT') {
+        await tx.update(users).set({ walletBalanceCents: sql`${users.walletBalanceCents}+${t.principalCents}` }).where(eq(users.id, app.userId));
       await this.ledger.post(tx, { type: 'personal_wallet_funded_external', refType: 'external_loan_payment', refId: payment.id, memo: `Deposit ${reference} received and credited to applicant wallet` }, [
         { account: Accounts.bank, amountCents: t.principalCents },
         { account: Accounts.consumerWallet(app.userId), amountCents: -t.principalCents },
       ]);
+      } else if(route==='PLATFORM_BANK') {
+        const funded=await tx.update(lenderOrgs).set({availableCents:sql`${lenderOrgs.availableCents}-${t.principalCents}`})
+          .where(and(eq(lenderOrgs.id,ag.lenderId),sql`${lenderOrgs.availableCents}>=${t.principalCents}`)).returning({id:lenderOrgs.id});
+        if (!funded.length) throw new ConflictException('Reconcile the lender’s prefunded balance before recording this platform payout.');
+        await this.ledger.post(tx,{type:'personal_manual_bank_payout',refType:'external_loan_payment',refId:payment.id},[
+          {account:Accounts.lenderFunds(ag.lenderId),amountCents:t.principalCents},
+          {account:Accounts.bank,amountCents:-t.principalCents},
+        ]);
+      }
+      const summary = route==='WALLET_DEPOSIT' ? 'Lender deposit received and credited to your XTRA-CASH wallet.' : 'Your loan payment to your bank account was recorded.';
       await tx.update(agreements).set({status:'FUNDED',loanId:loan.id}).where(eq(agreements.id,ag.id));
-      await tx.update(applications).set({status:'DISBURSED',reviewNotes:`Lender deposit received and credited to XTRA-CASH wallet. Deposit reference: ${reference}.`}).where(eq(applications.id,id));
-      await this.event(tx,id,a.id,'DISBURSED',`Lender deposit received and credited to your XTRA-CASH wallet. Reference ${reference}. Your loan repayment schedule is ready.`);
-      await this.audit.log(a,'personal_loan.external_payment_confirmed','personal_loan_application',id,{depositReference:reference,amountCents:t.principalCents,note:input.note,loanId:loan.id,walletCredited:true},tx);
+      await tx.update(applications).set({status:'DISBURSED',reviewNotes:summary}).where(eq(applications.id,id));
+      await this.event(tx,id,a.id,'DISBURSED',`${summary} Your loan repayment schedule is ready.`);
+      await this.audit.log(a,'personal_loan.external_payment_confirmed','personal_loan_application',id,{depositReference:reference,amountCents:t.principalCents,note:input.note,loanId:loan.id,route,bankReference:details?.bankReference,paidAt,walletCredited:route==='WALLET_DEPOSIT'},tx);
       return {ok:true,depositReference:reference};
     });
   }

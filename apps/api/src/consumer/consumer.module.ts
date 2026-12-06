@@ -8,10 +8,12 @@ import { CardsService } from './cards.service';
 import { AuthorizationService } from './authorization.service';
 import { LoansService } from './loans.service';
 
+import { WalletMandates, WalletRecoveryController } from './wallet-recovery';
+
 @Module({
   imports: [AffiliateModule],
-  controllers: [ConsumerController, ServiceProfileController],
-  providers: [KycService, CreditService, CardsService, AuthorizationService, LoansService],
+  controllers: [ConsumerController, ServiceProfileController, WalletRecoveryController],
+  providers: [KycService, CreditService, CardsService, AuthorizationService, LoansService, WalletMandates],
   exports: [KycService, CreditService, CardsService, AuthorizationService, LoansService],
 })
 export class ConsumerModule {}

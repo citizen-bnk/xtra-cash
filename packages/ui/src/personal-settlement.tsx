@@ -30,6 +30,7 @@ import {
   StatusBadge,
   Textarea,
 } from "./components";
+import { DisbursementEvidence, RecordDisbursement } from './disbursement';
 import { RecordActions } from "./record-actions";
 const reviewStates = [
   "SUBMITTED",
@@ -49,8 +50,6 @@ export function PersonalSettlementView({
   const { client, me } = useAuth();
   const [panel, setPanel] = useState<null | 'details' | 'documents' | 'activity' | 'journey' | 'guarantee' | 'messages'>(null);
   const [intervening, setIntervening] = useState(false);
-  const [paymentNote, setPaymentNote] = useState('');
-  const [paymentConfirmed, setPaymentConfirmed] = useState(false);
   const [humanReviewOpen, setHumanReviewOpen] = useState(false), [offerSent, setOfferSent] = useState(false);
   const [decisionOpen, setDecisionOpen] = useState(false), [quickAction, setQuickAction] = useState<null | 'INFO' | 'HOLD' | 'DECLINE'>(null), [decisionNote, setDecisionNote] = useState('');
   const data = useApi(
@@ -211,12 +210,14 @@ export function PersonalSettlementView({
       <Modal open={!reviewer && panel === 'journey'} title="Loan journey" onClose={() => setPanel(null)}><LoanJourney status={d.application.status} reviewer={false} externalPayment={!!d.externalPayment} /></Modal>
       {reviewer && (!isOffice || intervening) && <LenderReviewWorkspace applicationId={applicationId} />}
       {d.depositReference && !reviewer && <Card><h2 className="font-semibold">Bank deposit reference</h2><p className="my-2 font-mono text-lg font-bold">{d.depositReference}</p><p className="text-sm text-muted">The lender must use this exact reference when paying the XTRA-CASH settlement account so the deposit can be matched to this loan.</p></Card>}
-      {d.externalPayment && !reviewer && <Card className="overflow-hidden border-emerald-200 p-0"><div className="bg-gradient-to-r from-[#16794b] to-[#2a9d8f] px-4 py-4 text-white"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-full bg-white/15"><BadgeCheck className="h-6 w-6" /></span><div><p className="text-[10px] font-bold uppercase tracking-[.15em] text-white/75">Funds disbursed</p><h2 className="font-bold text-white">Money is in your wallet</h2></div></div><p className="mt-3 text-2xl font-black">{formatZAR(d.externalPayment.amountCents)}</p></div><div className="space-y-3 p-4"><p className="text-sm">Credited {new Date(d.externalPayment.confirmedAt).toLocaleString('en-ZA')}. {d.externalPayment.note}</p><p className="text-xs text-muted">Deposit reference: <span className="font-mono font-semibold">{d.externalPayment.depositReference}</span>. Bank transfers will be available when wallet withdrawals are enabled.</p>{!isOffice && <div className="grid grid-cols-2 gap-2"><a href="/app/card" className="inline-flex min-h-10 items-center justify-center rounded-xl border border-brand-purple/30 px-3 text-center text-xs font-bold text-brand-purple">View my card</a><a href="/app/loans" className="inline-flex min-h-10 items-center justify-center rounded-xl bg-gradient-to-r from-[#8c00cf] to-[#d91f63] px-3 text-center text-xs font-bold text-white">Repayment plan</a></div>}</div></Card>}
+      {d.externalPayment && !reviewer && <Card className="overflow-hidden border-emerald-200 p-0"><div className="bg-gradient-to-r from-[#16794b] to-[#2a9d8f] px-4 py-4 text-white"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-full bg-white/15"><BadgeCheck className="h-6 w-6" /></span><div><p className="text-[10px] font-bold uppercase tracking-[.15em] text-white/75">Funds disbursed</p><h2 className="font-bold text-white">{d.externalPayment.route && d.externalPayment.route!=='WALLET_DEPOSIT'?'Payment to your bank recorded':'Money is in your wallet'}</h2></div></div><p className="mt-3 text-2xl font-black">{formatZAR(d.externalPayment.amountCents)}</p></div><div className="space-y-3 p-4"><p className="text-sm">Payment date {new Date(d.externalPayment.paidAt ?? d.externalPayment.confirmedAt).toLocaleString('en-ZA')}. {d.externalPayment.note}</p><p className="text-xs text-muted">Payment reference: <span className="font-mono font-semibold">{d.externalPayment.bankReference ?? d.externalPayment.depositReference}</span>.</p>{!isOffice && <div className="grid grid-cols-2 gap-2"><a href="/app/card" className="inline-flex min-h-10 items-center justify-center rounded-xl border border-brand-purple/30 px-3 text-center text-xs font-bold text-brand-purple">View my card</a><a href="/app/loans" className="inline-flex min-h-10 items-center justify-center rounded-xl bg-gradient-to-r from-[#8c00cf] to-[#d91f63] px-3 text-center text-xs font-bold text-white">Repayment plan</a></div>}</div></Card>}
       {isOffice && !reviewer && <div className="flex items-center justify-between gap-3 rounded-xl border p-3"><p className="text-sm text-muted">Staff oversight · Customer and lender manage this loan.</p><Button variant="secondary" onClick={() => setIntervening(!intervening)}>{intervening ? 'Close intervention' : 'Intervene'}</Button></div>}
       {isOffice && d.application.status === "ACCEPTED" && (
         <Alert tone="blue">The applicant accepted the agreement. Confirm the lender’s settlement deposit below.</Alert>
       )}
       {(error || data.error) && <Alert tone="red">{error || data.error}</Alert>}
+      {isOffice && ['ACCEPTED','FUNDING_PENDING','DISBURSED'].includes(d.application.status) && <DisbursementEvidence applicationId={applicationId} reference={d.depositReference} />}
+      {isOffice&&d.externalPayment&&<Alert tone="green">Recorded {formatZAR(d.externalPayment.amountCents)} · {d.externalPayment.bankReference??d.externalPayment.depositReference} · {new Date(d.externalPayment.paidAt??d.externalPayment.confirmedAt).toLocaleDateString('en-ZA',{timeZone:'Africa/Johannesburg'})}</Alert>}
       {reviewer && ['ACCEPTED','FUNDING_PENDING'].includes(d.application.status) && !d.configuration.enabled && !d.externalPayment && (
         <Alert tone="amber">
           The lender pays the loan amount into the XTRA-CASH settlement account using the deposit reference. After an administrator confirms receipt, the full loan amount is credited to the applicant’s XTRA-CASH wallet.
@@ -335,7 +336,7 @@ export function PersonalSettlementView({
               </Button>
             </div>
           )}
-          {reviewer && isOffice && d.application.status === 'ACCEPTED' && <div className="space-y-3 rounded-xl border p-4"><h3 className="font-semibold">Confirm deposit and credit wallet</h3><p className="text-sm">Amount to credit: {formatZAR(ag.terms.principalCents)}. Deposit reference: <strong>{d.depositReference}</strong></p><Field label="Receipt note" hint="Record the settlement account receipt details for reconciliation. Do not include full bank account numbers."><Textarea maxLength={1000} value={paymentNote} onChange={e=>setPaymentNote(e.target.value)}/></Field><label className="flex gap-2 text-sm"><input type="checkbox" checked={paymentConfirmed} onChange={e=>setPaymentConfirmed(e.target.checked)}/>I confirm this lender deposit has been received in the XTRA-CASH settlement account and authorise crediting the applicant’s wallet.</label><Button loading={busy} disabled={!paymentConfirmed || paymentNote.trim().length < 3} onClick={()=>act('external-payment',{confirmed:true,note:paymentNote})}>Confirm receipt and credit wallet</Button>{d.configuration.enabled && intervening && <Button variant="secondary" loading={busy} disabled={ag.approvedBy === me?.id} onClick={()=>act('fund')}>Use integrated wallet funding</Button>}</div>}
+          {reviewer && isOffice && d.application.status === 'ACCEPTED' && <div className="space-y-3"><RecordDisbursement principal={ag.terms.principalCents} reference={d.depositReference} busy={busy} onRecord={body=>act('external-payment',body)} />{d.configuration.enabled&&intervening&&<Button variant="secondary" loading={busy} disabled={ag.approvedBy===me?.id} onClick={()=>act('fund')}>Use integrated wallet funding</Button>}</div>}
           {ag.loanId && (
             <a
               className="block font-semibold underline"

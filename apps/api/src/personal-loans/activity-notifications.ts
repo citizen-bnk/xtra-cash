@@ -21,7 +21,7 @@ export function notificationUrl(path: string) {
     url.hash = 'invite=' + lenderInviteToken(inviteId);
     return url.toString();
   }
-  if (path !== lenderPortalPath && !/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|pay|wallet)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
+  if (path !== lenderPortalPath && !/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|loans\/[A-Za-z0-9-]+|pay|wallet)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
     throw new BadRequestException('Notification destination unavailable.');
   const admin = path === '/money' || path.startsWith('/applications/');
   const origin = admin ? process.env.ADMIN_APP_URL || 'https://xtra-cash-admin.vercel.app'
@@ -144,7 +144,7 @@ export class NotificationDispatchInterceptor implements NestInterceptor {
   constructor(private notifications: ActivityNotifications) {}
   intercept(context: ExecutionContext, next: CallHandler) {
     const req = context.switchToHttp().getRequest();
-    const relevant = req.method !== 'GET' && /personal-loans|loan-operations|wallet\/deposits|lender-onboarding|lender\/accreditation|admin\/lenders/.test(req.url);
+    const relevant = req.method !== 'GET' && /personal-loans|loan-operations|wallet\/deposits|settlement|me\/loans|lender-onboarding|lender\/accreditation|admin\/lenders/.test(req.url);
     return relevant ? next.handle().pipe(mergeMap(async value => {
       try { await this.notifications.process(4); } catch { /* The durable queue retries through the scheduled job. */ }
       return value;

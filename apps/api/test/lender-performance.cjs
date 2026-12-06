@@ -146,7 +146,48 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   process.env.NODE_ENV=priorNodeEnv;
   const accepted = (await http().get('/loan-operations/notifications').set(headers[0]).expect(200)).body.notifications;
   assert.ok(accepted.some(item => item.title === 'Applicant signed your loan agreement'));
-  await http().post(applicationUrl + '/external-payment').set(headers[3]).send({confirmed:true,note:'Confirmed test bank receipt'}).expect(201);
+  const reference=(await http().get(applicationUrl).set(headers[3]).expect(200)).body.depositReference;
+  const proofUrl='/disbursement-proof/'+application.id;
+  const pdf=Buffer.from('%PDF-1.4 isolated proof');
+  await http().post(proofUrl).set(headers[2]).attach('file',pdf,'payout.pdf').expect(403);
+  await http().post(proofUrl).set(headers[3]).attach('file',Buffer.from('not a PDF'),'payout.pdf').expect(400);
+  const proof=(await http().post(proofUrl).set(headers[3]).attach('file',pdf,'payout.pdf').expect(201)).body;
+  assert.equal((await http().post(proofUrl).set(headers[3]).attach('file',pdf,'payout.pdf').expect(201)).body.id,proof.id);
+  await http().get(proofUrl+'/'+proof.id).set(headers[2]).expect(403);
+  await http().get(proofUrl+'/'+proof.id).set(headers[3]).expect(200);
+  assert.equal((await db.select().from(schema.loans)).length,before.length);
+  const mockFetch=global.fetch;
+  const secret=Buffer.alloc(32,42);
+  process.env.DISBURSEMENT_PROOF_WEBHOOK_SECRET='whsec_'+secret.toString('base64');
+  process.env.DISBURSEMENT_PROOF_INBOX='proof@test.invalid';
+  process.env.DISBURSEMENT_PROOF_RESEND_KEY='test';
+  try {
+    global.fetch=async url=>String(url).startsWith('https://api.resend.com/')?Response.json({data:[
+      {id:'728f588b-a43d-459a-8e42-2bce0786ce19',filename:'mailed.pdf',size:pdf.length,content_type:'application/pdf',
+        content_disposition:'attachment',download_url:'https://cdn.resend.app/fixture.pdf'},
+    ]}):new Response(pdf);
+    const webhook='/disbursement-proof/inbound/email';
+    const event=JSON.stringify({type:'email.received',data:{email_id:'7ab56b23-8484-4d50-844b-358cdbe5caab',to:['proof@test.invalid'],subject:'Payment '+reference}});
+    const timestamp=String(Math.floor(Date.now()/1000)),messageId='proof-isolated';
+    const signature=require('node:crypto').createHmac('sha256',secret).update(messageId+'.'+timestamp+'.'+event).digest('base64');
+    await http().post(webhook).type('json').send(event).expect(401);
+    const call=()=>http().post(webhook).set({'svix-id':messageId,'svix-timestamp':timestamp,'svix-signature':'v1,'+signature}).type('json').send(event);
+    assert.equal((await call().expect(200)).body.attached,1);
+    assert.equal((await call().expect(200)).body.attached,0);
+    assert.equal((await http().get(proofUrl).set(headers[3]).expect(200)).body.proofs.length,2);
+  } finally {
+    global.fetch=mockFetch;
+    delete process.env.DISBURSEMENT_PROOF_INBOX;delete process.env.DISBURSEMENT_PROOF_WEBHOOK_SECRET;delete process.env.DISBURSEMENT_PROOF_RESEND_KEY;
+  }
+  const paidOn=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Johannesburg',dateStyle:'short'}).format(new Date());
+  const payout={confirmed:true,route:'WALLET_DEPOSIT',bankReference:'isolated-loan-disbursement',amountCents:100000,paidOn};
+  await http().post(applicationUrl+'/external-payment').set(headers[3]).send({...payout,amountCents:9999}).expect(400);
+  await http().post(applicationUrl+'/external-payment').set(headers[3]).send(payout).expect(201);
+  await http().post(applicationUrl+'/external-payment').set(headers[3]).send(payout).expect(201);
+  await http().post(applicationUrl+'/external-payment').set(headers[3]).send({...payout,route:'DIRECT_BANK'}).expect(409);
+  await http().post('/money/wallet/deposits/credit/'+borrowerId).set(headers[4])
+    .send({amountCents:100000,bankReference:payout.bankReference,confirmed:true,note:'same receipt'}).expect(409);
+  console.log('PASS: protected proof upload, signed inbound receipt matching and idempotent payout recording.');
   const deposits = '/me/wallet/deposits';
   const deposit = (await http().post(deposits).set(headers[2]).send({amountCents:5000,clientKey:'test-deposit-key'}).expect(201)).body;
   const confirmationUrl = '/money/wallet/deposits/' + deposit.id + '/decision';
@@ -184,6 +225,36 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   assert.equal((await http().get('/wallet').set(headers[2]).expect(200)).body.availableCents,beforeWallet-10000);
   assert.equal((await db.select().from(schema.repayments).where(eq(schema.repayments.idempotencyKey,repayment.idempotencyKey))).length,1);
   console.log('PASS: wallet loan repayment, one debit on retry, changed-amount rejection and ownership.');
+  const walletBeforeRecoveryFixture = (await http().get('/wallet').set(headers[2]).expect(200)).body.availableCents;
+  const loanService=app.get(require('../dist/consumer/loans.service').LoansService);
+  const [arrearsLoan]=await db.insert(schema.loans).values({userId:borrowerId,lenderId:orgs[0].id,offerId:payable.offerId,
+    principalCents:5000,totalRepayableCents:5000,outstandingCents:5000,monthlyInterestRateBps:0,termMonths:2,initiationFeeCents:0,monthlyServiceFeeCents:0}).returning();
+  await db.insert(schema.installments).values([
+    {loanId:arrearsLoan.id,seq:1,dueDate:new Date(Date.now()-86400000),amountCents:1500,status:'OVERDUE'},
+    {loanId:arrearsLoan.id,seq:2,dueDate:new Date(Date.now()+86400000),amountCents:3500}
+  ]);
+  await db.update(schema.users).set({walletBalanceCents:800}).where(eq(schema.users.id,borrowerId));
+  const mandate='/wallet-recovery/loans/'+arrearsLoan.id;
+  await http().post(mandate).set(headers[2]).send({enabled:true}).expect(201);
+  await loanService.recoverWalletArrears();
+  assert.equal((await http().get('/wallet').set(headers[2]).expect(200)).body.availableCents,800);
+  const queue=(await http().get('/wallet-recovery/notices').set(headers[3]).expect(200)).body.find(row=>row.loan_id===arrearsLoan.id);
+  await http().post('/wallet-recovery/notices/'+queue.id).set(headers[3]).send({reference:'isolated-delivered-notice',deliveredAt:new Date().toISOString(),confirmed:true}).expect(201);
+  await loanService.recoverWalletArrears(new Date(Date.now()+1000));
+  await loanService.recoverWalletArrears(new Date(Date.now()+1000));
+  assert.equal((await http().get('/wallet').set(headers[2]).expect(200)).body.availableCents,0);
+  assert.equal((await http().get('/me/loans/'+arrearsLoan.id).set(headers[2]).expect(200)).body.outstandingCents,4200);
+  await http().post(mandate).set(headers[2]).send({enabled:false}).expect(201);
+  await db.update(schema.users).set({walletBalanceCents:4200}).where(eq(schema.users.id,borrowerId));
+  await loanService.recoverWalletArrears(new Date(Date.now()+1000));
+  assert.equal((await http().get('/wallet').set(headers[2]).expect(200)).body.availableCents,4200);
+  await http().post('/me/loans/'+arrearsLoan.id+'/repay').set(headers[2]).send({amountCents:4200,idempotencyKey:'settle-arrears-fixture'}).expect(200);
+  const complete=await pg.query('SELECT title FROM activity_notifications WHERE event_key=$1',['loan-settled:'+arrearsLoan.id]);
+  assert.equal(complete.rows.length,1);
+  assert.match(complete.rows[0].title,/Congratulations/);
+  console.log('PASS: notice gating, partial wallet recovery, revocation and one payoff notification.');
+  await db.update(schema.users).set({walletBalanceCents:walletBeforeRecoveryFixture}).where(eq(schema.users.id,borrowerId));
+
 
   const aiSchema = require('../dist/personal-loans/lender-ai.schema');
   const {createHmac} = require('node:crypto');

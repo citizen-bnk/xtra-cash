@@ -115,7 +115,7 @@ export class LoansService {
   }
 
   /** Repays a loan from the consumer's wallet, oldest installment first. */
-  async repay(userId: string, loanId: string, requestedCents: number, method = 'WALLET', idempotencyKey?: string) {
+  async repay(userId: string, loanId: string, requestedCents: number, method = 'WALLET', idempotencyKey?: string, arrearsAt?: Date) {
     if (!Number.isSafeInteger(requestedCents) || requestedCents < 1) throw new BadRequestException('Enter a valid repayment amount.');
     const s = await this.settings.get();
     await this.db.transaction(async (tx) => {
@@ -130,17 +130,24 @@ export class LoansService {
           return;
         }
       }
+      if (arrearsAt && !['ACTIVE','IN_ARREARS'].includes(loan.status)) return;
       if (loan.status === 'SETTLED') throw new BadRequestException('This loan is already settled');
-      const amount = Math.min(requestedCents, loan.outstandingCents);
-      if (user.walletBalanceCents < amount) {
-        throw new BadRequestException('Not enough money in your wallet. Top up first.');
-      }
-
-      const open = await tx
+      let open = await tx
         .select()
         .from(installments)
         .where(and(eq(installments.loanId, loanId), ne(installments.status, 'PAID')))
         .orderBy(asc(installments.seq));
+      let amount = Math.min(requestedCents, loan.outstandingCents);
+      if (arrearsAt) {
+        const { rows:[mandate] }=await tx.execute<{terms:Array<{id:string;amount_cents:number;due_date:string}>}>(sql`SELECT terms
+          FROM wallet_repayment_mandates WHERE loan_id=${loanId} AND revoked_at IS NULL
+          AND notice_delivered_at IS NOT NULL AND notice_delivered_at<${arrearsAt.toISOString()} FOR UPDATE`);
+        if (!mandate) return;
+        open=open.filter(i=>i.dueDate<arrearsAt && mandate.terms.some(t=>t.id===i.id&&t.amount_cents===i.amountCents&&Date.parse(t.due_date)===i.dueDate.valueOf()));
+        amount=Math.min(amount,user.walletBalanceCents,open.reduce((sum,i)=>sum+Math.max(i.amountCents-i.paidCents,0),0));
+        if (amount<=0) return;
+      }
+      if (user.walletBalanceCents < amount) throw new BadRequestException('Not enough money in your wallet. Top up first.');
       let left = amount;
       for (const i of open) {
         if (left <= 0) break;
@@ -184,6 +191,10 @@ export class LoansService {
           message: outstanding <= 0 ? 'Loan repaid in full from the wallet.' : 'A wallet repayment was received and applied to the loan.',
         });
       }
+      if (outstanding<=0) await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,application_id,title,body,path,cta,owner)
+        VALUES(${userId},${'loan-settled:'+loanId},${agreement?.applicationId??null},'Congratulations, your loan is paid off',
+          'Your loan balance is fully settled. Open your loan to view your final repayment and explore available options.',
+          ${'/app/loans/'+loanId},'View settled loan','Borrower') ON CONFLICT DO NOTHING`);
       await this.ledger.post(tx, { type: 'loan_repayment', refType: 'repayment', refId: r.id }, [
         { account: Accounts.consumerWallet(userId), amountCents: amount },
         { account: Accounts.lenderFunds(loan.lenderId), amountCents: -lenderShare },
@@ -225,6 +236,27 @@ export class LoansService {
       }
       return { overdueInstallments: overdue.length, loansInArrears: flagged };
     });
+  }
+
+  async recoverWalletArrears(now=new Date()){
+    const candidates=await this.db.execute<{id:string;user_id:string}>(sql`SELECT l.id,l.user_id FROM loans l
+      JOIN users u ON u.id=l.user_id JOIN wallet_repayment_mandates m ON m.loan_id=l.id
+      WHERE l.status IN ('ACTIVE','IN_ARREARS') AND u.status='ACTIVE' AND u.wallet_balance_cents>0 AND m.revoked_at IS NULL
+      AND m.notice_delivered_at<${now.toISOString()} AND EXISTS(
+        SELECT 1 FROM installments i
+        JOIN jsonb_to_recordset(m.terms) AS authorised(id text, amount_cents integer, due_date timestamptz)
+          ON authorised.id=i.id AND authorised.amount_cents=i.amount_cents AND authorised.due_date=i.due_date
+        WHERE i.loan_id=l.id AND i.status<>'PAID' AND i.paid_cents<i.amount_cents AND i.due_date<${now.toISOString()})
+      ORDER BY (SELECT min(i.due_date) FROM installments i WHERE i.loan_id=l.id AND i.paid_cents<i.amount_cents),l.id LIMIT 50`);
+    let attempted=0, skipped=0;
+    for (const loan of candidates.rows) {
+      try { await this.repay(loan.user_id,loan.id,2147483647,'AUTO_WALLET',undefined,now); attempted++; }
+      catch (error) {
+        if (error instanceof ForbiddenException || error instanceof NotFoundException) { skipped++; continue; }
+        throw error;
+      }
+    }
+    return {attempted,skipped};
   }
 
   /** Sum of repayments received by a lender (for lender stats). */
