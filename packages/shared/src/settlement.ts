@@ -20,7 +20,7 @@ export interface MoneyMovement {
 }
 export interface PersonalSettlement {
   depositReference?: string;
-  externalPayment?: null | { depositReference: string; amountCents: number; note: string; confirmedAt: string };
+  externalPayment?: null | { depositReference: string; amountCents: number; note: string | null; confirmedAt: string; route?: "WALLET_DEPOSIT" | "DIRECT_BANK" | "PLATFORM_BANK"; bankReference?: string | null; paidAt?: string | null };
   sharedReadOnly?:boolean;
   humanReviewPending?:boolean;
   application: PersonalLoanApplication;

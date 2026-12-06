@@ -1,3 +1,4 @@
+import { lockBankReference } from './bank-reference';
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Injectable, NotFoundException, Param, Post, Put } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { sql } from 'drizzle-orm';
@@ -85,6 +86,7 @@ export class AccountWalletService {
     }).strict(), body);
 
     return this.db.transaction(async tx => {
+      await this.ensureDepositReference(tx,input.bankReference);
       const target = await tx.execute<{wallet_balance_cents: number}>(sql`
         SELECT wallet_balance_cents FROM users
         WHERE id=${userId} AND status='ACTIVE' AND 'CONSUMER'=ANY(roles) FOR UPDATE`);
@@ -121,6 +123,12 @@ export class AccountWalletService {
     });
   }
 
+  private async ensureDepositReference(tx: DbOrTx, reference: string) {
+    await lockBankReference(tx,reference);
+    const paid=await tx.execute(sql`SELECT 1 FROM external_loan_payments WHERE bank_reference=${reference.toUpperCase()} LIMIT 1`);
+    if(paid.rows.length)throw new ConflictException('This reference is already recorded on a loan disbursement.');
+  }
+
   private async creditBalance(tx: DbOrTx, userId: string, amountCents: number, depositId: string) {
     const updated = await tx.execute<{wallet_balance_cents: number}>(sql`
       UPDATE users SET wallet_balance_cents=wallet_balance_cents+${amountCents}
@@ -143,6 +151,7 @@ export class AccountWalletService {
       bankReference: z.string().trim().min(3).max(150).optional() }).strict(),body);
     if (input.action === 'CONFIRM' && !input.bankReference) throw new BadRequestException('Enter the unique transaction reference from the bank statement.');
     return this.db.transaction(async tx => {
+      if (input.action==='CONFIRM') await this.ensureDepositReference(tx,input.bankReference!);
       const result = await tx.execute<{ status:string; user_id:string; amount_cents:number; bank_reference:string|null }>(
         sql`SELECT * FROM wallet_deposits WHERE id=${id} FOR UPDATE`);
       const row = result.rows[0];

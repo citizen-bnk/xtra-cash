@@ -17,4 +17,6 @@ export class JobsService {
     this.log.log(`Arrears job: ${r.overdueInstallments} installments overdue, ${r.loansInArrears} loans flagged`);
     return r;
   }
+  @Cron('*/15 * * * *', {disabled:!!process.env.VERCEL})
+  walletRecovery() { return this.loans.recoverWalletArrears(); }
 }

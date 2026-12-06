@@ -679,7 +679,7 @@ export class LoanOperationsService {
         .where(eq(applications.userId, a.id))
         .orderBy(desc(applications.createdAt))
         .limit(100);
-    const paidExternally = new Set((rows.length ? await this.db.select({id: externalLoanPayments.applicationId}).from(externalLoanPayments).where(inArray(externalLoanPayments.applicationId,rows.map(r=>r.id))) : []).map(r=>r.id));
+    const paidExternally = new Map((rows.length ? await this.db.select({id: externalLoanPayments.applicationId,route:externalLoanPayments.route}).from(externalLoanPayments).where(inArray(externalLoanPayments.applicationId,rows.map(r=>r.id))) : []).map(r=>[r.id,r.route] as const));
     const offeredProductIds = [...new Set(rows.filter(row => row.status === 'OFFERED' && row.offerId).map(row => row.offerId!))];
     const inactiveOffers = new Set((offeredProductIds.length
       ? await this.db.select({ id: loanOffers.id }).from(loanOffers)
@@ -739,7 +739,7 @@ export class LoanOperationsService {
       } else if (app.userId === a.id && app.status === "DISBURSED") {
         title = paidExternally.has(app.id) ? 'Your loan payment was sent' : "Manage your wallet";
         description =
-          paidExternally.has(app.id) ? 'The lender deposit was received and credited to your XTRA-CASH wallet. View the payment reference and repayment schedule.' : "Confirmed loan proceeds are in your wallet. EFT requires an activated banking connection and a verified own-name bank account.";
+          paidExternally.has(app.id) ? (paidExternally.get(app.id)==='WALLET_DEPOSIT'?'The lender deposit was received and credited to your XTRA-CASH wallet. View the payment reference and repayment schedule.':'View the recorded bank payout and repayment schedule.') : "Confirmed loan proceeds are in your wallet. EFT requires an activated banking connection and a verified own-name bank account.";
         cta = paidExternally.has(app.id) ? 'View payment and loan' : "Open wallet";
         owner = "Applicant";
       } else if (

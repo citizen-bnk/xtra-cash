@@ -36,11 +36,12 @@ import { VaultService } from './vault.service';
 import { CustomerAssistantController } from './customer-assistant';
 import { MarketingModule } from '../marketing/marketing.module';
 import { PersonalGuaranteesController } from './guarantees';
+import { DisbursementProofController, DisbursementProofService } from './disbursement-proof';
 @Module({
   imports: [ConsumerModule, LenderModule, MarketingModule, ActivityNotificationModule],
   controllers: [
     AccountWalletController, WalletDepositAdminController,
-    PersonalCheckoutController,
+    PersonalCheckoutController, DisbursementProofController,
     PersonalGuaranteesController,
     LoanOperationsController,
     RoutingController,
@@ -58,7 +59,7 @@ import { PersonalGuaranteesController } from './guarantees';
     CustomerAssistantController,
   ],
   providers: [
-    AccountWalletService,
+    AccountWalletService, DisbursementProofService,
     LoanOperationsService,
     RoutingService,
     LenderAccessService,

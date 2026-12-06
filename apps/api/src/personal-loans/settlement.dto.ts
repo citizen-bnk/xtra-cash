@@ -49,7 +49,13 @@ export const withdrawInput = z
 export const updateReview = z
   .object({ message: z.string().trim().min(3).max(500) })
   .strict();
-export const externalPaymentInput = z.object({
-  confirmed: z.literal(true),
-  note: z.string().trim().min(3).max(1000),
-}).strict();
+export const externalPaymentInput = z.union([
+  z.object({ confirmed:z.literal(true),note:z.string().trim().min(3).max(1000) }).strict(),
+  z.object({
+    confirmed:z.literal(true), route:z.enum(['WALLET_DEPOSIT','DIRECT_BANK','PLATFORM_BANK']),
+    bankReference:z.string().trim().min(3).max(80).transform(value=>value.toUpperCase()),
+    amountCents:z.number().int().positive().max(100_000_000), paidOn:z.iso.date(),
+    note:z.string().trim().max(1000).default(''),
+  }).strict(),
+]);
+export type ExternalPaymentInput = z.infer<typeof externalPaymentInput>;
