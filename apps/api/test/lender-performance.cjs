@@ -18,6 +18,33 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   await pg.query('UPDATE lender_orgs SET fee_commitment_required=false WHERE id=ANY($1::text[])', [orgs.map(org => org.id)]);
   const headers=await Promise.all(users.map(async u=>({Authorization:`Bearer ${(await app.get(AuthService).issueTokens(u)).accessToken}`})));
   const http=()=>request(app.getHttpServer());
+  const controls = '/admin/launch-controls';
+  const loanControl = controls + '/personalLoans';
+  const pause = { mode: 'MAINTENANCE', expectedMode: 'LIVE', expectedChangedAt: null, reason: 'Isolated maintenance check' };
+  await http().get(controls).expect(401);
+  await http().get(controls).set(headers[3]).expect(403);
+  await http().put(loanControl).set(headers[3]).send(pause).expect(403);
+  assert.equal((await http().get('/launch-status').expect(200)).body.personalLoans, 'LIVE');
+  await http().put(controls + '/unknown').set(headers[4]).send(pause).expect(400);
+  const paused = (await http().put(loanControl).set(headers[4]).send(pause).expect(200)).body;
+  await http().put(loanControl).set(headers[4]).send(pause).expect(409);
+  assert.equal((await http().get('/launch-status').expect(200)).body.personalLoans, 'MAINTENANCE');
+  assert.match((await http().post('/personal-loans/precheck').send({}).expect(503)).body.message, /temporarily unavailable/);
+  await http().post('/personal-loans/applications').set(headers[2]).send({}).expect(503);
+  await http().get('/personal-loans/applications').set(headers[2]).expect(200);
+  const disabled = (await http().put(loanControl).set(headers[4]).send({
+    mode: 'OFF', expectedMode: paused.mode, expectedChangedAt: paused.changedAt, reason: 'Isolated commissioning check',
+  }).expect(200)).body;
+  await http().post('/personal-loans/precheck').send({}).expect(503);
+  await http().put(loanControl).set(headers[4]).send({
+    mode: 'LIVE', expectedMode: disabled.mode, expectedChangedAt: disabled.changedAt, reason: 'Restore new applications',
+  }).expect(200);
+  await http().post('/personal-loans/precheck').send({}).expect(400);
+  const audit = await pg.query("select actor_id, meta from audit_logs where action='launch_feature.changed'");
+  assert.equal(audit.rows.length, 3);
+  assert.ok(audit.rows.every(row => row.actor_id === users[4].id && row.meta.reason));
+  console.log('PASS: super-admin launch control, audit, stale update, pause, disable and re-enable without blocking existing requests.');
+
   await http().get('/lender/performance').expect(401);await http().get('/lender/performance').set(headers[2]).expect(403);
   assert.equal((await http().get('/lender/performance').set(headers[1]).expect(200)).body.totals.fundedLoans,0);
   for(const [i,product] of ['BNPL','PERSONAL','BUSINESS','BNPL'].entries()){

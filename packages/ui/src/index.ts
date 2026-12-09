@@ -14,3 +14,5 @@ export * from './lender-capacity';
 export * from './personal-guarantees';
 
 export * from './wallet-deposits';
+
+export * from './launch-status';

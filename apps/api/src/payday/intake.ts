@@ -1,3 +1,4 @@
+import { RequiresLiveFeature } from '../common/launch-controls';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { BadRequestException, Body, Controller, Get, Header, HttpCode, Inject, Injectable, NotFoundException, Param, Post } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
@@ -111,12 +112,12 @@ export class PaydayIntakeController {
   constructor(private readonly service: PaydayIntakeService) {}
   @Get('links') @Header('Cache-Control','no-store')
   list(@CurrentUser() user: AuthUser) { return this.service.list(user); }
-  @Post('links') @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @RequiresLiveFeature('payday') @Post('links') @Throttle({ default: { limit: 10, ttl: 60000 } })
   issue(@CurrentUser() user: AuthUser, @Body() body: unknown) { return this.service.issue(user,parse(issueInput,body)); }
   @Post('links/:id/revoke')
   revoke(@CurrentUser() user: AuthUser, @Param('id') id: string) { return this.service.revoke(user,parse(z.uuid(),id)); }
   @Public() @Post('open') @HttpCode(200) @Header('Cache-Control','no-store') @Throttle({ default: { limit: 30, ttl: 60000 } })
   open(@Body() body: unknown) { return this.service.open(parse(openInput,body).token); }
-  @Public() @Post('submit') @HttpCode(200) @Header('Cache-Control','no-store') @Throttle({ default: { limit: 12, ttl: 60000 } })
+  @Public() @RequiresLiveFeature('payday') @Post('submit') @HttpCode(200) @Header('Cache-Control','no-store') @Throttle({ default: { limit: 12, ttl: 60000 } })
   submit(@Body() body: unknown) { return this.service.submit(parse(answerInput,body)); }
 }

@@ -1,3 +1,4 @@
+import { RequiresLiveFeature } from '../common/launch-controls';
 import { Body, Controller, Get, Param, Post, Query, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
@@ -11,7 +12,7 @@ export class RestaurantController {
   @Public() @Get('merchant/:code') @Throttle({ default: { limit: 12, ttl: 60000 } })
   merchant(@Param('code') code: string, @Query('employee') employee?: string) { return this.service.resolveMerchant(code, employee); }
 
-  @Roles('CONSUMER') @Post() @Throttle({ default: { limit: 8, ttl: 60000 } })
+  @RequiresLiveFeature('restaurantBills') @Roles('CONSUMER') @Post() @Throttle({ default: { limit: 8, ttl: 60000 } })
   create(@CurrentUser() user: AuthUser, @Body() body: BillInput) { return this.service.create(user.id, body); }
 
   @Public() @Get(':token') @Throttle({ default: { limit: 30, ttl: 60000 } })

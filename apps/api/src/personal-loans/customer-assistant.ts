@@ -1,3 +1,4 @@
+import { RequiresLiveFeature } from '../common/launch-controls';
 import { Body, Controller, HttpCode, Post, ServiceUnavailableException, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { and, desc, eq } from 'drizzle-orm';
@@ -40,7 +41,7 @@ const destinations = {
 type Action = { label: string; href?: string; confirmation?: string };
 
 @Roles('CONSUMER', 'AFFILIATE', 'LENDER', 'ADMIN', 'SUPER_ADMIN')
-@Controller('customer-assistant')
+@RequiresLiveFeature('customerAssistant') @Controller('customer-assistant')
 export class CustomerAssistantController {
   constructor(@InjectDb() private db: Db, private audit: AuditService, private marketing: MarketingService) {}
 

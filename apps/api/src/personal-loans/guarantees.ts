@@ -1,3 +1,4 @@
+import { RequiresLiveFeature } from '../common/launch-controls';
 import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Post, UnauthorizedException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { compare } from 'bcryptjs';
@@ -59,7 +60,7 @@ export class PersonalGuaranteesController {
     return rows;
   }
 
-  @Post()
+  @RequiresLiveFeature('guarantees') @Post()
   @Roles('CONSUMER')
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   async request(@CurrentUser() actor: AuthUser, @Body() body: unknown) {

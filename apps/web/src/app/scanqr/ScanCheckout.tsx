@@ -1,4 +1,5 @@
 'use client';
+import { useLaunchStatus } from '@xtra/ui';
 
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, PointerEvent } from 'react';
@@ -80,6 +81,7 @@ function Signature({ signed, onChange }: { signed: boolean; onChange: (value: bo
 }
 
 export default function ScanCheckout() {
+  const launch = useLaunchStatus();
   const { client, me, refreshMe, loading: authLoading } = useAuth();
   const [scanCancelled, setScanCancelled] = useState(false);
   const [needsCode, setNeedsCode] = useState(false);
@@ -474,6 +476,14 @@ export default function ScanCheckout() {
   }
 
   if (liveToken) return <LiveBill token={liveToken} onBack={() => { setLiveToken(''); window.history.pushState(null, '', '/scanqr/'); reset(); }} />;
+
+  if (restored && (launch?.restaurantBills === 'OFF' || launch?.restaurantBills === 'MAINTENANCE')) {
+    return <main className="sq-root px-5 py-10">
+      <h1 className="text-xl font-bold">Scan to pay</h1>
+      <p role="status">{launch.restaurantBills === 'MAINTENANCE' ? 'New bills are temporarily unavailable. Try again later.' : 'New bills are currently unavailable.'}</p>
+      <a href="/app/pay" className="mt-4 inline-block underline">Back to Pay</a>
+    </main>;
+  }
 
   return <main className="sq-root">
     <div className="sq-layout">
