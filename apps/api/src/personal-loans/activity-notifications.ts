@@ -75,8 +75,8 @@ export class ActivityNotifications {
     const config = this.configuration();
     if (!config.email && !config.push) return { processed: 0 };
     const leased = await this.pool.query(
-      "UPDATE notification_deliveries SET status='SENDING',lease_until=now()+interval '2 minutes',attempts=attempts+1 WHERE id IN (SELECT id FROM notification_deliveries WHERE (status IN ('QUEUED','FAILED','UNAVAILABLE') OR (status='SENDING' AND lease_until<now())) AND next_attempt<=now() AND attempts<8 AND ((channel='EMAIL' AND $1) OR (channel='PUSH' AND $2)) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT $3) RETURNING id",
-      [config.email,config.push,limit]);
+      "UPDATE notification_deliveries SET status='SENDING',lease_until=now()+interval '2 minutes',attempts=attempts+1 WHERE id IN (SELECT id FROM notification_deliveries WHERE (status IN ('QUEUED','FAILED','UNAVAILABLE') OR (status='SENDING' AND lease_until<now())) AND next_attempt<=now() AND attempts<8 AND ((channel='EMAIL' AND $1 AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)) OR (channel='PUSH' AND $2)) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT $3) RETURNING id",
+      [config.email, config.push, limit, process.env.NOTIFICATION_EMAIL_NOT_BEFORE || null]);
     await Promise.all(leased.rows.map(async job => {
       const result = await this.pool.query('SELECT d.*,n.title,n.body,n.path,n.cta,n.user_id,u.email,s.payload_encrypted,s.active FROM notification_deliveries d JOIN activity_notifications n ON n.id=d.notification_id JOIN users u ON u.id=n.user_id LEFT JOIN notification_devices s ON s.id=d.device_id AND s.user_id=n.user_id WHERE d.id=$1 AND (u.status=$2 OR n.path LIKE $3)', [job.id,'ACTIVE','/lender-invite/%']);
       const row = result.rows[0];
