@@ -11,7 +11,8 @@ export function configureApp(app: INestApplication) {
   }
   app.use(helmet());
   const origins = (process.env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  app.enableCors({ origin: origins.length ? origins : true, credentials: false });
+  const additionalOrigins = (process.env.ADDITIONAL_CORS_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
+  app.enableCors({ origin: origins.length ? [...new Set([...origins, ...additionalOrigins])] : true, credentials: false });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   app.enableShutdownHooks();
 }
