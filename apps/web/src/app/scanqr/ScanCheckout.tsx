@@ -278,7 +278,7 @@ export default function ScanCheckout() {
       try {
         const url = new URL(raw.trim(), window.location.origin);
         const allowedOrigin = url.origin === window.location.origin
-          || ['https://xtra-cash.vercel.app', 'https://xtra-cash.co.za', 'https://www.xtra-cash.co.za'].includes(url.origin);
+          || ['https://xtra-cash.com', 'https://www.xtra-cash.com', 'https://xtra-cash.vercel.app', 'https://xtra-cash.co.za', 'https://www.xtra-cash.co.za'].includes(url.origin);
         if (!allowedOrigin || url.pathname.replace(/\/$/, '') !== '/scanqr' || url.searchParams.has('table') || url.searchParams.has('bill')) throw new Error();
         const codes = ['merchant', 'restaurant', 'code'].flatMap(key => url.searchParams.getAll(key));
         const employees = url.searchParams.getAll('employee');
@@ -536,7 +536,7 @@ export default function ScanCheckout() {
               <strong>QR code rejected</strong>
               <p>{qrRejection}</p>
               {scannedQr && <p className="break-all"><strong>Scanned</strong> <bdi>{scannedQr}</bdi></p>}
-              <p className="break-all"><strong>Expected</strong> <code>https://xtra-cash.co.za/scanqr?code=123ABC</code></p>
+              <p className="break-all"><strong>Expected</strong> <code>https://xtra-cash.com/scanqr?code=ABC123</code></p>
               <p>Use an active restaurant code, such as 123ABC or ABC123. Existing restaurant QR links also work.</p>
             </div>}
             {needsCode && !merchantVerified && <div className="sq-fields">

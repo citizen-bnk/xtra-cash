@@ -101,6 +101,7 @@ export class ActivityNotifications {
               headers: { authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'content-type': 'application/json',
                 'Idempotency-Key': 'xtra-notification/' + row.id },
               body: JSON.stringify({ from: process.env.NOTIFICATION_FROM_EMAIL, to: [row.email],
+                reply_to: process.env.NOTIFICATION_REPLY_TO_EMAIL || undefined,
                 subject: 'XTRA-CASH · ' + row.title, text: row.body + '\n\n' + row.cta + '\n' + url,
                 html: '<div style="font-family:Arial,sans-serif;color:#27123b;max-width:560px;margin:auto;padding:24px">'
                   + '<h2 style="color:#7100ad">XTRA-CASH</h2><h3>' + escapeHtml(row.title) + '</h3><p>' + escapeHtml(row.body).replaceAll('\n','<br>')
