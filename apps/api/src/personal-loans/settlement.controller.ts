@@ -1,3 +1,4 @@
+import { RequiresLiveFeature } from '../common/launch-controls';
 import {
   Body,
   Controller,
@@ -112,7 +113,7 @@ export class WalletController {
     return this.service.verifyBank(a, id);
   }
   @Throttle({ default: { limit: 5, ttl: 60000 } })
-  @Post("withdrawals")
+  @RequiresLiveFeature('walletWithdrawals') @Post("withdrawals")
   withdraw(@CurrentUser() a: AuthUser, @Body() body: unknown) {
     return this.service.withdraw(a, parse(withdrawInput, body));
   }

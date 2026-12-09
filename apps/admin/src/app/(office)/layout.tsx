@@ -65,6 +65,7 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
     { href: '/integrations', group: 'Platform', label: 'Integrations & compliance', icon: Zap },
     { href: '/affiliates', group: 'Partners & payroll', label: 'Affiliates', icon: HandCoins, badge: (s?.commissionsPending ?? 0) + (s?.payoutsPending ?? 0) },
     { href: '/audit', group: 'Platform', label: 'Audit log', icon: ScrollText },
+    ...(me?.roles.includes('SUPER_ADMIN') ? [{ href: '/launch-controls', group: 'Platform', label: 'Launch controls', icon: Zap }] : []),
     { href: '/settings', group: 'Platform', label: 'Platform settings', icon: Settings },
   ];
   return (

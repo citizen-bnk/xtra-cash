@@ -21,6 +21,8 @@ import { MarketingModule } from './marketing/marketing.module';
 import { PaydayModule } from './payday/payday.module';
 import { RestaurantModule } from './restaurant/restaurant.module';
 
+import { LaunchControlsController, LaunchFeatureGuard } from './common/launch-controls';
+
 @Module({
   imports: [
     ScheduleModule.forRoot(),
@@ -39,11 +41,12 @@ import { RestaurantModule } from './restaurant/restaurant.module';
     PaydayModule,
     RestaurantModule,
   ],
-  controllers: [HealthController, JobsController],
+  controllers: [HealthController, JobsController, LaunchControlsController],
   providers: [
     { provide: APP_INTERCEPTOR, useClass: ActivityInterceptor },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: LaunchFeatureGuard },
     JobsService,
   ],
 })
