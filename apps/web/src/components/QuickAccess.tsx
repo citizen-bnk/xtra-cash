@@ -62,6 +62,7 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
       <AccountChoice icon={Users} title="Employer / Payroll" text="Salary-linked benefits for your employees" disabled />
     </div>
     <p className="mt-4 text-center text-xs text-slate-500">Business and employer sign-up is coming soon.</p>
+    <GoogleAccess signup next={params.get('next')} />
     <div className="mt-4 flex justify-center gap-4 text-xs font-bold text-[#7612ac]"><Link className="underline" href="/register?type=LENDER">Lender account</Link><Link className="underline" href="/register?type=AFFILIATE">Affiliate account</Link></div>
     <p className="mt-5 text-center text-sm text-slate-600">Already have an account? <Link className="font-extrabold text-[#7906b5] underline" href={`/login${params.get('next') ? `?next=${encodeURIComponent(params.get('next')!)}` : ''}`}>Login</Link></p>
   </div>;
