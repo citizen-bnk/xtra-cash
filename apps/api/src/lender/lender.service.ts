@@ -101,8 +101,10 @@ export class LenderService {
     }
     const s = await this.settings.get();
     if (!assisted) {
-      const have = new Set(org.documents.filter((d) => d.status !== 'REJECTED').map((d) => d.type));
-      const missing = REQUIRED_DOCUMENTS.filter((d) => !have.has(d));
+      const missing = REQUIRED_DOCUMENTS.filter((type) => {
+        const latest = org.documents.find((document) => document.type === type);
+        return !latest || latest.status === 'REJECTED';
+      });
       if (missing.length) throw new BadRequestException(`Upload the required documents first: ${missing.join(', ')}`);
       if (!org.ncrNumber) {
         throw new BadRequestException('An NCR registration number is required. Choose assisted accreditation if you need help registering.');
