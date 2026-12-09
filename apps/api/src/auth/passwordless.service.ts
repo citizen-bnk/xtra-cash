@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
-import { randomBytes, randomInt } from 'crypto';
+import { createHash, randomBytes, randomInt } from 'crypto';
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { InjectDb } from '../common/db.module';
@@ -12,7 +12,7 @@ import { sanitizeUser } from '../common/pagination';
 import { validateIdentity } from '../personal-loans/personal.service';
 import { AuthService, normalisePhone } from './auth.service';
 import { decryptIdentity, encryptIdentity, secretHash } from './identity-crypto';
-import { CompleteProfileDto, IdentitySignupDto, OtpFinishDto, OtpStartDto, SocialFinishDto, SocialStartDto } from './passwordless.dto';
+import { CompleteProfileDto, GoogleStartDto, IdentitySignupDto, OtpFinishDto, OtpStartDto, SocialFinishDto, SocialStartDto } from './passwordless.dto';
 
 const nonce = () => randomBytes(32).toString('base64url');
 export function providerConfiguration(env = process.env) {
@@ -38,20 +38,40 @@ export class PasswordlessService {
     return { identityType: dto.identityType, identityNumber: identity.number, accountType: dto.accountType, consentAt: new Date().toISOString() };
   }
   async socialStart(dto: SocialStartDto) {
-    if (!this.configuration()[dto.provider]) throw new ServiceUnavailableException(`${dto.provider === 'google' ? 'Google' : 'Apple'} sign-in will be available once its connection is configured. Demo accounts can be used meanwhile.`);
+    if (!this.configuration()[dto.provider]) throw new ServiceUnavailableException('This sign-in method is awaiting activation.');
+    const origin = this.origin();
+    return this.startSocial(dto.provider, origin + (dto.provider === 'google' ? '/auth/callback' : '/api/social-callback'), this.payload(dto));
+  }
+
+  async googleStart(dto: GoogleStartDto) {
+    if (dto.intent === 'signup' && dto.consent !== true) {
+      throw new BadRequestException('Accept the account terms before signing up.');
+    }
+    if (!this.configuration().google) throw new ServiceUnavailableException('Google sign-in is awaiting activation.');
+    const path = dto.client === 'native' ? '/auth/mobile-google' : '/auth/callback';
+    return this.startSocial('google', this.origin() + path, {
+      flow: 'google-account',
+      consentAt: dto.intent === 'signup' ? new Date().toISOString() : null,
+    });
+  }
+
+  private async startSocial(provider: 'google' | 'apple', redirectUri: string, context: object) {
+    if (!this.configuration()[provider]) throw new ServiceUnavailableException('This sign-in method is awaiting activation.');
     const state = nonce(), binding = nonce(), verifier = nonce(), oidcNonce = nonce();
-    const origin = this.origin(), redirectUri = origin + (dto.provider === 'google' ? '/auth/callback' : '/api/social-callback');
-    const payload = { ...this.payload(dto), verifier, oidcNonce, redirectUri };
-    await this.db.insert(authChallenges).values({ provider: dto.provider, secretHash: secretHash(state), bindingHash: secretHash(binding), payload: encryptIdentity(JSON.stringify(payload)), expiresAt: new Date(Date.now() + 600000) });
-    const url = new URL(dto.provider === 'google' ? 'https://accounts.google.com/o/oauth2/v2/auth' : 'https://appleid.apple.com/auth/authorize');
-    url.search = new URLSearchParams({ client_id: process.env[dto.provider === 'google' ? 'GOOGLE_CLIENT_ID' : 'APPLE_CLIENT_ID']!, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email' + (dto.provider === 'google' ? ' profile' : ''), state, nonce: oidcNonce }).toString();
-    if (dto.provider === 'google') {
-      const { createHash } = await import('crypto');
+    const payload = { ...context, verifier, oidcNonce, redirectUri };
+    await this.db.insert(authChallenges).values({ provider, secretHash: secretHash(state), bindingHash: secretHash(binding), payload: encryptIdentity(JSON.stringify(payload)), expiresAt: new Date(Date.now() + 600000) });
+    const google = provider === 'google';
+    const url = new URL(google ? 'https://accounts.google.com/o/oauth2/v2/auth' : 'https://appleid.apple.com/auth/authorize');
+    url.search = new URLSearchParams({ client_id: process.env[google ? 'GOOGLE_CLIENT_ID' : 'APPLE_CLIENT_ID']!, redirect_uri: redirectUri, response_type: 'code', scope: google ? 'openid email profile' : 'name email', state, nonce: oidcNonce }).toString();
+    if (google) {
       url.searchParams.set('code_challenge', createHash('sha256').update(verifier).digest('base64url'));
       url.searchParams.set('code_challenge_method', 'S256');
-    } else { url.searchParams.set('scope', 'name email'); url.searchParams.set('response_mode', 'form_post'); }
+    } else {
+      url.searchParams.set('response_mode', 'form_post');
+    }
     return { url: url.toString(), state, binding };
   }
+
   async socialFinish(dto: SocialFinishDto) {
     const challenge = await this.db.query.authChallenges.findFirst({ where: and(eq(authChallenges.secretHash, secretHash(dto.state)), isNull(authChallenges.consumedAt), gt(authChallenges.expiresAt, new Date())) });
     if (!challenge || challenge.bindingHash !== secretHash(dto.binding) || !['google', 'apple'].includes(challenge.provider)) throw new UnauthorizedException('Sign-in session expired or does not belong to this browser');
@@ -67,11 +87,47 @@ export class PasswordlessService {
     const { createRemoteJWKSet, jwtVerify } = await loadJose();
     const { payload: claims } = await jwtVerify(token.id_token, createRemoteJWKSet(new URL(google ? 'https://www.googleapis.com/oauth2/v3/certs' : 'https://appleid.apple.com/auth/keys')), { issuer: google ? ['https://accounts.google.com', 'accounts.google.com'] : 'https://appleid.apple.com', audience: clientId, algorithms: ['RS256'] });
     if (claims.nonce !== payload.oidcNonce || !claims.sub) throw new UnauthorizedException('Invalid sign-in response');
-    const consumed = await this.db.update(authChallenges).set({ consumedAt: new Date() }).where(and(eq(authChallenges.id, challenge.id), isNull(authChallenges.consumedAt))).returning({ id: authChallenges.id });
+    const consumed = await this.db.update(authChallenges).set({ consumedAt: new Date() }).where(and(eq(authChallenges.id, challenge.id), isNull(authChallenges.consumedAt), gt(authChallenges.expiresAt, new Date()))).returning({ id: authChallenges.id });
     if (!consumed.length) throw new UnauthorizedException('Sign-in response has already been used');
     const verified = claims.email_verified === true || claims.email_verified === 'true';
-    return this.account(challenge.provider, claims.sub, payload, verified && typeof claims.email === 'string' ? claims.email : null, null, typeof claims.given_name === 'string' ? claims.given_name : '', typeof claims.family_name === 'string' ? claims.family_name : '');
+    const email = verified && typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : null;
+    const firstName = typeof claims.given_name === 'string' ? claims.given_name.trim().slice(0, 80) : '';
+    const lastName = typeof claims.family_name === 'string' ? claims.family_name.trim().slice(0, 80) : '';
+    if (google && payload.flow === 'google-account') {
+      return this.googleAccount(claims.sub, email, firstName, lastName, payload.consentAt);
+    }
+    return this.account(challenge.provider, claims.sub, payload, email, null, firstName, lastName);
   }
+  private async googleAccount(subject: string, email: string | null, firstName: string, lastName: string, consentAt: string | null) {
+    if (!email) throw new UnauthorizedException('Use a Google account with a verified email address.');
+    const user = await this.db.transaction(async tx => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'google:' + subject}))`);
+      const link = await tx.query.loginIdentities.findFirst({
+        where: and(eq(loginIdentities.provider, 'google'), eq(loginIdentities.subject, subject)),
+      });
+      if (link) {
+        const existing = await tx.query.users.findFirst({ where: eq(users.id, link.userId) });
+        if (!existing || existing.status !== 'ACTIVE' || !existing.roles.includes('CONSUMER')) {
+          throw new UnauthorizedException('This Google sign-in is available for active personal accounts.');
+        }
+        return existing;
+      }
+      if (!consentAt) throw new UnauthorizedException('No personal account is linked to this Google sign-in. Use your original sign-in method or choose Sign up with Google.');
+      const existing = await tx.query.users.findFirst({ where: sql`lower(${users.email}) = ${email}` });
+      if (existing) throw new ConflictException('This email belongs to an existing account. Sign in using your original method.');
+      const [created] = await tx.insert(users).values({
+        email, firstName, lastName, roles: ['CONSUMER'],
+        profileComplete: Boolean(firstName && lastName),
+        referralCode: 'XC' + randomBytes(6).toString('hex').toUpperCase(),
+      }).onConflictDoNothing({ target: users.email }).returning();
+      if (!created) throw new ConflictException('This email belongs to an existing account. Sign in using your original method.');
+      await tx.insert(loginIdentities).values({ userId: created.id, provider: 'google', subject });
+      await this.audit.log({ id: created.id, email, roles: created.roles }, 'auth.passwordless_registered', 'user', created.id, { provider: 'google', consentAt }, tx);
+      return created;
+    });
+    return { user: sanitizeUser(user), ...(await this.auth.issueTokens(user)) };
+  }
+
   async sendOtp(dto: OtpStartDto) {
     if (!this.configuration().whatsapp) throw new ServiceUnavailableException('WhatsApp verification will be available once its connection is configured. No code has been sent.');
     const mobile = normalisePhone(dto.mobile), code = String(randomInt(1000000)).padStart(6, '0');

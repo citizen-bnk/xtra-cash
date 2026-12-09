@@ -1,3 +1,4 @@
+import { GoogleAccess } from '../../src/GoogleAccess';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, Text, View } from 'react-native';
 import { Link, router } from 'expo-router';
@@ -71,6 +72,7 @@ export default function Register() {
           </View>
         </View>
 
+        {step === 1 && <GoogleAccess signup />}
         <View accessibilityRole="progressbar" accessibilityValue={{ min: 1, max: 2, now: step }} style={{ flexDirection: 'row', gap: 6 }}>
           <View style={{ flex: 1, height: 4, borderRadius: 99, backgroundColor: colors.brand }} />
           <View style={{ flex: 1, height: 4, borderRadius: 99, backgroundColor: step === 2 ? colors.brand : colors.line }} />

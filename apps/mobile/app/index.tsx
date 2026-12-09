@@ -5,5 +5,6 @@ import { Loading } from '../src/ui';
 export default function Index() {
   const { me, loading } = useAuth();
   if (loading) return <Loading />;
-  return <Redirect href={me ? '/(tabs)' : '/(auth)/welcome'} />;
+  if (!me) return <Redirect href="/(auth)/welcome" />;
+  return <Redirect href={me.profileComplete ? '/(tabs)' : '/(auth)/complete-profile'} />;
 }
