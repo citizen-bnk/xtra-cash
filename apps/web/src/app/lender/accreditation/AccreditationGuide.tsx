@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { DOCUMENT_LABELS, REQUIRED_DOCUMENTS, type LenderOrg } from '@xtra/shared';
-import { Alert, Button, Card, Field, Input, useAction, useClient } from '@xtra/ui';
+import { Alert, Button, Field, Input, Modal, useAction, useClient } from '@xtra/ui';
 
 const questions=[
  { key:'name',prompt:'What is the registered name of your lending business?', required:true, min:2,max:120 },
@@ -16,9 +16,15 @@ export function AccreditationGuide({org,onClose,onChange}:{org:LenderOrg;onClose
   const client=useClient();
   const [form,setForm]=useState({name:org.name,tradingName:org.tradingName??'',registrationNumber:org.registrationNumber??'',ncrNumber:org.ncrNumber??'',contactEmail:org.contactEmail,contactPhone:org.contactPhone});
   const [step,setStep]=useState(0);
-  const missing=REQUIRED_DOCUMENTS.filter(type=>!org.documents?.some(doc=>doc.type===type&&doc.status!=='REJECTED'));
-  const question=questions[step];
+  const editable = ["DRAFT", "REJECTED"].includes(org.accreditationStatus);
+  const missing = (Object.keys(DOCUMENT_LABELS) as (keyof typeof DOCUMENT_LABELS)[]).filter(type => {
+    const latest = org.documents?.find(doc => doc.type === type);
+    return latest?.status === "REJECTED" || (editable && !latest && REQUIRED_DOCUMENTS.includes(type));
+  });
+  const orderedQuestions = questions.filter(q => !org[q.key]?.trim()).concat(questions.filter(q => !!org[q.key]?.trim()));
+  const question = editable ? orderedQuestions[step] : undefined;
   const type=missing[0];
+  const reviewComment = org.documents?.find(doc => doc.type === type)?.reviewComment;
   const save=useAction(async ()=>{
     await client.lender.saveOrg({...form,tradingName:form.tradingName||undefined,registrationNumber:form.registrationNumber||undefined,ncrNumber:form.ncrNumber||undefined});
     setStep(questions.length+1);
@@ -29,13 +35,12 @@ export function AccreditationGuide({org,onClose,onChange}:{org:LenderOrg;onClose
     await onChange();
   });
   const submit=useAction(async ()=>{
-    await client.lender.submitAccreditation(false);
+    if (editable || org.accreditationStatus === "UNDER_REVIEW") await client.lender.submitAccreditation(false);
     await onChange();
     onClose();
   });
 
-  return <Card className="space-y-4">
-    <h2 className="text-lg font-bold">Guided lender application</h2>
+  return <Modal open onClose={onClose} title={editable ? "Set up your lender profile" : "Update your documents"}><div className="space-y-4">
     {(save.error||upload.error||submit.error)&&<Alert tone="red">{save.error||upload.error||submit.error}</Alert>}
     {question ? <form key={question.key} className="space-y-3" onSubmit={event=>{event.preventDefault();setStep(step+1);}}>
       <p className="text-sm text-muted">Business details · {step+1} of {questions.length}</p>
@@ -44,11 +49,12 @@ export function AccreditationGuide({org,onClose,onChange}:{org:LenderOrg;onClose
         value={form[question.key]} onChange={e=>setForm({...form,[question.key]:e.target.value})}/></Field>
       <div className="flex gap-2"><Button type="submit">{!question.required&&!form[question.key]?'Skip':'Continue'}</Button>
       {step>0&&<Button type="button" variant="secondary" onClick={()=>setStep(step-1)}>Back</Button>}</div>
-    </form> : step===questions.length ? <div className="space-y-3">
-      <dl className="space-y-2 text-sm">{questions.map(q=><div key={q.key}><dt className="font-semibold">{q.prompt}</dt><dd>{form[q.key]||'To confirm'}</dd></div>)}</dl>
+    </form> : editable && step===questions.length ? <div className="space-y-3">
+      <p>Save your business details to continue.</p>
       <Button loading={save.loading} onClick={()=>save.run()}>Save and continue to documents</Button>
       <Button variant="secondary" onClick={()=>setStep(step-1)}>Back</Button>
     </div> : type ? <div className="space-y-3">
+      {reviewComment && <Alert tone="amber">{reviewComment}</Alert>}
       <Field label={'Upload '+DOCUMENT_LABELS[type]} hint="PDF, JPG or PNG up to 4 MB. Your progress is saved after each upload.">
         <Input key={type} type="file" accept="application/pdf,image/jpeg,image/png" disabled={upload.loading} onChange={e=>{
           const file=e.target.files?.[0];e.target.value='';if(file)upload.run(file);
@@ -56,10 +62,10 @@ export function AccreditationGuide({org,onClose,onChange}:{org:LenderOrg;onClose
       </Field>
       <p className="text-sm text-muted">{missing.length} required {missing.length===1?'document':'documents'} left.</p>
     </div> : <div className="space-y-3">
-      <p>Your required documents are uploaded. Submit them for accreditation review.</p>
-      {!form.ncrNumber&&<p className="text-sm text-muted">Add your NCR number or use the assisted accreditation option below.</p>}
-      <Button disabled={!form.ncrNumber} loading={submit.loading} onClick={()=>submit.run()}>Submit application</Button>
+      <p>{org.accreditationStatus === "ACCREDITED" ? "Your required documents are up to date." : "Submit your documents for accreditation review."}</p>
+      {editable&&!form.ncrNumber&&<p className="text-sm text-muted">Add your NCR number or use the assisted accreditation option below.</p>}
+      {org.accreditationStatus === "ACCREDITED" ? <Button onClick={onClose}>Done</Button> : <Button disabled={editable && !form.ncrNumber} loading={submit.loading} onClick={()=>submit.run()}>{editable ? "Submit application" : "Submit corrections"}</Button>}
     </div>}
     <Button variant="secondary" onClick={onClose}>Manage profile manually</Button>
-  </Card>;
+  </div></Modal>;
 }

@@ -15,7 +15,7 @@ export default function AccreditationPage() {
   const org = useApi((c) => c.lender.org());
   const info = useApi((c) => c.lender.fundingInstructions());
   const [form, setForm] = useState({ name: '', tradingName: '', registrationNumber: '', ncrNumber: '', contactEmail: '', contactPhone: '' });
-  const [guided,setGuided]=useState(true);
+  const [guided, setGuided] = useState<boolean | null>(null);
   const [assisted, setAssisted] = useState(false);
 
   useEffect(() => {
@@ -49,9 +49,12 @@ export default function AccreditationPage() {
     org.reload();
   });
 
-  if (!org.data) return <Loading />;
+  if (!org.data) return org.error ? <Alert tone="red">{org.error} <Button variant="secondary" onClick={() => org.reload()}>Retry</Button></Alert> : <Loading />;
   const o = org.data;
   const editable = ['DRAFT', 'REJECTED', 'SUBMITTED'].includes(o.accreditationStatus);
+  const setup = ['DRAFT', 'REJECTED'].includes(o.accreditationStatus);
+  const corrections = ['UNDER_REVIEW', 'ACCREDITED'].includes(o.accreditationStatus) && (Object.keys(DOCUMENT_LABELS) as DocumentType[]).some(type => o.documents?.find(doc => doc.type === type)?.status === 'REJECTED');
+  const canGuide = setup || corrections;
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
   const stepIdx = STEPS.indexOf(o.accreditationStatus);
 
@@ -70,9 +73,9 @@ export default function AccreditationPage() {
       </Card>
       {o.reviewNotes && <Alert tone={o.accreditationStatus === 'ACCREDITED' ? 'green' : 'amber'} title="Notes from compliance">{o.reviewNotes}</Alert>}
 
-      {!guided && ['DRAFT','REJECTED'].includes(o.accreditationStatus) && <Button variant="secondary" onClick={()=>setGuided(true)}>Open guided application</Button>}
-      {guided && ['DRAFT','REJECTED'].includes(o.accreditationStatus) && <AccreditationGuide key={o.id} org={o} onClose={()=>setGuided(false)} onChange={org.reload} />}
-      <details open={!guided || !['DRAFT','REJECTED'].includes(o.accreditationStatus)} className="space-y-4">
+      {canGuide && <Button variant="secondary" onClick={()=>setGuided(true)}>{setup ? 'Continue setup' : 'Update documents'}</Button>}
+      {(guided ?? canGuide) && (canGuide || ['UNDER_REVIEW', 'ACCREDITED'].includes(o.accreditationStatus)) && <AccreditationGuide key={o.id} org={o} onClose={()=>setGuided(false)} onChange={org.reload} />}
+      <details open={guided === false || !canGuide} className="space-y-4">
       <summary className="cursor-pointer font-semibold">Manage business profile and documents</summary>
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
