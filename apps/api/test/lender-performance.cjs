@@ -18,6 +18,58 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   await pg.query('UPDATE lender_orgs SET fee_commitment_required=false WHERE id=ANY($1::text[])', [orgs.map(org => org.id)]);
   const headers=await Promise.all(users.map(async u=>({Authorization:`Bearer ${(await app.get(AuthService).issueTokens(u)).accessToken}`})));
   const http=()=>request(app.getHttpServer());
+  // Use real JWT and PKCE verification with an isolated Google provider response.
+  const { generateKeyPair, exportJWK, SignJWT } = await require('../dist/common/esm').loadJose();
+  const { privateKey, publicKey } = await generateKeyPair('RS256', { extractable: true });
+  const jwk = { ...await exportJWK(publicKey), kid: 'google-fixture', alg: 'RS256' };
+  const env = { GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-client-secret', AUTH_WEB_ORIGIN: 'https://auth.example.test' };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const realFetch = global.fetch;
+  let authUrl, claims;
+  global.fetch = async (url, options) => {
+    if (String(url) === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [jwk] });
+    assert.equal(String(url), 'https://oauth2.googleapis.com/token');
+    assert.equal(options.body.get('redirect_uri'), authUrl.searchParams.get('redirect_uri'));
+    assert.equal(require('node:crypto').createHash('sha256').update(options.body.get('code_verifier')).digest('base64url'), authUrl.searchParams.get('code_challenge'));
+    const idToken = await new SignJWT({ nonce: authUrl.searchParams.get('nonce'), given_name: 'Test', family_name: 'Customer', ...claims })
+      .setProtectedHeader({ alg: 'RS256', kid: jwk.kid }).setIssuer('https://accounts.google.com')
+      .setAudience(env.GOOGLE_CLIENT_ID).setIssuedAt().setExpirationTime('5m').sign(privateKey);
+    return Response.json({ id_token: idToken });
+  };
+  try {
+    const start = '/auth/passwordless/google/start', finish = '/auth/passwordless/social/finish';
+    await http().post(start).send({ client: 'native', intent: 'signup' }).expect(400);
+    async function begin(client, intent) {
+      const { body } = await http().post(start).send({ client, intent, ...(intent === 'signup' ? { consent: true } : {}) }).expect(200);
+      authUrl = new URL(body.url);
+      assert.equal(authUrl.origin, 'https://accounts.google.com');
+      assert.equal(authUrl.searchParams.get('scope'), 'openid email profile');
+      assert.equal(authUrl.searchParams.get('redirect_uri'), env.AUTH_WEB_ORIGIN + (client === 'native' ? '/auth/mobile-google' : '/auth/callback'));
+      assert.equal(authUrl.searchParams.has('binding'), false);
+      return { code: 'isolated-provider-code', state: body.state, binding: body.binding };
+    }
+    claims = { sub: 'google-test-user', email: 'google@example.test', email_verified: true };
+    const signup = await begin('native', 'signup');
+    await http().post(finish).send({ ...signup, binding: 'b'.repeat(43) }).expect(401);
+    const joined = (await http().post(finish).send(signup).expect(200)).body;
+    assert.deepEqual(joined.user.roles, ['CONSUMER']);
+    assert.equal(joined.user.email, claims.email);
+    await http().post(finish).send(signup).expect(401);
+    const login = (await http().post(finish).send(await begin('web', 'login')).expect(200)).body;
+    assert.equal(login.user.id, joined.user.id);
+    claims = { sub: 'google-existing-email', email: users[2].email, email_verified: true };
+    await http().post(finish).send(await begin('web', 'signup')).expect(409);
+    claims = { sub: 'google-unverified', email: 'unverified@example.test', email_verified: false };
+    await http().post(finish).send(await begin('native', 'signup')).expect(401);
+    console.log('PASS: Google signup, returning login, PKCE, one-time state, and protection of existing accounts.');
+  } finally {
+    global.fetch = realFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
   const controls = '/admin/launch-controls';
   const loanControl = controls + '/personalLoans';
   const pause = { mode: 'MAINTENANCE', expectedMode: 'LIVE', expectedChangedAt: null, reason: 'Isolated maintenance check' };

@@ -6,6 +6,11 @@ export class IdentitySignupDto {
   @Equals(true) consent: boolean;
 }
 export class SocialStartDto extends IdentitySignupDto { @IsIn(['google', 'apple']) provider: 'google' | 'apple'; }
+export class GoogleStartDto {
+  @IsIn(['web', 'native']) client: 'web' | 'native';
+  @IsIn(['login', 'signup']) intent: 'login' | 'signup';
+  @IsOptional() @Equals(true) consent?: true;
+}
 export class SocialFinishDto {
   @IsString() @MinLength(32) @MaxLength(100) state: string;
   @IsString() @MinLength(32) @MaxLength(100) binding: string;

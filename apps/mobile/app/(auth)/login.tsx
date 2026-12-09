@@ -1,3 +1,4 @@
+import { GoogleAccess } from '../../src/GoogleAccess';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, View } from 'react-native';
 import { Link, router } from 'expo-router';
@@ -38,6 +39,7 @@ export default function Login() {
         <Field label="Password" secureTextEntry autoComplete="password" value={password} onChangeText={setPassword} />
         <ErrorText>{error}</ErrorText>
         <Button title="Sign in" onPress={submit} loading={loading} disabled={!identifier || !password} />
+        <GoogleAccess />
         <Link href="/(auth)/register" style={{ textAlign: 'center', marginTop: 8 }}>
           <Muted>New here? <Muted style={{ fontWeight: '700', color: colors.ink }}>Create an account</Muted></Muted>
         </Link>
