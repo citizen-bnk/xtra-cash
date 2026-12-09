@@ -12,7 +12,7 @@ import { parse } from '../payday/payday.dto';
 
 import { lenderInviteId, lenderInviteToken, lenderPortalPath } from '../lender/onboarding-token';
 
-const escapeHtml = (s: string) => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+import { notificationEmail } from './notification-email';
 
 export function notificationUrl(path: string) {
   const inviteId = path.startsWith('/lender-invite/') ? path.slice('/lender-invite/'.length) : '';
@@ -102,11 +102,7 @@ export class ActivityNotifications {
                 'Idempotency-Key': 'xtra-notification/' + row.id },
               body: JSON.stringify({ from: process.env.NOTIFICATION_FROM_EMAIL, to: [row.email],
                 reply_to: process.env.NOTIFICATION_REPLY_TO_EMAIL || undefined,
-                subject: 'XTRA-CASH · ' + row.title, text: row.body + '\n\n' + row.cta + '\n' + url,
-                html: '<div style="font-family:Arial,sans-serif;color:#27123b;max-width:560px;margin:auto;padding:24px">'
-                  + '<h2 style="color:#7100ad">XTRA-CASH</h2><h3>' + escapeHtml(row.title) + '</h3><p>' + escapeHtml(row.body).replaceAll('\n','<br>')
-                  + '</p><a style="display:inline-block;background:#7100ad;color:white;padding:14px 20px;border-radius:12px;text-decoration:none" href="'
-                  + escapeHtml(url) + '">' + escapeHtml(row.cta) + '</a><p style="font-size:12px">Sign in to securely view your account.</p></div>' }),
+                ...notificationEmail({ title: row.title, body: row.body, cta: row.cta, url }) }),
               signal: AbortSignal.timeout(7000) });
             if (!response.ok) throw new Error('EMAIL_HTTP_' + response.status);
             const sent = await response.json() as { id?: string };
