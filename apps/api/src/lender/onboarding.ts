@@ -80,6 +80,15 @@ export class LenderOnboarding {
     return result.rows;
   }
 
+  async invitationDelivery(lenderId: string) {
+    const result = await this.db.execute(sql`SELECT i.claimed_at, i.expires_at, d.status, d.error_code
+      FROM lender_onboarding_invites i JOIN lender_orgs l ON l.id=i.lender_id
+      LEFT JOIN activity_notifications n ON n.user_id=l.owner_user_id AND n.event_key='lender-invite:'||i.id
+      LEFT JOIN notification_deliveries d ON d.notification_id=n.id AND d.channel='EMAIL'
+      WHERE i.lender_id=${lenderId} AND i.revoked_at IS NULL ORDER BY i.created_at DESC LIMIT 1`);
+    return result.rows[0] ?? null;
+  }
+
   async message(actor: AuthUser, lenderId: string, body: string) {
     if (!admin(actor) || actor.supportSessionId) throw new ForbiddenException();
     return this.db.transaction(async tx => {
@@ -147,6 +156,12 @@ export class LenderOnboardingController {
   @Get('invitations') @Header('Cache-Control','private, no-store') list(@CurrentUser() actor:AuthUser) { return this.onboarding.list(actor); }
   @Post('invitations') @Throttle({ default:{ limit:12,ttl:60000 } })
   provision(@CurrentUser() actor:AuthUser,@Body() body:unknown) { return this.onboarding.provision(actor,parse(invitation,body)); }
+  @Roles('ADMIN','SUPER_ADMIN') @Get('organisations/:id/invitation-delivery')
+  @Header('Cache-Control','private, no-store')
+  invitationDelivery(@Param('id') id: string) {
+    return this.onboarding.invitationDelivery(id);
+  }
+
   @Roles('ADMIN','SUPER_ADMIN') @Post('organisations/:id/message')
   message(@CurrentUser() actor:AuthUser,@Param('id') id:string,@Body() payload:unknown) {
     return this.onboarding.message(actor,id,parse(z.object({ message:z.string().trim().min(3).max(1000) }).strict(),payload).message);
