@@ -1,4 +1,5 @@
 import { randomBytes, randomInt } from 'crypto';
+import { ServiceUnavailableException } from '@nestjs/common';
 
 /**
  * Card issuing adapter. Production: a BIN sponsor / issuer-processor that supports
@@ -29,4 +30,21 @@ export class MockCardIssuer implements CardIssuer {
     };
   }
   async setStatus() {}
+}
+
+/** Card operations remain unavailable until a real issuer is configured. */
+export class UnavailableCardIssuer implements CardIssuer {
+  async issueVirtualCard(): Promise<{
+    processorRef: string;
+    last4: string;
+    maskedPan: string;
+    expiryMonth: number;
+    expiryYear: number;
+  }> {
+    throw new ServiceUnavailableException('Card issuing is not active. No card was created.');
+  }
+
+  async setStatus(): Promise<void> {
+    throw new ServiceUnavailableException('Card issuing is not active. No card status was changed.');
+  }
 }

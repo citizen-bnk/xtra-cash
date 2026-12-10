@@ -9,6 +9,7 @@ import { CommissionService } from '../affiliate/commission.service';
 import { CreditService } from './credit.service';
 import { LaunchControlsService } from '../common/launch-controls';
 import { allocate } from './credit-engine';
+import { isSimulationEnabled } from '../integrations/simulation';
 
 export interface AuthorizeInput {
   /** Either our card id (in-app / simulation) or the processor's card reference (network webhook). */
@@ -96,7 +97,7 @@ export class AuthorizationService {
 
     let plan: ReturnType<typeof allocate>['allocations'] = [];
     if (shortfall > 0) {
-      if (process.env.ENABLE_SIMULATION !== 'true') {
+      if (!isSimulationEnabled()) {
         try {
           await this.controls.assertLive('bnplPurchases');
         } catch (error) {

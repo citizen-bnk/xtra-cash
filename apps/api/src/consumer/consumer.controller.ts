@@ -16,6 +16,7 @@ import { AuditService } from '../common/audit.service';
 import { AmountDto, RepayDto, KycDto, PurchaseDto, QuoteDto } from './consumer.dto';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { and, sql } from 'drizzle-orm';
+import { isSimulationEnabled } from '../integrations/simulation';
 
 @Controller('me')
 export class ConsumerController {
@@ -131,7 +132,7 @@ export class ConsumerController {
   @HttpCode(200)
   @Post('cards/:id/purchase')
   purchase(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: PurchaseDto) {
-    if (process.env.ENABLE_SIMULATION !== 'true') {
+    if (!isSimulationEnabled()) {
       throw new ForbiddenException('Use a verified merchant checkout or the card network to pay.');
     }
     return this.authz.authorize({ ...dto, cardId: id, userId: u.id, idempotencyKey: `${u.id}:${dto.idempotencyKey}` });
