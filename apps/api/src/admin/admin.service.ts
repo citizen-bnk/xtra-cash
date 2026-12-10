@@ -389,6 +389,37 @@ export class AdminService {
     return { revenueCents: -revenueCents, trialBalanceCents, balanced: trialBalanceCents === 0, entries: entries.map(e => ({ ...e, amountCents: -e.amountCents })) };
   }
 
+  async managementAccounts(from: string, through: string) {
+    const start = new Date(from + 'T00:00:00+02:00');
+    const end = new Date(through + 'T00:00:00+02:00');
+    end.setUTCDate(end.getUTCDate() + 1);
+    const { rows } = await this.db.execute<{
+      category: string; account: string; journal_type: string;
+      opening: string; debits: string; credits: string;
+    }>(sql`
+      SELECT split_part(e.account, ':', 1) AS category,
+        split_part(e.account, ':', 2) AS account,
+        CASE WHEN split_part(e.account, ':', 1) IN ('income','expense') THEN j.type ELSE '' END AS journal_type,
+        coalesce(sum(e.amount_cents) FILTER (WHERE j.created_at < ${start.toISOString()}),0)::text AS opening,
+        coalesce(sum(e.amount_cents) FILTER (WHERE j.created_at >= ${start.toISOString()} AND e.amount_cents > 0),0)::text AS debits,
+        coalesce(-sum(e.amount_cents) FILTER (WHERE j.created_at >= ${start.toISOString()} AND e.amount_cents < 0),0)::text AS credits
+      FROM ledger_entries e JOIN ledger_journals j ON j.id=e.journal_id
+      WHERE j.created_at < ${end.toISOString()}
+      GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`);
+    const lines = rows.map(({ category, account, journal_type, opening, debits, credits }) => ({
+      category, account, journalType: journal_type,
+      openingCents: Number(opening), debitCents: Number(debits), creditCents: Number(credits),
+      closingCents: Number(opening) + Number(debits) - Number(credits),
+    }));
+    return {
+      from, through, currency: 'ZAR',
+      recordedRevenueCents: lines.filter(line => line.category === 'income').reduce((sum, line) => sum + line.creditCents - line.debitCents, 0),
+      recordedExpensesCents: lines.filter(line => line.category === 'expense').reduce((sum, line) => sum + line.debitCents - line.creditCents, 0),
+      trialBalanceCents: lines.reduce((sum, line) => sum + line.closingCents, 0),
+      lines,
+    };
+  }
+
   loansPage(q: { page?: string; status?: string; lenderId?: string; userId?: string }) {
     return this.loans.page({ status: q.status, lenderId: q.lenderId, userId: q.userId }, q);
   }
