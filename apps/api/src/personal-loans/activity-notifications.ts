@@ -13,6 +13,7 @@ import { parse } from '../payday/payday.dto';
 import { lenderInviteId, lenderInviteToken, lenderPortalPath } from '../lender/onboarding-token';
 
 import { notificationEmail } from './notification-email';
+import { formatWalletDepositDetails, WALLET_DEPOSIT_SETTINGS_KEY } from '../common/wallet-deposit-settings';
 
 export function notificationUrl(path: string) {
   const inviteId = path.startsWith('/lender-invite/') ? path.slice('/lender-invite/'.length) : '';
@@ -78,7 +79,7 @@ export class ActivityNotifications {
       "UPDATE notification_deliveries SET status='SENDING',lease_until=now()+interval '2 minutes',attempts=attempts+1 WHERE id IN (SELECT id FROM notification_deliveries WHERE (status IN ('QUEUED','FAILED','UNAVAILABLE') OR (status='SENDING' AND lease_until<now())) AND next_attempt<=now() AND attempts<8 AND ((channel='EMAIL' AND $1 AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)) OR (channel='PUSH' AND $2)) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT $3) RETURNING id",
       [config.email, config.push, limit, process.env.NOTIFICATION_EMAIL_NOT_BEFORE || null]);
     await Promise.all(leased.rows.map(async job => {
-      const result = await this.pool.query('SELECT d.*,n.title,n.body,n.path,n.cta,n.user_id,u.email,s.payload_encrypted,s.active FROM notification_deliveries d JOIN activity_notifications n ON n.id=d.notification_id JOIN users u ON u.id=n.user_id LEFT JOIN notification_devices s ON s.id=d.device_id AND s.user_id=n.user_id WHERE d.id=$1 AND (u.status=$2 OR n.path LIKE $3)', [job.id,'ACTIVE','/lender-invite/%']);
+      const result = await this.pool.query('SELECT d.*,n.title,n.body,n.path,n.cta,n.event_key,n.user_id,u.email,s.payload_encrypted,s.active FROM notification_deliveries d JOIN activity_notifications n ON n.id=d.notification_id JOIN users u ON u.id=n.user_id LEFT JOIN notification_devices s ON s.id=d.device_id AND s.user_id=n.user_id WHERE d.id=$1 AND (u.status=$2 OR n.path LIKE $3)', [job.id,'ACTIVE','/lender-invite/%']);
       const row = result.rows[0];
       if (!row) {
         await this.pool.query("UPDATE notification_deliveries SET status='UNAVAILABLE',attempts=8,error_code='ACCOUNT_UNAVAILABLE',lease_until=NULL WHERE id=$1", [job.id]);
@@ -97,12 +98,26 @@ export class ActivityNotifications {
         if (row.channel === 'EMAIL') {
           if (!row.email) { status = 'UNAVAILABLE'; code = 'NO_EMAIL'; }
           else {
+            let invoice: { amount: string; reference: string; bankDetails: string } | undefined;
+            if (typeof row.event_key === 'string' && row.event_key.startsWith('wallet-deposit-request:')) {
+              const depositId = row.event_key.slice('wallet-deposit-request:'.length);
+              const [deposit, config] = await Promise.all([
+                this.pool.query('SELECT amount_cents,reference FROM wallet_deposits WHERE id=$1 AND user_id=$2', [depositId, row.user_id]),
+                this.pool.query('SELECT value FROM platform_settings WHERE key=$1', [WALLET_DEPOSIT_SETTINGS_KEY]),
+              ]);
+              const details = formatWalletDepositDetails(config.rows[0]?.value) || process.env.WALLET_DEPOSIT_BANK_DETAILS?.trim() || null;
+              if (deposit.rows[0] && details) invoice = {
+                amount: new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(Number(deposit.rows[0].amount_cents) / 100),
+                reference: deposit.rows[0].reference,
+                bankDetails: `${details}\nPayment reference: ${deposit.rows[0].reference}`,
+              };
+            }
             const response = await fetch('https://api.resend.com/emails', { method: 'POST',
               headers: { authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'content-type': 'application/json',
                 'Idempotency-Key': 'xtra-notification/' + row.id },
               body: JSON.stringify({ from: process.env.NOTIFICATION_FROM_EMAIL, to: [row.email],
                 reply_to: process.env.NOTIFICATION_REPLY_TO_EMAIL || undefined,
-                ...notificationEmail({ title: row.title, body: row.body, cta: row.cta, url }) }),
+                ...notificationEmail({ title: row.title, body: row.body, cta: row.cta, url, invoice }) }),
               signal: AbortSignal.timeout(7000) });
             if (!response.ok) throw new Error('EMAIL_HTTP_' + response.status);
             const sent = await response.json() as { id?: string };

@@ -3,16 +3,27 @@ import { useEffect, useState } from 'react';
 import type { PlatformSettings } from '@xtra/shared';
 import { Alert, Button, Card, Field, Input, Loading, MoneyInput, PageHeader, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
+type WalletDepositConfig = { bankName: string; accountName: string; accountNumber: string; branchCode: string; referenceInstructions: string };
+const emptyDepositConfig: WalletDepositConfig = { bankName: '', accountName: '', accountNumber: '', branchCode: '', referenceInstructions: 'Use your unique XTRA-CASH deposit reference.' };
+
 export default function SettingsPage() {
   const { me, client } = useAuth();
   const toast = useToast();
   const settings = useApi((c) => c.admin.settings());
+  const depositSettings = useApi(c => c.request<WalletDepositConfig | null>('GET', '/admin/wallet/deposit-settings'));
   const [s, setS] = useState<PlatformSettings | null>(null);
+  const [depositConfig, setDepositConfig] = useState<WalletDepositConfig>(emptyDepositConfig);
   useEffect(() => { if (settings.data) setS(settings.data); }, [settings.data]);
+  useEffect(() => { if (depositSettings.data) setDepositConfig(depositSettings.data); }, [depositSettings.data]);
   const save = useAction(async () => {
     const r = await client.admin.saveSettings(s!);
     setS(r);
     toast('Settings saved');
+  });
+  const saveDepositSettings = useAction(async () => {
+    const result = await client.request<{ details: WalletDepositConfig }>('PUT', '/admin/wallet/deposit-settings', depositConfig);
+    setDepositConfig(result.details);
+    toast('Wallet deposit account saved');
   });
   if (!s) return <Loading />;
   const canEdit = me?.roles.includes('SUPER_ADMIN');
@@ -57,6 +68,19 @@ export default function SettingsPage() {
             <Input disabled={!canEdit} value={s.platformBankDetails} onChange={(e) => setS({ ...s, platformBankDetails: e.target.value })} />
           </Field>
         </div>
+      </Card>
+      <Card className="space-y-4">
+        <div><h2 className="font-bold">Customer wallet deposits</h2><p className="mt-1 text-sm text-muted">These details appear on the branded deposit invoice. Top-ups remain pending until staff reconcile the bank transfer.</p></div>
+        {!canEdit && <Alert tone="blue">Only super-admins can change the receiving account.</Alert>}
+        {(depositSettings.error || saveDepositSettings.error) && <Alert tone="red">{depositSettings.error || saveDepositSettings.error}</Alert>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Bank name"><Input disabled={!canEdit} value={depositConfig.bankName} onChange={e => setDepositConfig({ ...depositConfig, bankName: e.target.value })} maxLength={100} /></Field>
+          <Field label="Account name"><Input disabled={!canEdit} value={depositConfig.accountName} onChange={e => setDepositConfig({ ...depositConfig, accountName: e.target.value })} maxLength={120} /></Field>
+          <Field label="Account number"><Input disabled={!canEdit} value={depositConfig.accountNumber} onChange={e => setDepositConfig({ ...depositConfig, accountNumber: e.target.value })} maxLength={24} autoComplete="off" /></Field>
+          <Field label="Branch code"><Input disabled={!canEdit} value={depositConfig.branchCode} onChange={e => setDepositConfig({ ...depositConfig, branchCode: e.target.value })} maxLength={12} /></Field>
+          <Field label="Reference instructions" hint="The customer's unique reference is shown on each invoice."><Input disabled={!canEdit} value={depositConfig.referenceInstructions} onChange={e => setDepositConfig({ ...depositConfig, referenceInstructions: e.target.value })} maxLength={200} /></Field>
+        </div>
+        {canEdit && <Button loading={saveDepositSettings.loading} disabled={!depositConfig.bankName.trim() || !depositConfig.accountName.trim() || !depositConfig.accountNumber.trim() || !depositConfig.branchCode.trim()} onClick={() => saveDepositSettings.run()}>Save deposit account</Button>}
       </Card>
       <Card>
         <h2 className="mb-4 font-bold">Affiliate commissions</h2>

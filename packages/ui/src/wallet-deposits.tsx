@@ -36,9 +36,9 @@ export function WalletTopUp() {
         <p className="text-sm">Transfer <strong>{formatZAR(recent.amount_cents)}</strong> using this reference.</p>
         <strong className="block font-mono">{recent.reference}</strong>
         <p className="whitespace-pre-wrap text-sm">{data.data.bankDetails}</p>
-        <p className="text-xs text-muted">Your wallet updates after the deposit is confirmed.</p>
+        <p className="text-xs text-muted">A branded deposit invoice is sent to your registered email. This amount stays pending and is not spendable until XTRA-CASH confirms the bank transfer.</p>
       </Card> : <><Field label="Amount to deposit"><MoneyInput cents={amount} onCents={value => { setAmount(value); key.current = ''; }} /></Field>
-        <Button loading={busy} disabled={!amount || amount < 100 || amount > 10000000} onClick={() => void request()}>Get deposit reference</Button></>}
+        <Button loading={busy} disabled={!amount || amount < 100 || amount > 10000000} onClick={() => void request()}>Create deposit invoice</Button></>}
     </>}
     {data.data?.deposits.filter(item => item.id !== recent?.id).map(item => <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2 text-sm"><span>{item.reference} · {formatZAR(item.amount_cents)}{item.status === 'REJECTED' && item.note && <span className="block text-xs text-muted">{item.note}</span>}</span><StatusBadge status={item.status}/></div>)}
   </div>;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Image, ImageBackground, Linking, Pressable, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { formatZAR, type Transaction } from '@xtra/shared';
@@ -7,7 +7,8 @@ import { Button, Card, Chip, ErrorText, Field, H1, Loading, Muted, Row, Screen, 
 import { colors } from '../src/theme';
 import { SpendingPowerDetails } from '../src/SpendingPowerDetails';
 
-type DepositInfo = { id?: string; amount_cents: number; reference: string; status?: string; bankDetails?: string | null; deposits?: { id: string; amount_cents: number; reference: string; status: string }[] };
+type DepositInfo = { id?: string; amount_cents: number; reference: string; status?: string; bankDetails?: string | null };
+type WalletDepositData = { bankDetails: string | null; deposits: { id: string; amount_cents: number; reference: string; status: string }[] };
 
 const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || 'https://xtra-cash.com';
 const CARD_ART = require('../assets/card.jpg');
@@ -19,6 +20,7 @@ export default function Pay() {
   const { client, refreshMe } = useAuth();
   const balance = useApi((c) => c.consumer.balance());
   const cards = useApi((c) => c.consumer.cards());
+  const depositData = useApi((c) => c.request<WalletDepositData>('GET', '/me/wallet/deposits'));
   const [amountText, setAmountText] = useState('');
   const [merchant, setMerchant] = useState('');
   const [channel, setChannel] = useState<'IN_STORE' | 'ONLINE' | 'MARKETPLACE'>('IN_STORE');
@@ -31,6 +33,7 @@ export default function Pay() {
   const [topUpAmount, setTopUpAmount] = useState('');
   const [deposit, setDeposit] = useState<DepositInfo | null>(null);
   const [topUpBusy, setTopUpBusy] = useState(false);
+  const topUpKey = useRef('');
   const amount = toCents(amountText) ?? 0;
   const b = balance.data;
   const fromWallet = Math.min(b?.walletCents ?? 0, amount);
@@ -42,9 +45,11 @@ export default function Pay() {
     setTopUpBusy(true);
     setError(null);
     try {
-      const result = await client.request<DepositInfo>('POST', '/me/wallet/deposits', { amountCents, clientKey: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}` });
+      topUpKey.current ||= `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const result = await client.request<DepositInfo>('POST', '/me/wallet/deposits', { amountCents, clientKey: topUpKey.current });
       const account = await client.request<{ bankDetails: string | null }>('GET', '/me/wallet/deposits');
       setDeposit({ ...result, bankDetails: account.bankDetails });
+      await depositData.reload();
       balance.reload();
     } catch (e) {
       setError(errorMessage(e));
@@ -82,8 +87,8 @@ export default function Pay() {
 
   if (mode === 'topup') {
     return <Screen><H1>Top up wallet</H1><Card>
-      {deposit ? <><Muted>Deposit {formatZAR(deposit.amount_cents)} into the XTRA-CASH account using this reference:</Muted><Text selectable style={{ color: colors.ink, fontSize: 18, fontWeight: '900', marginVertical: 8 }}>{deposit.reference}</Text><Text selectable style={{ color: colors.ink }}>{deposit.bankDetails || 'Bank deposit details are awaiting setup.'}</Text><Muted style={{ marginTop: 8 }}>Your funds become available after XTRA-CASH confirms the deposit.</Muted></>
-        : <><Muted>Choose an amount, then transfer it to XTRA-CASH using your unique reference. It will show as pending until reconciled.</Muted><Field label="Amount (R)" keyboardType="decimal-pad" value={topUpAmount} onChangeText={setTopUpAmount} placeholder="0.00" /><ErrorText>{error}</ErrorText><Button title="Get deposit reference" loading={topUpBusy} disabled={!toCents(topUpAmount) || (toCents(topUpAmount) ?? 0) < 100} onPress={requestTopUp} /></>}
+      {depositData.loading && !depositData.data ? <Muted>Loading deposit instructions…</Muted> : !depositData.data?.bankDetails ? <><Muted>XTRA-CASH is setting up its bank deposit account. Top-ups will open here once the receiving details are ready.</Muted><Button title="Refresh" variant="secondary" onPress={() => depositData.reload()} /></> : deposit ? <><Muted>Deposit {formatZAR(deposit.amount_cents)} into the XTRA-CASH account using this reference:</Muted><Text selectable style={{ color: colors.ink, fontSize: 18, fontWeight: '900', marginVertical: 8 }}>{deposit.reference}</Text><Text selectable style={{ color: colors.ink }}>{deposit.bankDetails || depositData.data.bankDetails}</Text><Muted style={{ marginTop: 8 }}>A branded invoice is sent to your registered email. The amount stays pending and becomes spendable only after XTRA-CASH confirms the deposit.</Muted></>
+        : <><Muted>Choose an amount. We’ll create a unique EFT reference and email you a deposit invoice. The amount stays pending until reconciled.</Muted><Field label="Amount (R)" keyboardType="decimal-pad" value={topUpAmount} onChangeText={value => { setTopUpAmount(value); topUpKey.current = ''; }} placeholder="0.00" /><ErrorText>{error}</ErrorText><Button title="Create deposit invoice" loading={topUpBusy} disabled={!toCents(topUpAmount) || (toCents(topUpAmount) ?? 0) < 100} onPress={requestTopUp} /></>}
     </Card><Button title="Back to Pay" variant="secondary" onPress={() => router.replace('/pay')} /></Screen>;
   }
 
@@ -118,7 +123,7 @@ export default function Pay() {
       <Text style={{ color: colors.white, fontSize: 12, textShadowColor: '#24013d', textShadowRadius: 5 }}>Tap to see breakdown · Wallet and eligible credit</Text>
     </ImageBackground></SpendingPowerDetails>
     <Card><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><View><Muted>Available wallet balance</Muted><Text style={{ color: colors.ink, fontWeight: '900', fontSize: 20 }}>{formatZAR(b.availableBalanceCents ?? b.walletCents)}</Text></View><Pressable accessibilityRole="button" onPress={() => setTopUpInfo(value => !value)} style={{ backgroundColor: colors.purple, borderRadius: 24, paddingHorizontal: 14, paddingVertical: 10 }}><Text style={{ color: colors.white, fontWeight: '800' }}>{topUpInfo ? 'Close' : 'Top up funds'}</Text></Pressable></View>{(b.pendingWalletCents ?? 0) > 0 && <Text style={{ color: '#92400e', marginTop: 8 }}>Pending reconciliation · {formatZAR(b.pendingWalletCents ?? 0)}</Text>}</Card>
-    {topUpInfo ? <Card><Muted>Enter an amount to create a bank deposit reference. Your wallet is credited only after XTRA-CASH confirms receipt.</Muted><Field label="Amount (R)" keyboardType="decimal-pad" value={topUpAmount} onChangeText={setTopUpAmount} placeholder="0.00" /><ErrorText>{error}</ErrorText>{deposit ? <><Text selectable style={{ color: colors.ink, fontWeight: '900' }}>{deposit.reference}</Text><Text selectable style={{ color: colors.ink }}>{deposit.bankDetails || 'Bank deposit details are awaiting setup.'}</Text></> : <Button title="Get deposit reference" loading={topUpBusy} disabled={!toCents(topUpAmount) || (toCents(topUpAmount) ?? 0) < 100} onPress={requestTopUp} />}</Card> : null}
+    {topUpInfo ? <Card>{!depositData.data?.bankDetails ? <><Muted>{depositData.loading ? 'Loading deposit instructions…' : 'XTRA-CASH is setting up its bank deposit account.'}</Muted><Button title="Refresh" variant="secondary" onPress={() => depositData.reload()} /></> : <><Muted>Enter an amount to create an EFT deposit invoice. The amount stays pending until XTRA-CASH confirms receipt.</Muted><Field label="Amount (R)" keyboardType="decimal-pad" value={topUpAmount} onChangeText={value => { setTopUpAmount(value); topUpKey.current = ''; }} placeholder="0.00" /><ErrorText>{error}</ErrorText>{deposit ? <><Text selectable style={{ color: colors.ink, fontWeight: '900' }}>{deposit.reference}</Text><Text selectable style={{ color: colors.ink }}>{deposit.bankDetails || depositData.data.bankDetails}</Text><Muted>A branded invoice is sent to your registered email.</Muted></> : <Button title="Create deposit invoice" loading={topUpBusy} disabled={!toCents(topUpAmount) || (toCents(topUpAmount) ?? 0) < 100} onPress={requestTopUp} />}</>}</Card> : null}
     <Button title="Scan a restaurant bill · Preview" onPress={openRestaurantCheckout} />
     <Button title="Get a loan" variant="secondary" onPress={() => router.push('/(tabs)/loans')} />
     <Button title="Pay a merchant" variant="secondary" onPress={() => setView('merchant')} />

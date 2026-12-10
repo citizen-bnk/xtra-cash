@@ -1,7 +1,7 @@
 import { lockBankReference } from './bank-reference';
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Injectable, NotFoundException, Param, Post, Put } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { InjectDb } from '../common/db.module';
 import type { Db, DbOrTx } from '../db/client';
@@ -12,6 +12,8 @@ import { encryptIdentity, decryptIdentity } from '../auth/identity-crypto';
 import { parse } from '../payday/payday.dto';
 import { LoansService } from '../consumer/loans.service';
 import { RequiresLiveFeature } from '../common/launch-controls';
+import { platformSettings } from '../db/schema';
+import { formatWalletDepositDetails, WALLET_DEPOSIT_SETTINGS_KEY, type WalletDepositDetails } from '../common/wallet-deposit-settings';
 
 export function validateSignature(value: string) {
   if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value) || value.length > 180000)
@@ -57,12 +59,40 @@ export class AccountWalletService {
     const walletCents = result.rows[0].wallet_balance_cents;
     const pendingCents = Number(pending.rows[0]?.pending_cents ?? 0);
     return { walletCents, availableBalanceCents: walletCents, pendingCents, walletBalanceCents: walletCents + pendingCents,
-      bankDetails: process.env.WALLET_DEPOSIT_BANK_DETAILS?.trim() || null, deposits: deposits.rows };
+      bankDetails: await this.depositBankDetails(), deposits: deposits.rows };
+  }
+  async depositBankDetails() {
+    const [row] = await this.db.select({ value: platformSettings.value }).from(platformSettings)
+      .where(eq(platformSettings.key, WALLET_DEPOSIT_SETTINGS_KEY));
+    return formatWalletDepositDetails(row?.value) || process.env.WALLET_DEPOSIT_BANK_DETAILS?.trim() || null;
+  }
+  async adminDepositSettings() {
+    const [row] = await this.db.select({ value: platformSettings.value }).from(platformSettings)
+      .where(eq(platformSettings.key, WALLET_DEPOSIT_SETTINGS_KEY));
+    return row?.value && typeof row.value === 'object' ? row.value as WalletDepositDetails : null;
+  }
+  async saveDepositSettings(actor: AuthUser, body: unknown) {
+    if (!actor.roles.includes('SUPER_ADMIN') || actor.supportSessionId) throw new ForbiddenException();
+    const input = parse(z.object({
+      bankName: z.string().trim().min(2).max(100),
+      accountName: z.string().trim().min(2).max(120),
+      accountNumber: z.string().trim().min(6).max(24).regex(/^[A-Za-z0-9 -]+$/),
+      branchCode: z.string().trim().min(3).max(12).regex(/^[A-Za-z0-9 -]+$/),
+      referenceInstructions: z.string().trim().max(200).default('Use your unique XTRA-CASH deposit reference.'),
+    }).strict(), body);
+    await this.db.insert(platformSettings).values({ key: WALLET_DEPOSIT_SETTINGS_KEY, value: input })
+      .onConflictDoUpdate({ target: platformSettings.key, set: { value: input, updatedAt: new Date() } });
+    await this.audit.log(actor, 'wallet.deposit_bank_details.updated', 'platform_setting', WALLET_DEPOSIT_SETTINGS_KEY, {
+      bankName: input.bankName, accountName: input.accountName, accountNumberLast4: input.accountNumber.replace(/\D/g, '').slice(-4),
+      branchCode: input.branchCode,
+    });
+    return { details: input, configured: true };
   }
   async requestDeposit(actor: AuthUser, body: unknown) {
     const input = parse(z.object({ amountCents: z.number().int().min(100).max(10000000),
       clientKey: z.string().min(8).max(100) }).strict(), body);
-    if (!process.env.WALLET_DEPOSIT_BANK_DETAILS?.trim()) throw new BadRequestException('Bank deposit details are awaiting setup by XTRA-CASH.');
+    const bankDetails = await this.depositBankDetails();
+    if (!bankDetails) throw new BadRequestException('XTRA-CASH is setting up its deposit account. Please try again later.');
     const result = await this.db.transaction(async tx => {
       const existing = await tx.execute<{ amount_cents: number }>(sql`SELECT * FROM wallet_deposits WHERE user_id=${actor.id} AND client_key=${input.clientKey}`);
       if (existing.rows[0]) {
@@ -79,9 +109,9 @@ export class AccountWalletService {
       if (deposit.id !== id) return deposit;
       await this.audit.log(actor,'wallet.deposit_requested','wallet_deposit',id,{ amountCents:input.amountCents, reference },tx);
       await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
-        VALUES(${actor.id},${'wallet-deposit-request:' + id},'Wallet deposit instructions ready',
-          ${'Transfer the requested amount using reference ' + reference + '. It will show as available after XTRA-CASH confirms receipt.'},
-          '/app/wallet','View bank details','Applicant') ON CONFLICT DO NOTHING`);
+        VALUES(${actor.id},${'wallet-deposit-request:' + id},'Wallet deposit invoice ready',
+          ${'Your deposit invoice is ready. EFT the requested amount using the unique reference. Funds stay pending until the bank transfer is confirmed.'},
+          '/app/wallet','View invoice','Applicant') ON CONFLICT DO NOTHING`);
       return result.rows[0];
     });
     return result;
@@ -204,4 +234,11 @@ export class WalletDepositAdminController {
     return this.service.creditSettledDeposit(actor,userId,body);
   }
   @Post(':id/decision') decide(@CurrentUser() actor:AuthUser,@Param('id') id:string,@Body() body:unknown) { return this.service.decide(actor,id,body); }
+}
+
+@Controller('admin/wallet/deposit-settings') @Roles('SUPER_ADMIN')
+export class WalletDepositSettingsController {
+  constructor(private service: AccountWalletService) {}
+  @Get() get() { return this.service.adminDepositSettings(); }
+  @Put() save(@CurrentUser() actor: AuthUser, @Body() body: unknown) { return this.service.saveDepositSettings(actor, body); }
 }
