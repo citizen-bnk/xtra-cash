@@ -76,6 +76,13 @@ async function main() {
     await assert.rejects(service.payFromWallet(created.shareToken, 'diner-a', 'pay-diner-a-1'), /Not enough money/);
     await pg.query('UPDATE users SET wallet_balance_cents=$1 WHERE id=$2', [11000, 'diner-a']);
     await pg.query('UPDATE users SET wallet_balance_cents=$1 WHERE id=$2', [20000, 'diner-b']);
+    await pg.query("UPDATE users SET status='SUSPENDED' WHERE id='diner-a'");
+    assert.equal((await service.view(created.shareToken)).canPayFromWallet, false);
+    await assert.rejects(service.payFromWallet(created.shareToken, 'diner-b', 'pay-diner-b-1'), /restaurant is not ready/);
+    await pg.query("UPDATE users SET status='ACTIVE' WHERE id='diner-a'");
+    await pg.query("UPDATE users SET status='SUSPENDED' WHERE id='diner-b'");
+    await assert.rejects(service.payFromWallet(created.shareToken, 'diner-b', 'pay-diner-b-1'), /wallet is unavailable/);
+    await pg.query("UPDATE users SET status='ACTIVE' WHERE id='diner-b'");
     await service.attachOriginal(created.shareToken, 'diner-a', { buffer: Buffer.from('image'), originalname: 'bill.jpg', mimetype: 'image/jpeg', size: 5 });
     const first = await service.payFromWallet(created.shareToken, 'diner-a', 'pay-diner-a-1', 1000);
     assert.equal(first.items.filter(i => i.status === 'PAID').length, 1);
