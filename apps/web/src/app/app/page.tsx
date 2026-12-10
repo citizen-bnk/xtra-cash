@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Banknote, CreditCard, Gift, HandCoins, MapPin, Mic, ReceiptText, ShoppingCart, Sparkles, UserRound } from 'lucide-react';
+import { ArrowRight, Banknote, ChevronRight, CreditCard, Gift, HandCoins, MapPin, Mic, ReceiptText, ShoppingCart, Sparkles, UserRound, Wallet } from 'lucide-react';
 import { formatZAR, type LaunchFeature } from '@xtra/shared';
 import { Alert, Button, Logo, Modal, useApi, useAuth, useLaunchStatus } from '@xtra/ui';
 import { PAY_EVENT } from '@/lib/pay-event';
@@ -68,7 +68,7 @@ export default function ConsumerHome() {
       <section className="mx-auto flex w-full max-w-[520px] items-center gap-3 px-4 py-3" aria-label="Account overview">
         <div className="grid h-[58px] w-[58px] shrink-0 place-items-center rounded-full border-[3px] border-white bg-gradient-to-br from-orange-300 via-pink-400 to-purple-700 text-lg font-black text-white shadow-[0_0_18px_rgba(255,95,222,.65)]">{initials}</div>
         <div className="min-w-0 flex-1"><h1 className="truncate text-xl font-black leading-tight">Hi {name} <span aria-hidden>👋</span></h1></div>
-        {hasCustomerAccess && <SpendingPowerBreakdown balance={b} className="min-w-[132px] rounded-2xl border border-white/70 bg-white/95 px-3 py-2 text-ink shadow-lg shadow-purple-950/25"><span className="block text-[11px] font-medium">Available to spend</span><strong className="mt-0.5 block truncate text-lg font-black leading-tight">{b ? formatZAR(b.xtraBalanceCents) : 'Loading…'}</strong><span className="block text-[10px] font-semibold text-[#7100ad]">Tap for breakdown</span></SpendingPowerBreakdown>}
+        {hasCustomerAccess && <SpendingPowerBreakdown balance={b} className="min-w-[128px] rounded-2xl border border-white/70 bg-white/95 px-2.5 py-2 text-ink shadow-lg shadow-purple-950/25"><span className="flex items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#f1e3fa] text-[#7100ad]"><Wallet size={17} strokeWidth={2.4} aria-hidden /></span><span className="min-w-0"><span className="block text-[10px] font-semibold leading-tight text-[#7100ad]">Available</span><strong className="block truncate text-[15px] font-black leading-tight">{b ? formatZAR(b.xtraBalanceCents) : '…'}</strong></span><ChevronRight size={15} className="shrink-0 text-[#7100ad]" aria-hidden /></span></SpendingPowerBreakdown>}
       </section>
     </div>
     <div className="relative mx-auto min-h-[100dvh] w-full max-w-[520px] px-4 pb-[calc(7.25rem+env(safe-area-inset-bottom,0px))] pt-2">

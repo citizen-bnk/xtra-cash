@@ -1,4 +1,5 @@
 import { Pressable, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
 import { bpsToPercent, formatZAR } from '@xtra/shared';
@@ -40,11 +41,14 @@ export default function Home() {
         </Notice>
       )}
 
-      <SpendingPowerDetails balance={b}><View style={{ backgroundColor: colors.ink, borderRadius: 24, padding: 20, gap: 8 }}>
-        <Text style={{ color: 'rgba(255,255,255,0.6)' }}>XTRA-Balance · available now</Text>
-        <Text style={{ color: colors.white, fontSize: 38, fontWeight: '900', letterSpacing: -1 }}>{formatZAR(b.xtraBalanceCents)}</Text>
-        <Text style={{ color: 'rgba(255,255,255,0.8)' }}>Wallet {formatZAR(b.walletBalanceCents ?? b.walletCents)} · Credit {formatZAR(b.creditCents)}</Text>
-        <Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 12 }}>Tap to see breakdown</Text>
+      <SpendingPowerDetails balance={b}><View style={{ backgroundColor: colors.ink, borderRadius: 24, padding: 16, gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.14)' }}><Ionicons name="wallet-outline" size={20} color={colors.white} /></View>
+            <View><Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 12 }}>Available to spend</Text><Text style={{ color: colors.white, fontSize: 32, fontWeight: '900', letterSpacing: -1 }}>{formatZAR(b.xtraBalanceCents)}</Text></View>
+          </View>
+          <Ionicons name="chevron-forward" size={19} color="rgba(255,255,255,0.8)" />
+        </View>
         {b.reasonIfNone && kyc?.status === 'VERIFIED' && <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13 }}>{b.reasonIfNone}</Text>}
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
           <Button title="Pay" variant="accent" style={{ flex: 1 }} onPress={() => router.push('/pay')} disabled={kyc?.status !== 'VERIFIED'} />

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { formatZAR, type XtraBalance } from '@xtra/shared';
 import { colors } from './theme';
@@ -7,7 +8,7 @@ export function SpendingPowerDetails({ balance, children }: { balance?: XtraBala
   const [open, setOpen] = useState(false);
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel="View spending power breakdown" disabled={!balance} onPress={() => setOpen(true)}>
-      {children ?? <View style={{ padding: 12, borderRadius: 14, backgroundColor: colors.white }}><Text style={{ color: colors.muted, fontSize: 12 }}>Spending power · tap for breakdown</Text><Text style={{ color: colors.ink, fontSize: 20, fontWeight: '900' }}>{balance ? formatZAR(balance.xtraBalanceCents) : '—'}</Text></View>}
+      {children ?? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, padding: 10, borderRadius: 14, backgroundColor: colors.white }}><Ionicons name="wallet-outline" size={18} color={colors.purple} /><View style={{ flex: 1 }}><Text style={{ color: colors.muted, fontSize: 10, lineHeight: 12 }}>Available</Text><Text style={{ color: colors.ink, fontSize: 16, fontWeight: '900' }}>{balance ? formatZAR(balance.xtraBalanceCents) : '—'}</Text></View><Ionicons name="chevron-forward" size={16} color={colors.purple} /></View>}
     </Pressable>
     <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setOpen(false)}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 16, paddingTop: 24, gap: 10, backgroundColor: colors.surface }}>
