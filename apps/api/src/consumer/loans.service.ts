@@ -9,6 +9,7 @@ import { SettingsService } from '../common/settings.service';
 import { PAYMENT_GATEWAY } from '../integrations/integrations.module';
 import type { PaymentGateway } from '../integrations/payments';
 import { paginated, pageParams } from '../common/pagination';
+import { isSimulationEnabled } from '../integrations/simulation';
 
 type LoanRow = typeof loans.$inferSelect & {
   lender: { name: string };
@@ -97,7 +98,7 @@ export class LoansService {
 
   /** Mock wallet top-up. Production: redirect to the pay-in gateway and credit on its signed webhook. */
   async topUp(userId: string, amountCents: number) {
-    if (process.env.ENABLE_SIMULATION !== 'true') throw new ForbiddenException('Direct top-ups are disabled; use the payment page');
+    if (!isSimulationEnabled()) throw new ForbiddenException('Direct top-ups are disabled; use the payment page');
     const pay = await this.gateway.collect({ amountCents, reference: `TOPUP-${userId}`, payerUserId: userId });
     if (!pay.success) throw new BadRequestException('Payment failed');
     return this.db.transaction(async (tx) => {
