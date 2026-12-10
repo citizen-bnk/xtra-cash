@@ -45,7 +45,7 @@ export default function Home() {
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <View style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.14)' }}><Ionicons name="wallet-outline" size={20} color={colors.white} /></View>
-            <View><Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 12 }}>Available to spend</Text><Text style={{ color: colors.white, fontSize: 32, fontWeight: '900', letterSpacing: -1 }}>{formatZAR(b.xtraBalanceCents)}</Text></View>
+            <View><Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 12 }}>Spending power</Text><Text style={{ color: colors.white, fontSize: 32, fontWeight: '900', letterSpacing: -1 }}>{formatZAR(b.xtraBalanceCents)}</Text><Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 11 }}>Balance {formatZAR(b.balanceCents ?? b.xtraBalanceCents + (b.pendingWalletCents ?? 0))}{(b.pendingWalletCents ?? 0) > 0 ? ` · ${formatZAR(b.pendingWalletCents ?? 0)} pending` : ''}</Text></View>
           </View>
           <Ionicons name="chevron-forward" size={19} color="rgba(255,255,255,0.8)" />
         </View>

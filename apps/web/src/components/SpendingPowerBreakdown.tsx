@@ -8,6 +8,7 @@ import { Modal } from '@xtra/ui';
 export function SpendingPowerBreakdown({ balance, className = '', children }: { balance?: XtraBalance; className?: string; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const total = balance?.xtraBalanceCents;
+  const fullBalance = balance ? balance.balanceCents ?? balance.xtraBalanceCents + (balance.pendingWalletCents ?? 0) : undefined;
   return <>
     <div
       role="button"
@@ -20,16 +21,16 @@ export function SpendingPowerBreakdown({ balance, className = '', children }: { 
     >
       {children ?? <><span className="min-w-0"><span className="block text-xs text-muted">Spending power</span><strong className="block truncate font-black tabular-nums text-[#1b1030]">{total === undefined ? '—' : formatZAR(total)}</strong></span><span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-[#7100ad]"><Info size={15} aria-hidden /><span className="sr-only">See breakdown</span><ChevronRight size={16} aria-hidden /></span></>}
     </div>
-    <Modal open={open} onClose={() => setOpen(false)} title="Your spending power">
+    <Modal open={open} onClose={() => setOpen(false)} title="Your balance">
       {balance && <div className="space-y-3">
         <div className="rounded-2xl border border-[#eadcf3] bg-[#fbf7ff] p-3">
           <div className="flex items-baseline justify-between gap-3 border-b border-[#dfc8ee] pb-2">
-            <span className="text-xs font-semibold text-muted">Total available to spend</span>
-            <strong className="text-xl font-black tabular-nums text-[#7100ad]">{formatZAR(balance.xtraBalanceCents)}</strong>
+            <span className="text-xs font-semibold text-muted">Balance</span>
+            <strong className="text-xl font-black tabular-nums text-[#7100ad]">{formatZAR(fullBalance ?? 0)}</strong>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2">
-            <SummaryLine label="Wallet balance" value={formatZAR(balance.walletBalanceCents ?? balance.walletCents)} />
-            <SummaryLine label="Available wallet" value={formatZAR(balance.availableBalanceCents ?? balance.walletCents)} tone="green" />
+            <SummaryLine label="Spending power" value={formatZAR(balance.xtraBalanceCents)} tone="green" />
+            <SummaryLine label="Available balance" value={formatZAR(balance.availableBalanceCents ?? balance.walletCents)} tone="green" />
             <SummaryLine label="Lender offers" value={formatZAR(balance.creditCents)} />
             {(balance.pendingWalletCents ?? 0) > 0 && <SummaryLine label="Pending deposit" value={formatZAR(balance.pendingWalletCents ?? 0)} tone="amber" />}
           </div>
@@ -43,7 +44,7 @@ export function SpendingPowerBreakdown({ balance, className = '', children }: { 
             </li>)}
           </ul>
         </div>}
-        <p className="text-[11px] leading-snug text-muted">Offers are eligible credit, not cash in your wallet.</p>
+        <p className="text-[11px] leading-snug text-muted">Balance includes deposits pending reconciliation. Spending power shows what can be used now. Offers are credit, not wallet cash.</p>
       </div>}
     </Modal>
   </>;

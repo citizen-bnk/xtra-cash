@@ -10,6 +10,7 @@ export const LAUNCH_FEATURES = {
   customerAssistant: { label: 'Customer assistant', scope: 'Chat replies and confirmed assistant actions.' },
   walletTopups: { label: 'Wallet top-ups', scope: 'New deposit requests. Pending funds stay unavailable until reconciled.' },
   cardPayments: { label: 'Card and merchant payments', scope: 'New card or merchant payments using cleared wallet funds or eligible offers.' },
+  walletTransfers: { label: 'Wallet QR and contact payments', scope: 'New customer-to-customer transfers using confirmed available wallet funds.' },
   billPayments: { label: 'Bill payments', scope: 'New biller payments and scheduling.' },
   voucherHub: { label: 'Vouchers and rewards', scope: 'Voucher purchase, issue and redemption.' },
   nearbyStores: { label: 'Nearby offers', scope: 'Opt-in location-assisted discovery of marketing offers.' },

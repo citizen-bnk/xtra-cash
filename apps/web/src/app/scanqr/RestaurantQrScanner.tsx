@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 
-export default function RestaurantQrScanner({ onScan, onCancel, showRegistration = false }: { onScan: (value: string) => void; onCancel: () => void; showRegistration?: boolean }) {
+export default function RestaurantQrScanner({ onScan, onCancel, showRegistration = false, label = 'Restaurant QR scanner', photoLabel = 'QR photo' }: { onScan: (value: string) => void; onCancel: () => void; showRegistration?: boolean; label?: string; photoLabel?: string }) {
   const video = useRef<HTMLVideoElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const captured = useRef(false);
@@ -91,7 +91,7 @@ export default function RestaurantQrScanner({ onScan, onCancel, showRegistration
   }
 
   return <div className="sq-scanner">
-    <video ref={video} muted playsInline autoPlay aria-label="Restaurant QR scanner"
+    <video ref={video} muted playsInline autoPlay aria-label={label}
       className="aspect-square w-full max-h-72 rounded-2xl bg-[#27133b] object-cover"
       hidden={state === 'unavailable'} />
     {state === 'starting' && <p className="sq-note">Starting camera…</p>}
@@ -101,7 +101,7 @@ export default function RestaurantQrScanner({ onScan, onCancel, showRegistration
       event.currentTarget.value = '';
       if (photo) void readPhoto(photo);
     }} />
-    <div className="sq-action-row"><button type="button" className="sq-secondary" onClick={() => file.current?.click()}>QR photo</button>
+    <div className="sq-action-row"><button type="button" className="sq-secondary" onClick={() => file.current?.click()}>{photoLabel}</button>
     <button type="button" className="sq-secondary" onClick={() => {
       captured.current = true;
       stopCamera.current();

@@ -323,6 +323,13 @@
       "when": 1796882400000,
       "tag": "0045_developer_operations_mvp",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796925600000,
+      "tag": "0046_wallet_qr_transfers",
+      "breakpoints": true
     }
   ]
 }

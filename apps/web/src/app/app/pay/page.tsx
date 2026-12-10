@@ -2,15 +2,16 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useState } from 'react';
-import { ArrowRight, Banknote, CreditCard, ReceiptText, ScanLine, Wallet } from 'lucide-react';
+import { ArrowRight, Banknote, CreditCard, QrCode, ReceiptText, ScanLine, Wallet } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
-import { Alert, Loading, Modal, WalletTopUp, useApi } from '@xtra/ui';
+import { Alert, Loading, Modal, WalletTopUp, useApi, useLaunchStatus } from '@xtra/ui';
 import { SpendingPowerBreakdown } from '@/components/SpendingPowerBreakdown';
 
 const action = 'flex min-h-20 items-center gap-3 rounded-2xl border border-[#e8d9f3] bg-white p-4 text-left shadow-sm';
 
 export default function PayPage() {
   const balance = useApi(c => c.consumer.balance());
+  const launch = useLaunchStatus();
   const [topUpOpen, setTopUpOpen] = useState(false);
   const spending = balance.data?.xtraBalanceCents;
   const wallet = balance.data?.walletCents;
@@ -27,6 +28,8 @@ export default function PayPage() {
     {balance.error && <Alert tone="red">{balance.error}</Alert>}
     <nav aria-label="Payment actions" className="grid gap-3">
       <Link href="/scanqr/" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><ScanLine className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Scan to Pay</strong><span className="block text-xs text-muted">Scan the restaurant QR</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
+      {launch?.walletTransfers === 'LIVE' ? <Link href="/app/wallet/scan" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><QrCode className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Pay a person</strong><span className="block text-xs text-muted">Scan a wallet QR or use their mobile or email</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link> : <div aria-disabled="true" className={`${action} opacity-70`}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><QrCode className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Pay a person · Coming soon</strong><span className="block text-xs text-muted">Wallet QR and contact payments</span></span></div>}
+      <Link href="/app/wallet/receive" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><Wallet className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Receive money</strong><span className="block text-xs text-muted">Show your wallet QR and account number</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
       <Link href="/app/loans" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><Banknote className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Get a loan</strong><span className="block text-xs text-muted">Request a personal loan and review lender offers</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
       <Link href="/app/bills" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><ReceiptText className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Loan repayments</strong><span className="block text-xs text-muted">View and pay scheduled loan instalments</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
       <Link href="/app/card" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><CreditCard className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">My card</strong><span className="block text-xs text-muted">View card and payment status</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>

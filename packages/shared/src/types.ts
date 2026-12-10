@@ -186,6 +186,8 @@ export interface XtraBalance {
   creditCents: number;
   /** wallet + credit — the total purchasing power at the point of payment */
   xtraBalanceCents: number;
+  /** Spending power plus deposits still pending reconciliation. Informational total only. */
+  balanceCents?: number;
   affordableInstallmentCents: number;
   offers: MatchedOffer[];
   reasonIfNone: string | null;

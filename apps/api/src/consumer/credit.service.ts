@@ -173,6 +173,7 @@ export class CreditService {
       pendingWalletCents,
       creditCents,
       xtraBalanceCents: ctx.walletCents + creditCents,
+      balanceCents: ctx.walletCents + creditCents + pendingWalletCents,
       affordableInstallmentCents: ctx.affordableCents,
       offers,
       reasonIfNone: creditCents > 0 ? null : ctx.reasonIfNone ?? 'No credit is available right now.',

@@ -79,6 +79,7 @@ export const users = pgTable(
     status: userStatusEnum('status').notNull().default('ACTIVE'),
     referralCode: text('referral_code').notNull().unique(),
     referredById: text('referred_by_id'),
+    walletAccountNumber: text('wallet_account_number').notNull().unique().default(sql`'XCW' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))`),
     walletBalanceCents: integer('wallet_balance_cents').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: ts('updated_at').notNull().defaultNow().$onUpdate(() => new Date()),
@@ -437,6 +438,21 @@ export const ledgerEntries = pgTable(
   },
   (t) => [index('ledger_account_idx').on(t.account)],
 );
+
+/** Immediate account-to-account transfers between verified XTRA-CASH customer wallets. */
+export const walletTransfers = pgTable('wallet_transfers', {
+  id: id(),
+  reference: text('reference').notNull().unique(),
+  payerUserId: text('payer_user_id').notNull().references(() => users.id),
+  receiverUserId: text('receiver_user_id').notNull().references(() => users.id),
+  amountCents: integer('amount_cents').notNull(),
+  idempotencyKey: text('idempotency_key').notNull(),
+  createdAt: createdAt(),
+}, t => [
+  uniqueIndex('wallet_transfers_payer_idempotency').on(t.payerUserId, t.idempotencyKey),
+  index('wallet_transfers_payer_created').on(t.payerUserId, t.createdAt),
+  index('wallet_transfers_receiver_created').on(t.receiverUserId, t.createdAt),
+]);
 
 export const platformSettings = pgTable('platform_settings', {
   key: text('key').primaryKey(),
