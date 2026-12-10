@@ -37,7 +37,7 @@ export class ActivityNotifications {
       vapidPublicKey: process.env.VAPID_PUBLIC_KEY || null };
   }
   async inbox(userId: string) {
-    const { rows } = await this.pool.query('SELECT * FROM activity_notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100', [userId]);
+    const { rows } = await this.pool.query('SELECT * FROM activity_notifications WHERE user_id=$1 AND path NOT LIKE $2 ORDER BY created_at DESC LIMIT 100', [userId, '/lender-invite/%']);
     return rows.map(n => ({ key: 'activity:' + n.id, applicationId: n.application_id ?? 'wallet',
       title: n.title, description: n.body, cta: n.cta, owner: n.owner, read: !!n.read_at,
       kind: 'ACTIVITY', path: n.path, url: notificationUrl(n.path) }));

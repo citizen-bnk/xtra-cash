@@ -244,8 +244,10 @@ export class AdminService {
         const managed = await tx.execute(sql`SELECT claimed_at FROM lender_onboarding_invites WHERE lender_id=${id} ORDER BY created_at DESC LIMIT 1`);
         if (managed.rows.length) {
           if (!managed.rows[0].claimed_at) throw new BadRequestException('The lender must activate their account before accreditation.');
-          const documents = await tx.select({type:accreditationDocuments.type}).from(accreditationDocuments).where(and(eq(accreditationDocuments.lenderId,id),eq(accreditationDocuments.status,'ACCEPTED')));
-          if (REQUIRED_DOCUMENTS.some(type => !documents.some(document => document.type===type))) throw new BadRequestException('Accept every required accreditation document before approving this lender.');
+          const documents = await tx.select({ type: accreditationDocuments.type, status: accreditationDocuments.status })
+            .from(accreditationDocuments).where(eq(accreditationDocuments.lenderId, id))
+            .orderBy(desc(accreditationDocuments.createdAt), desc(accreditationDocuments.id));
+          if (REQUIRED_DOCUMENTS.some(type => documents.find(document => document.type === type)?.status !== 'ACCEPTED')) throw new BadRequestException('Accept every required accreditation document before approving this lender.');
         }
       }
       if ((status === 'REJECTED' || status === 'SUSPENDED') && !notes) throw new BadRequestException('Notes are required');

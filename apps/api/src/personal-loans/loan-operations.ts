@@ -660,7 +660,7 @@ export class LoanOperationsService {
       });
       if (account?.accreditationStatus !== "ACCREDITED")
         return {
-          notifications: [],
+          notifications: await this.activity.inbox(a.id),
           delivery: "IN_APP",
           externalDeliveryConfigured: false,
         };

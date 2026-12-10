@@ -32,7 +32,7 @@ export class LenderService {
   async orgFor(userId: string) {
     const org = await this.db.query.lenderOrgs.findFirst({
       where: eq(lenderOrgs.ownerUserId, userId),
-      with: { documents: { orderBy: desc(accreditationDocuments.createdAt) } },
+      with: { documents: { orderBy: [desc(accreditationDocuments.createdAt), desc(accreditationDocuments.id)] } },
     });
     if (!org) throw new NotFoundException('No lender organisation for this account');
     return { ...org, documents: org.documents.map(presentDoc) };
