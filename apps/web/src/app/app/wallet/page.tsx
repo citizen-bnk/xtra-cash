@@ -1,5 +1,6 @@
 'use client';
 
+import { MerchantPayments } from '../../../components/merchant-payments';
 import { useEffect, useState } from 'react';
 import { Banknote, Plus, RefreshCw, Wallet } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
@@ -16,7 +17,7 @@ type Deposit = {
 export default function WalletPage() {
   const { me } = useAuth();
   const wallet = useApi(c => c.request<{ walletCents: number; deposits: Deposit[] }>('GET', '/me/wallet/deposits'), [me?.id]);
-  const [action, setAction] = useState<'top-up' | 'transfer' | null>(null);
+  const [action, setAction] = useState<'top-up' | 'transfer' | 'merchant' | null>(null);
   useEffect(() => {
     const refresh = () => { if (!document.hidden) void wallet.reload(); };
     const timer = window.setInterval(refresh, 15000);
@@ -44,6 +45,7 @@ export default function WalletPage() {
     <div className="flex flex-wrap gap-2">
       <Button type="button" onClick={() => setAction('top-up')}><Plus size={17} aria-hidden /> Top up wallet</Button>
       <Button type="button" variant="secondary" onClick={() => setAction('transfer')}><Banknote size={17} aria-hidden /> Bank transfers</Button>
+      <Button type="button" variant="secondary" onClick={() => setAction('merchant')}>Pay a merchant</Button>
     </div>
     <Card>
       <h2 className="mb-2 text-lg font-bold">Recent deposits</h2>
@@ -56,11 +58,12 @@ export default function WalletPage() {
         </li>)}
       </ul>
     </Card>
-    <Modal open={action !== null} title={action === 'top-up' ? 'Top up wallet' : 'Bank transfers'} onClose={() => {
+    <Modal open={action !== null} title={action === 'top-up' ? 'Top up wallet' : action === 'merchant' ? 'Pay a merchant' : 'Bank transfers'} onClose={() => {
       setAction(null);
       void wallet.reload();
     }}>
       {action === 'top-up' && <WalletTopUp />}
+      {action === 'merchant' && <MerchantPayments onChange={() => void wallet.reload()} />}
       {action === 'transfer' && <WalletTransferView />}
     </Modal>
   </section>;
