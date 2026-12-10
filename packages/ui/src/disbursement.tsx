@@ -36,9 +36,9 @@ export function DisbursementEvidence({applicationId,reference}:{applicationId:st
  </Card>;
 }
 
-export function RecordDisbursement({principal,reference,onRecord,busy}:{principal:number;reference?:string;
- onRecord:(body:object)=>Promise<boolean>;busy:boolean}){
- const [route,setRoute]=useState('WALLET_DEPOSIT');
+export function RecordDisbursement({principal,reference,onRecord,busy,directOnly = false}:{principal:number;reference?:string;
+ onRecord:(body:object)=>Promise<boolean>;busy:boolean;directOnly?:boolean}){
+ const [route,setRoute]=useState(directOnly ? 'DIRECT_BANK' : 'WALLET_DEPOSIT');
  const [bankReference,setBankReference]=useState('');
  const [paidOn,setPaidOn]=useState('');
  const [amount,setAmount]=useState<number|null>(principal);
@@ -51,9 +51,9 @@ export function RecordDisbursement({principal,reference,onRecord,busy}:{principa
    <h3 className="font-semibold">Record disbursement</h3>
    <p className="text-sm">Signed amount {formatZAR(principal)} · Application reference <strong>{reference}</strong></p>
    <Field label="Payment route"><Select value={route} onChange={e=>{setRoute(e.target.value);setConfirmed(false);}}>
-     <option value="WALLET_DEPOSIT">Lender deposit received for wallet credit</option>
+     {!directOnly && <option value="WALLET_DEPOSIT">Lender deposit received for wallet credit</option>}
      <option value="DIRECT_BANK">Lender paid the applicant’s bank directly</option>
-     <option value="PLATFORM_BANK">XTRA-CASH paid the applicant from prefunded lender funds</option>
+     {!directOnly && <option value="PLATFORM_BANK">XTRA-CASH paid the applicant from prefunded lender funds</option>}
    </Select></Field>
    <div className="grid gap-2 sm:grid-cols-3">
      <Field label="Bank payment reference"><Input required minLength={3} maxLength={80} value={bankReference} onChange={e=>setBankReference(e.target.value)}/></Field>

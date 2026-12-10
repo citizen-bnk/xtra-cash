@@ -238,10 +238,14 @@ export class LoansService {
     });
   }
 
-  async recoverWalletArrears(now=new Date()){
+  async recoverWalletArrears(now=new Date(), scope?: { loanId: string; lenderOwnerId?: string }){
     const candidates=await this.db.execute<{id:string;user_id:string}>(sql`SELECT l.id,l.user_id FROM loans l
       JOIN users u ON u.id=l.user_id JOIN wallet_repayment_mandates m ON m.loan_id=l.id
-      WHERE l.status IN ('ACTIVE','IN_ARREARS') AND u.status='ACTIVE' AND u.wallet_balance_cents>0 AND m.revoked_at IS NULL
+      WHERE l.status IN ('ACTIVE','IN_ARREARS')
+      AND ${scope ? sql`l.id=${scope.loanId}` : sql`true`}
+      AND ${scope?.lenderOwnerId ? sql`EXISTS (SELECT 1 FROM lender_orgs o WHERE o.id=l.lender_id
+        AND o.owner_user_id=${scope.lenderOwnerId} AND o.accreditation_status='ACCREDITED')` : sql`true`}
+      AND u.status='ACTIVE' AND u.wallet_balance_cents>0 AND m.revoked_at IS NULL
       AND m.notice_delivered_at<${now.toISOString()} AND EXISTS(
         SELECT 1 FROM installments i
         JOIN jsonb_to_recordset(m.terms) AS authorised(id text, amount_cents integer, due_date timestamptz)

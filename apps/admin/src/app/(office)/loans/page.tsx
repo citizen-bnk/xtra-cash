@@ -1,11 +1,12 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { formatZAR } from '@xtra/shared';
-import { Button, Loading, PageHeader, StatusBadge, Table, Tabs, useApi } from '@xtra/ui';
+import { Button, Loading, PageHeader, StatusBadge, Table, Tabs, WalletCollectionAction, useApi } from '@xtra/ui';
 
 export default function LoansPage() {
   const [status, setStatus] = useState('');
+  useEffect(() => { if (new URLSearchParams(window.location.search).get('status') === 'IN_ARREARS') setStatus('IN_ARREARS'); }, []);
   const [page, setPage] = useState(1);
   const loans = useApi((c) => c.admin.loans({ status, page }), [status, page]);
   return (
@@ -26,6 +27,7 @@ export default function LoansPage() {
               { header: 'Outstanding', align: 'right', cell: (l) => <b>{formatZAR(l.outstandingCents)}</b> },
               { header: 'Next due', cell: (l) => (l.nextDue ? new Date(l.nextDue.dueDate).toLocaleDateString('en-ZA') : '—') },
               { header: 'Status', cell: (l) => <StatusBadge status={l.status} /> },
+              { header: 'Actions', cell: (l) => l.status === 'IN_ARREARS' && <WalletCollectionAction loanId={l.id} onCollected={loans.reload} /> },
             ]}
           />
           <Pager page={page} setPage={setPage} total={loans.data.total} size={loans.data.pageSize} />

@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { formatZAR } from '@xtra/shared';
 import { Alert, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordLine, useAction, useApi, useClient } from '@xtra/ui';
@@ -17,7 +18,7 @@ export default function CollectionsPage(){
    setSelected(null);await queue.reload();
  });
  return <div className="space-y-4">
-   <PageHeader title="Repayments & collections" subtitle="Borrower-authorised automatic wallet repayments awaiting written notice."/>
+   <PageHeader title="Repayments & collections" subtitle="Review arrears and record delivery of wallet repayment notices." actions={<Link className="font-semibold text-brand-purple underline" href="/loans?status=IN_ARREARS">View loans in arrears</Link>}/>
    {queue.error&&<Alert tone="red">{queue.error}</Alert>}
    {queue.loading&&!queue.data&&<Loading/>}
    <Card className="space-y-3">{queue.data?.map(row=><RecordLine key={row.id} title={'Loan '+row.loan_id}

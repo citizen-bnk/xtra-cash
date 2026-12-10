@@ -16,3 +16,4 @@ export * from './personal-guarantees';
 export * from './wallet-deposits';
 
 export * from './launch-status';
+export { WalletCollectionAction } from './wallet-collection';
