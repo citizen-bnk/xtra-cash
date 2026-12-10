@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, Post, Put, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
+import { z } from 'zod';
 import { ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Role } from '@xtra/shared';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
@@ -208,6 +209,12 @@ export class AdminController {
   }
   @Get('ledger/check') ledger() {
     return this.admin.ledgerCheck();
+  }
+  @Get('reports/management-accounts') @Header('Cache-Control', 'private, no-store')
+  managementAccounts(@Query('from') from: string, @Query('through') through: string) {
+    const dates = z.object({ from: z.iso.date(), through: z.iso.date() }).safeParse({ from, through });
+    if (!dates.success || from > through) throw new BadRequestException('Select a valid reporting period.');
+    return this.admin.managementAccounts(from, through);
   }
   @Get('reports/revenue') revenue() { return this.admin.revenueDetails(); }
   @HttpCode(200) @Post('jobs/arrears') async arrears(@CurrentUser() a: AuthUser) {
