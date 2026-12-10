@@ -1,12 +1,12 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { BadRequestException, Controller, Get, Header, HttpCode, Injectable, NotFoundException, Param, Post, Req, ServiceUnavailableException, StreamableFile, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
 import { InjectDb } from '../common/db.module';
 import type { Db } from '../db/client';
-import { personalLoanApplications, storedFiles } from '../db/schema';
+import { lenderOrgs, personalLoanApplications, storedFiles } from '../db/schema';
 import { AuditService } from '../common/audit.service';
 
 const limit=4*1024*1024;
@@ -34,6 +34,14 @@ function verify(raw:Buffer|undefined,headers:Record<string,unknown>,secret:strin
 @Injectable()
 export class DisbursementProofService {
  constructor(@InjectDb() private db:Db,private audit:AuditService){}
+ async requireAccess(actor: AuthUser, id: string) {
+   if (actor.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN')) return;
+   const [match] = await this.db.select({ id: personalLoanApplications.id }).from(personalLoanApplications)
+     .innerJoin(lenderOrgs, eq(lenderOrgs.id, personalLoanApplications.lenderId))
+     .where(and(eq(personalLoanApplications.id, id), eq(lenderOrgs.ownerUserId, actor.id),
+       eq(lenderOrgs.accreditationStatus, 'ACCREDITED')));
+   if (!actor.roles.includes('LENDER') || !match) throw new NotFoundException();
+ }
  async list(id:string){
    const {rows}=await this.db.execute(sql`SELECT id,name,source,created_at FROM disbursement_proofs WHERE application_id=${id} ORDER BY created_at DESC LIMIT 50`);
    const inbox=process.env.DISBURSEMENT_PROOF_WEBHOOK_SECRET&&process.env.DISBURSEMENT_PROOF_RESEND_KEY
@@ -110,19 +118,20 @@ export class DisbursementProofService {
 }
 
 @Controller('disbursement-proof')
-@Roles('ADMIN','SUPER_ADMIN')
+@Roles('ADMIN','SUPER_ADMIN','LENDER')
 export class DisbursementProofController{
  constructor(private service:DisbursementProofService){}
  @Get(':application') @Header('Cache-Control','private,no-store')
- list(@Param('application') id:string){return this.service.list(id);}
+ async list(@CurrentUser() actor:AuthUser,@Param('application') id:string){await this.service.requireAccess(actor,id);return this.service.list(id);}
  @Post(':application') @UseInterceptors(FileInterceptor('file',{limits:{fileSize:limit}}))
- upload(@CurrentUser() actor:AuthUser,@Param('application') id:string,@UploadedFile() file:Express.Multer.File){
+ async upload(@CurrentUser() actor:AuthUser,@Param('application') id:string,@UploadedFile() file:Express.Multer.File){
+   await this.service.requireAccess(actor,id);
    if(!file)throw new BadRequestException('Select a proof of payment file.');
    return this.service.save(id,file.buffer,file.originalname,file.mimetype,'UPLOAD',
      'upload:'+id+':'+createHash('sha256').update(file.buffer).digest('hex'),actor);
  }
  @Get(':application/:id') @Header('Cache-Control','private,no-store') @Header('X-Content-Type-Options','nosniff')
- file(@Param('application') application:string,@Param('id') id:string){return this.service.file(application,id);}
+ async file(@CurrentUser() actor:AuthUser,@Param('application') application:string,@Param('id') id:string){await this.service.requireAccess(actor,application);return this.service.file(application,id);}
  @Public() @Post('inbound/email') @HttpCode(200)
  receive(@Req() request:{rawBody?:Buffer;headers:Record<string,unknown>;body:unknown}){
    return this.service.receive(request.rawBody,request.headers,request.body);

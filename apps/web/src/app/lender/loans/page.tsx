@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { formatZAR } from '@xtra/shared';
-import { Alert, Button, Loading, PageHeader, Select, StatusBadge, Table, Tabs, useApi } from '@xtra/ui';
+import { Alert, Button, Loading, PageHeader, Select, StatusBadge, Table, Tabs, WalletCollectionAction, useApi } from '@xtra/ui';
 
 export default function LenderLoans() {
   const [status, setStatus] = useState<string>('');
@@ -43,6 +43,7 @@ export default function LenderLoans() {
               { header: 'Repaid to lender', align: 'right', cell: (l) => formatZAR(l.lenderRepaidCents ?? 0) },
               { header: 'Next due', cell: (l) => (l.nextDue ? new Date(l.nextDue.dueDate).toLocaleDateString('en-ZA') : '—') },
               { header: 'Status', cell: (l) => <StatusBadge status={l.status} /> },
+              { header: 'Actions', cell: (l) => l.status === 'IN_ARREARS' && <WalletCollectionAction loanId={l.id} onCollected={loans.reload} /> },
             ]}
           />
           {loans.data.total > loans.data.pageSize && (

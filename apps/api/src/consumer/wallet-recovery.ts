@@ -6,6 +6,7 @@ import { CurrentUser, Roles, type AuthUser } from '../common/auth';
 import { AuditService } from '../common/audit.service';
 import { InjectDb } from '../common/db.module';
 import type { Db } from '../db/client';
+import { LoansService } from './loans.service';
 import { parse } from '../payday/payday.dto';
 
 const choice=z.object({enabled:z.boolean()}).strict();
@@ -13,7 +14,7 @@ const notice=z.object({reference:z.string().trim().min(5).max(220),deliveredAt:z
 
 @Injectable()
 export class WalletMandates {
- constructor(@InjectDb() private db:Db,private audit:AuditService){}
+ constructor(@InjectDb() private db:Db,private audit:AuditService,private loans:LoansService){}
  async loan(userId:string,id:string){
    const result=await this.db.execute(sql`SELECT m.id,m.accepted_at,m.notice_delivered_at,m.terms FROM loans l
     LEFT JOIN wallet_repayment_mandates m ON l.id=m.loan_id AND m.revoked_at IS NULL WHERE l.id=${id} AND l.user_id=${userId}`);
@@ -41,6 +42,13 @@ export class WalletMandates {
      if(inserted.rows.length)await this.audit.log(actor,'loan.wallet_recovery_authorised','loan',id,{mandateId,termsVersion:'wallet-arrears-v1'},tx);
      return {enabled:true};
    });
+ }
+ async collect(actor: AuthUser, loanId: string) {
+   if (actor.supportSessionId) throw new ForbiddenException();
+   if (!z.uuid().safeParse(loanId).success) throw new NotFoundException();
+   const office = actor.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN');
+   await this.audit.log(actor, 'loan.wallet_recovery_requested', 'loan', loanId, {});
+   return this.loans.recoverWalletArrears(new Date(), { loanId, lenderOwnerId: office ? undefined : actor.id });
  }
  async pending(){
    const result=await this.db.execute(sql`SELECT m.id,m.loan_id,m.accepted_at,m.terms,l.outstanding_cents
@@ -73,6 +81,11 @@ export class WalletRecoveryController{
  read(@CurrentUser() actor:AuthUser,@Param('id') id:string){return this.service.loan(actor.id,id);}
  @Post('loans/:id') @Roles('CONSUMER')
  change(@CurrentUser() actor:AuthUser,@Param('id') id:string,@Body() input:unknown){return this.service.change(actor,id,parse(choice,input).enabled);}
+ @Post('loans/:id/collect') @Roles('ADMIN','SUPER_ADMIN','LENDER')
+ collect(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() input: unknown) {
+   parse(z.object({ confirmed: z.literal(true) }).strict(), input);
+   return this.service.collect(actor, id);
+ }
  @Get('notices') @Roles('ADMIN','SUPER_ADMIN')
  pending(){return this.service.pending();}
  @Post('notices/:id') @Roles('ADMIN','SUPER_ADMIN')

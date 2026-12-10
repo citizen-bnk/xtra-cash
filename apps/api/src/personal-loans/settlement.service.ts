@@ -522,9 +522,10 @@ export class SettlementService {
     });
   }
   async confirmExternalPayment(a: AuthUser, id: string, input: ExternalPaymentInput) {
-    if (!isAdmin(a)) throw new ForbiddenException();
+    if (!isAdmin(a) && (!a.roles.includes("LENDER") || !("route" in input) || input.route !== "DIRECT_BANK")) throw new ForbiddenException();
     return this.db.transaction(async tx => {
       const app = await this.app(a, id, tx, true);
+      if (!isAdmin(a) && (a.supportSessionId || !app.lenderId)) throw new ForbiddenException();
       if (app.userId === a.id) throw new ForbiddenException('You cannot confirm payment to yourself.');
       const [prior] = await tx.select().from(externalLoanPayments).where(eq(externalLoanPayments.applicationId, id));
       if (prior) {
@@ -540,6 +541,10 @@ export class SettlementService {
       if (pending) throw new ConflictException('A platform funding transfer already exists. Reconcile it before recording an external payment.');
       const [review] = await tx.select().from(lenderAgentRuns).where(and(eq(lenderAgentRuns.applicationId,id),eq(lenderAgentRuns.step,'HUMAN_REVIEW'),eq(lenderAgentRuns.result,'OPEN')));
       if (review) throw new ConflictException('Resolve the requested human review first.');
+      if ('route' in input) {
+        const evidence = await tx.execute(sql`SELECT 1 FROM disbursement_proofs WHERE application_id=${id} LIMIT 1`);
+        if (!evidence.rows.length) throw new BadRequestException('Upload proof of payment before recording this disbursement.');
+      }
       const t = ag.terms, q = quoteLoan(t.principalCents,t);
       const details = 'route' in input ? input : null;
       const route = details?.route ?? 'WALLET_DEPOSIT';

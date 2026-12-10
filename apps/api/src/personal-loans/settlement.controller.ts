@@ -86,7 +86,7 @@ export class SettlementController {
   ) {
     return this.service.fund(a, id);
   }
-  @Roles('ADMIN', 'SUPER_ADMIN') @Post('applications/:id/external-payment') externalPayment(
+  @Roles('ADMIN', 'SUPER_ADMIN', 'LENDER') @Post('applications/:id/external-payment') externalPayment(
     @CurrentUser() a: AuthUser, @Param('id') id: string, @Body() body: unknown,
   ) {
     return this.service.confirmExternalPayment(a, id, parse(externalPaymentInput, body));

@@ -216,7 +216,7 @@ export function PersonalSettlementView({
         <Alert tone="blue">The applicant accepted the agreement. Confirm the lender’s settlement deposit below.</Alert>
       )}
       {(error || data.error) && <Alert tone="red">{error || data.error}</Alert>}
-      {isOffice && ['ACCEPTED','FUNDING_PENDING','DISBURSED'].includes(d.application.status) && <DisbursementEvidence applicationId={applicationId} reference={d.depositReference} />}
+      {(isOffice || reviewer && Boolean(d.agreement)) && ['ACCEPTED','FUNDING_PENDING','DISBURSED'].includes(d.application.status) && <DisbursementEvidence applicationId={applicationId} reference={d.depositReference} />}
       {isOffice&&d.externalPayment&&<Alert tone="green">Recorded {formatZAR(d.externalPayment.amountCents)} · {d.externalPayment.bankReference??d.externalPayment.depositReference} · {new Date(d.externalPayment.paidAt??d.externalPayment.confirmedAt).toLocaleDateString('en-ZA',{timeZone:'Africa/Johannesburg'})}</Alert>}
       {reviewer && ['ACCEPTED','FUNDING_PENDING'].includes(d.application.status) && !d.configuration.enabled && !d.externalPayment && (
         <Alert tone="amber">
@@ -336,7 +336,7 @@ export function PersonalSettlementView({
               </Button>
             </div>
           )}
-          {reviewer && isOffice && d.application.status === 'ACCEPTED' && <div className="space-y-3"><RecordDisbursement principal={ag.terms.principalCents} reference={d.depositReference} busy={busy} onRecord={body=>act('external-payment',body)} />{d.configuration.enabled&&intervening&&<Button variant="secondary" loading={busy} disabled={ag.approvedBy===me?.id} onClick={()=>act('fund')}>Use integrated wallet funding</Button>}</div>}
+          {reviewer && d.application.status === 'ACCEPTED' && <div className="space-y-3"><RecordDisbursement directOnly={!isOffice} principal={ag.terms.principalCents} reference={d.depositReference} busy={busy} onRecord={body=>act('external-payment',body)} />{isOffice&&d.configuration.enabled&&intervening&&<Button variant="secondary" loading={busy} disabled={ag.approvedBy===me?.id} onClick={()=>act('fund')}>Use integrated wallet funding</Button>}</div>}
           {ag.loanId && (
             <a
               className="block font-semibold underline"
