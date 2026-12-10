@@ -8,10 +8,10 @@ The customer app uses Expo SDK 54 for Android and iOS. The PWA is built separate
 
 ## Google Cloud and Vercel
 
-Create a Web application OAuth client in the XTRA-CASH Google Cloud project. Set up the consent screen and add test users if the application is in testing mode. Register these exact redirect URIs for the existing production PWA hostname, or substitute the approved canonical origin for both:
+The production customer app uses the company-managed Google Cloud web OAuth client. Keep these redirect URIs registered. If the consent screen is in testing mode, add the accounts that will test sign-in:
 
-- `https://xtra-cash.vercel.app/auth/callback`
-- `https://xtra-cash.vercel.app/auth/mobile-google`
+- `https://xtra-cash.com/auth/callback`
+- `https://xtra-cash.com/auth/mobile-google`
 
 Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_WEB_ORIGIN` on the Vercel API project and redeploy through GitHub. Keep the client secret out of mobile environment variables. The production OAuth homepage and privacy policy should live on an approved, verified XTRA-CASH domain. The web OAuth client authenticates in the system browser and the mobile HTTPS callback returns to the app using its existing `xtracash` scheme.
 
