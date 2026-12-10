@@ -5,6 +5,7 @@ const {PGlite} = require('@electric-sql/pglite');
 const {drizzle} = require('drizzle-orm/pglite');
 const {readMigrationFiles} = require('drizzle-orm/migrator');
 const {eq} = require('drizzle-orm');
+const {LoansService} = require('../dist/consumer/loans.service');
 const {DisbursementProofService} = require('../dist/personal-loans/disbursement-proof');
 const schema = require('../dist/db/schema');
 const s = require('../dist/personal-loans/settlement.schema');
@@ -51,6 +52,28 @@ async function main(){
  assert.equal((await db.select().from(schema.lenderOrgs))[0].availableCents,500000);
  assert.equal((await db.select().from(schema.personalLoanApplications))[0].status,'DISBURSED');
  assert.equal(audit.length,1);
+ const [loan] = await db.select().from(schema.loans);
+ const [instalment] = await db.select().from(schema.installments).where(eq(schema.installments.seq,1));
+ const now = new Date();
+ const dueAt = new Date(now.valueOf() - 86400000);
+ await db.update(schema.installments).set({dueDate:dueAt,status:'OVERDUE'}).where(eq(schema.installments.id,instalment.id));
+ await db.update(schema.loans).set({status:'IN_ARREARS'}).where(eq(schema.loans.id,loan.id));
+ await db.update(schema.users).set({walletBalanceCents:5000}).where(eq(schema.users.id,customer.id));
+ const journals = [];
+ const lending = new LoansService(db,{post:async(...args)=>journals.push(args)},{get:async()=>({platformShareBps:100})},null);
+ const scope = {loanId:loan.id,lenderOwnerId:lender.id};
+ assert.equal((await lending.recoverWalletArrears(now,scope)).attempted,0);
+ const terms = JSON.stringify([{id:instalment.id,amount_cents:instalment.amountCents,due_date:dueAt.toISOString()}]);
+ await pg.query('INSERT INTO wallet_repayment_mandates(id,loan_id,terms,accepted_at,notice_reference,notice_delivered_at,notice_recorded_by) VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7)',
+   ['c015a96d-f3e6-4a75-abb4-4b9890cc4d41',loan.id,terms,new Date(now.valueOf()-3000),'test-notice',new Date(now.valueOf()-2000),admin.id]);
+ assert.equal((await lending.recoverWalletArrears(now,{...scope,lenderOwnerId:'another-lender'})).attempted,0);
+ assert.equal((await lending.recoverWalletArrears(now,scope)).attempted,1);
+ assert.equal((await lending.recoverWalletArrears(now,scope)).attempted,0);
+ const [repayment] = await db.select().from(schema.repayments);
+ assert.equal(repayment.amountCents,5000);
+ assert.equal(journals.length,1);
+ assert.equal(journals[0][2].reduce((sum,entry)=>sum+entry.amountCents,0),0);
+ console.log('PASS: authorised arrears collection, lender scope, available balance cap and balanced ledger.');
  console.log('PASS: external payment role/consent gates, accepted-agreement requirement, funding collision prevention, concurrent retries, single loan/schedule, stable deposit reference, audit and unchanged wallet/lender cash.');
  } finally {await pg.close();}
 }
