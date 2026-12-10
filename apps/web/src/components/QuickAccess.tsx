@@ -8,7 +8,7 @@ import { GoogleAccess } from './GoogleAccess';
 import { homeFor } from '@/lib/config';
 
 export function safeNext(value: string | null, fallback = '/app') {
-  return value && (/^\/(app|lender|affiliate)(\/|\?|$)/.test(value) || /^\/scanqr\/?(\?|$)/.test(value)) && !value.includes('\\') ? value : fallback;
+  return value && (value === '/merchant-claim' || /^\/(app|lender|affiliate)(\/|\?|$)/.test(value) || /^\/scanqr\/?(\?|$)/.test(value)) && !value.includes('\\') ? value : fallback;
 }
 type AccountType = 'CONSUMER' | 'LENDER' | 'AFFILIATE';
 
@@ -49,7 +49,7 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
       if (!me.roles.some(r => ['CONSUMER', 'LENDER', 'AFFILIATE'].includes(r))) { await client.auth.logout(); setError('Staff accounts use the back-office sign-in below.'); return; }
       if (register && me.roles.includes('CONSUMER')) {
         const afterKyc = safeNext(params.get('next'), '/app');
-        router.replace(`/app/kyc?next=${encodeURIComponent(afterKyc)}`);
+        router.replace(afterKyc === '/merchant-claim' ? afterKyc : `/app/kyc?next=${encodeURIComponent(afterKyc)}`);
       } else router.replace(safeNext(params.get('next'), homeFor(me)));
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not continue.'); }
     finally { setBusy(false); }

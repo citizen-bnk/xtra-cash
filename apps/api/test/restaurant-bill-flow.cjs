@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { PGlite } = require('@electric-sql/pglite');
 const { splitCharge } = require('@xtra/shared');
+const { MerchantClaimService } = require('../dist/restaurant/merchant-claim');
+const { secretHash } = require('../dist/auth/identity-crypto');
 const { RestaurantService } = require('../dist/restaurant/restaurant.service');
 const { RestaurantPayoutService } = require('../dist/restaurant/restaurant-payout.service');
 
@@ -120,6 +122,46 @@ async function main() {
     assert.equal((await service.notifications('diner-a')).length, 2);
     const payoutLedger = await pg.query("SELECT sum(amount_cents)::int AS total FROM ledger_entries WHERE account=$1", [`merchant_payable:${merchantId}`]);
     assert.equal(payoutLedger.rows[0].total, 0);
+    process.env.IDENTITY_ENCRYPTION_KEY = 'isolated-merchant-claim-test-key-123';
+    await pg.exec(fs.readFileSync(path.join(__dirname, '../drizzle/0044_merchant_wallet_claims.sql'), 'utf8'));
+    await pg.exec("CREATE TABLE login_identities(user_id text, provider text, subject text)");
+    const claims = new MerchantClaimService(pool);
+    await pg.query("UPDATE users SET wallet_balance_cents=8000 WHERE id='diner-a'");
+    const request = { channel: 'mobile', recipient: '0820000021', amountCents: 3500, requestId: randomUUID() };
+    for (const key of ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_OTP_TEMPLATE', 'WHATSAPP_API_VERSION']) delete process.env[key];
+    await assert.rejects(claims.hold('diner-a', request), /Mobile verification is unavailable/);
+    for (const key of ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_OTP_TEMPLATE', 'WHATSAPP_API_VERSION']) process.env[key] = 'test';
+    const held = await claims.hold('diner-a', request);
+    const [, token] = new URL(held.claimUrl).hash.slice(1).split('.');
+    assert.equal((await claims.hold('diner-a', request)).id, held.id);
+    await assert.rejects(claims.resolve('diner-b', held.id, '0'.repeat(64)), /Payment not found/);
+    await assert.rejects(claims.resolve('diner-b', held.id, token), /verify the recipient/);
+    await pg.exec("INSERT INTO login_identities VALUES('diner-b','whatsapp','+27820000021')");
+    assert.equal((await claims.resolve('diner-b', held.id, token)).status, 'CLAIMED');
+    assert.equal((await claims.resolve('diner-b', held.id, token)).status, 'CLAIMED');
+    await assert.rejects(claims.resolve('diner-a', held.id), /already closed/);
+    const cancelled = await claims.hold('diner-a', { ...request, requestId: randomUUID() });
+    assert.equal((await claims.resolve('diner-a', cancelled.id)).status, 'CANCELLED');
+    assert.equal((await claims.resolve('diner-a', cancelled.id)).status, 'CANCELLED');
+    process.env.RESEND_API_KEY = 'test';
+    process.env.NOTIFICATION_FROM_EMAIL = 'sender@example.test';
+    const originalFetch = global.fetch;
+    global.fetch = async (url, init) => {
+      assert.equal(url, 'https://api.resend.com/emails');
+      assert.deepEqual(JSON.parse(init.body).to, ['new-merchant@example.test']);
+      return { ok: true };
+    };
+    let email;
+    try {
+      email = await claims.hold('diner-a', { ...request, channel: 'email', recipient: 'new-merchant@example.test', amountCents: 1000, requestId: randomUUID() });
+    } finally { global.fetch = originalFetch; }
+    assert.equal(email.emailSent, true);
+    const emailToken = secretHash('merchant-claim:' + email.id);
+    await assert.rejects(claims.resolve('diner-b', email.id, emailToken), /recipient email/);
+    await pg.exec("INSERT INTO users(id,email) VALUES('new-merchant','new-merchant@example.test')");
+    assert.equal((await claims.resolve('new-merchant', email.id, emailToken)).status, 'CLAIMED');
+    assert.deepEqual((await pg.query("SELECT wallet_balance_cents FROM users WHERE id IN ('diner-a','diner-b','new-merchant') ORDER BY id")).rows.map(r => r.wallet_balance_cents), [3500,3500,1000]);
+    assert.equal((await pg.query("SELECT count(*)::int AS n FROM (SELECT journal_id FROM ledger_entries GROUP BY journal_id HAVING sum(amount_cents) <> 0) unbalanced")).rows[0].n, 0);
     console.log('Restaurant bill wallet flow passed.');
   } finally { await pg.close(); }
 }

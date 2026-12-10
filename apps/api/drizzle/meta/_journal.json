@@ -309,6 +309,13 @@
       "when": 1796875200000,
       "tag": "0043_restaurant_onboarding_contact",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796878800000,
+      "tag": "0044_merchant_wallet_claims",
+      "breakpoints": true
     }
   ]
 }
