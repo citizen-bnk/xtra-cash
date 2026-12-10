@@ -4,7 +4,7 @@ import { Pool, PoolClient } from 'pg';
 import { PG_POOL } from '../common/db.module';
 
 const validId = (value: string) => /^[a-f0-9-]{36}$/.test(value);
-const checkoutBase = () => (process.env.RESTAURANT_CHECKOUT_BASE_URL ?? 'https://xtra-cash.vercel.app').replace(/\/$/, '');
+const checkoutBase = () => (process.env.RESTAURANT_CHECKOUT_BASE_URL ?? 'https://xtra-cash.com').replace(/\/$/, '');
 const printedCode = () => {
   const bytes = randomBytes(6);
   return `${Array.from(bytes.subarray(0, 3), value => String.fromCharCode(65 + value % 26)).join('')}${Array.from(bytes.subarray(3), value => String(value % 10)).join('')}`;
@@ -17,23 +17,22 @@ export class RestaurantPayoutService {
   async createMerchant(input: { tradingName: string; portalEmail: string; settlementReference?: string; bankAccountMask?: string; bankRecipientToken?: string }) {
     const name = String(input.tradingName ?? '').trim().slice(0, 80);
     const email = String(input.portalEmail ?? '').trim().toLowerCase();
-    if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new BadRequestException('Enter a restaurant name and an existing account email.');
+    if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new BadRequestException('Enter a restaurant name and a valid contact email.');
     const owner = await this.pool.query("SELECT id FROM users WHERE lower(email)=$1 AND status='ACTIVE'", [email]);
-    if (!owner.rows[0]) throw new NotFoundException('The restaurant contact must register an XTRA-CASH account first.');
     const id = randomUUID();
     const qrCode = randomBytes(18).toString('hex').toUpperCase();
     for (let attempt = 0; attempt < 5; attempt++) {
       const displayCode = printedCode();
       try {
-        await this.pool.query('INSERT INTO restaurant_merchants(id,qr_code,display_code,trading_name,portal_user_id,settlement_reference,bank_account_mask,bank_recipient_token) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [id, qrCode, displayCode, name, owner.rows[0].id, input.settlementReference?.trim() || null, input.bankAccountMask?.trim().slice(0, 30) || null, input.bankRecipientToken?.trim() || null]);
-        return { id, displayCode, qrUrl: `${checkoutBase()}/scanqr?code=${displayCode}` };
+        await this.pool.query('INSERT INTO restaurant_merchants(id,qr_code,display_code,trading_name,portal_user_id,settlement_reference,bank_account_mask,bank_recipient_token,onboarding_email) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, qrCode, displayCode, name, owner.rows[0]?.id ?? null, input.settlementReference?.trim() || null, input.bankAccountMask?.trim().slice(0, 30) || null, input.bankRecipientToken?.trim() || null, email]);
+        return { id, displayCode, needsRegistration: !owner.rows[0], qrUrl: `${checkoutBase()}/scanqr?code=${displayCode}` };
       } catch (error) { if ((error as { code?: string }).code !== '23505') throw error; }
     }
     throw new ConflictException('Could not allocate a unique restaurant code. Try again.');
   }
 
   async listMerchants() {
-    const result = await this.pool.query('SELECT id,trading_name,status,display_code,qr_code,payout_mode,tips_enabled,is_training,qr_checked_at,portal_user_id,settlement_reference,bank_account_mask,bank_recipient_token IS NOT NULL AS bank_recipient_configured,created_at FROM restaurant_merchants ORDER BY created_at DESC LIMIT 200');
+    const result = await this.pool.query('SELECT id,trading_name,status,display_code,qr_code,payout_mode,tips_enabled,is_training,qr_checked_at,portal_user_id,onboarding_email,settlement_reference,bank_account_mask,bank_recipient_token IS NOT NULL AS bank_recipient_configured,created_at FROM restaurant_merchants ORDER BY created_at DESC LIMIT 200');
     return result.rows.map(row => ({ ...row, qr_url: `${checkoutBase()}/scanqr?code=${row.display_code ?? row.qr_code}`, qr_code: undefined }));
   }
 
@@ -72,7 +71,7 @@ export class RestaurantPayoutService {
   async dashboard(userId: string, roles: string[], merchantId?: string) {
     const admin = roles.includes('ADMIN') || roles.includes('SUPER_ADMIN');
     if (merchantId && !validId(merchantId)) throw new NotFoundException();
-    const merchant = await this.pool.query(`SELECT id,trading_name,status,display_code,qr_code,payout_mode,tips_enabled,is_training,qr_checked_at,portal_user_id,settlement_reference,bank_account_mask,bank_recipient_token IS NOT NULL AS bank_recipient_configured FROM restaurant_merchants WHERE ${merchantId ? 'id=$1 AND ($2=TRUE OR portal_user_id=$3)' : 'portal_user_id=$1'} LIMIT 1`, merchantId ? [merchantId, admin, userId] : [userId]);
+    const merchant = await this.pool.query(`SELECT id,trading_name,status,display_code,qr_code,payout_mode,tips_enabled,is_training,qr_checked_at,portal_user_id,onboarding_email,settlement_reference,bank_account_mask,bank_recipient_token IS NOT NULL AS bank_recipient_configured FROM restaurant_merchants WHERE ${merchantId ? 'id=$1 AND ($2=TRUE OR portal_user_id=$3)' : 'portal_user_id=$1'} LIMIT 1`, merchantId ? [merchantId, admin, userId] : [userId]);
     if (!merchant.rows[0]) throw new NotFoundException('Restaurant account not found.');
     const id = merchant.rows[0].id;
     const [totals, transactions, payouts] = await Promise.all([
@@ -80,9 +79,9 @@ export class RestaurantPayoutService {
       this.pool.query("SELECT i.id,i.label,i.amount_cents,i.paid_at,b.bill_reference,b.service_day,u.first_name AS diner_name,p.status AS payout_status,p.payout_reference FROM restaurant_bill_items i JOIN restaurant_bills b ON b.id=i.bill_id LEFT JOIN users u ON u.id=i.claimed_by LEFT JOIN restaurant_payout_items pi ON pi.item_id=i.id LEFT JOIN restaurant_payouts p ON p.id=pi.payout_id WHERE b.merchant_id=$1 AND i.status='PAID' ORDER BY i.paid_at DESC LIMIT 100", [id]),
       this.pool.query('SELECT id,amount_cents,payout_reference,mode,status,bank_reference,failure_reason,created_at,paid_at FROM restaurant_payouts WHERE merchant_id=$1 ORDER BY created_at DESC LIMIT 50', [id]),
     ]);
-    const { qr_code, ...safeMerchant } = merchant.rows[0];
+    const { qr_code, onboarding_email, ...safeMerchant } = merchant.rows[0];
     const qrUrl = `${checkoutBase()}/scanqr?code=${safeMerchant.display_code ?? qr_code}`;
-    return { merchant: { ...safeMerchant, wallet_enabled: process.env.RESTAURANT_WALLET_PAYMENTS_ENABLED === 'true' && safeMerchant.status === 'ACTIVE' && !safeMerchant.is_training && !!safeMerchant.settlement_reference && safeMerchant.bank_recipient_configured, qrUrl, qr_url: qrUrl }, totals: totals.rows[0], transactions: transactions.rows, payouts: payouts.rows, eftEnabled: false };
+    return { merchant: { ...safeMerchant, ...(admin ? { onboarding_email } : {}), wallet_enabled: process.env.RESTAURANT_WALLET_PAYMENTS_ENABLED === 'true' && safeMerchant.status === 'ACTIVE' && !safeMerchant.is_training && !!safeMerchant.settlement_reference && safeMerchant.bank_recipient_configured, qrUrl, qr_url: qrUrl }, totals: totals.rows[0], transactions: transactions.rows, payouts: payouts.rows, eftEnabled: false };
   }
 
   async setTips(userId: string, merchantId: string, enabled: boolean) {
@@ -178,12 +177,20 @@ export class RestaurantPayoutService {
       await db.query('BEGIN');
       const payout = await db.query('SELECT * FROM restaurant_payouts WHERE id=$1 FOR UPDATE', [payoutId]);
       if (!payout.rows[0]) throw new NotFoundException();
+      const reference = bankReference.trim().toUpperCase();
+      if (paid && payout.rows[0].status === 'PAID' && payout.rows[0].bank_reference?.toUpperCase() === reference) {
+        await db.query('COMMIT');
+        return { status: 'PAID' };
+      }
       if (!['REQUESTED','PROCESSING'].includes(payout.rows[0].status)) throw new ConflictException('Payout has already been resolved.');
       if (paid) {
+        await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ['restaurant-payout:' + reference]);
+        const existing = await db.query("SELECT id FROM restaurant_payouts WHERE status='PAID' AND upper(bank_reference)=$1", [reference]);
+        if (existing.rows.length) throw new ConflictException('This bank reference is already reconciled to another payout.');
         const journalId = randomUUID();
         await db.query("INSERT INTO ledger_journals(id,type,ref_type,ref_id,memo) VALUES($1,'RESTAURANT_EFT_PAYOUT','restaurant_payout',$2,$3)", [journalId, payoutId, `Confirmed EFT ${bankReference}`]);
         await db.query('INSERT INTO ledger_entries(id,journal_id,account,amount_cents) VALUES($1,$2,$3,$4),($5,$2,$6,$7)', [randomUUID(), journalId, `merchant_payable:${payout.rows[0].merchant_id}`, -payout.rows[0].amount_cents, randomUUID(), 'bank_clearing:restaurant_payout', payout.rows[0].amount_cents]);
-        await db.query("UPDATE restaurant_payouts SET status='PAID',bank_reference=$1,paid_at=now(),confirmed_by=$3 WHERE id=$2", [bankReference.trim(), payoutId, actorId ?? null]);
+        await db.query("UPDATE restaurant_payouts SET status='PAID',bank_reference=$1,paid_at=now(),confirmed_by=$3 WHERE id=$2", [reference, payoutId, actorId ?? null]);
         await db.query(`UPDATE restaurant_bills b SET status='SETTLED',settled_at=now() WHERE b.merchant_id=$1 AND b.status='FUNDED' AND NOT EXISTS (SELECT 1 FROM restaurant_bill_items i LEFT JOIN restaurant_payout_items pi ON pi.item_id=i.id LEFT JOIN restaurant_payouts p ON p.id=pi.payout_id WHERE i.bill_id=b.id AND (i.status<>'PAID' OR p.status IS DISTINCT FROM 'PAID'))`, [payout.rows[0].merchant_id]);
         await db.query("INSERT INTO restaurant_bill_notifications(id,user_id,bill_id,kind) SELECT gen_random_uuid()::text,bp.user_id,b.id,'BILL_SETTLED' FROM restaurant_bills b JOIN restaurant_bill_participants bp ON bp.bill_id=b.id WHERE b.merchant_id=$1 AND b.status='SETTLED' ON CONFLICT DO NOTHING", [payout.rows[0].merchant_id]);
       } else {

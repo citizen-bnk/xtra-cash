@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { addMonths, quoteLoan } from '@xtra/shared';
 import { InjectDb } from '../common/db.module';
@@ -7,6 +7,7 @@ import { cardTransactions, cards, installments, lenderOrgs, loans, users } from 
 import { Accounts, LedgerService } from '../common/ledger.service';
 import { CommissionService } from '../affiliate/commission.service';
 import { CreditService } from './credit.service';
+import { LaunchControlsService } from '../common/launch-controls';
 import { allocate } from './credit-engine';
 
 export interface AuthorizeInput {
@@ -42,6 +43,7 @@ export class AuthorizationService {
     private credit: CreditService,
     private ledger: LedgerService,
     private commissions: CommissionService,
+    private controls: LaunchControlsService,
   ) {}
 
   async authorize(input: AuthorizeInput) {
@@ -94,6 +96,14 @@ export class AuthorizationService {
 
     let plan: ReturnType<typeof allocate>['allocations'] = [];
     if (shortfall > 0) {
+      if (process.env.ENABLE_SIMULATION !== 'true') {
+        try {
+          await this.controls.assertLive('bnplPurchases');
+        } catch (error) {
+          if (error instanceof ServiceUnavailableException) throw new Decline(error.message);
+          throw error;
+        }
+      }
       const ctx = await this.credit.context(user.id, tx);
       if (!ctx.profile) throw new Decline(ctx.reasonIfNone ?? 'Credit not available');
       const result = allocate(ctx.eligible, shortfall, ctx.affordableCents);

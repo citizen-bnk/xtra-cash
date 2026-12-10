@@ -2,10 +2,12 @@
 
 import Link from 'next/link';
 import { formatZAR } from '@xtra/shared';
-import { Alert, Card, Loading, useApi } from '@xtra/ui';
+import { Alert, Card, Loading, useApi, useLaunchStatus } from '@xtra/ui';
 
 export default function BnplPage() {
+  const launch = useLaunchStatus();
   const balance = useApi(client => client.consumer.balance());
+  if (launch?.bnplPurchases && launch.bnplPurchases !== 'LIVE') return <main className="mx-auto max-w-3xl space-y-4"><Link href="/app" className="text-sm font-semibold text-purple-800">Back</Link><Alert tone="amber">New BNPL purchases are currently unavailable. You can still manage existing loans and pay from your wallet.</Alert></main>;
   if (balance.error) return <Alert tone="red">{balance.error}</Alert>;
   if (!balance.data) return <Loading />;
   const offers = balance.data.offers.filter(offer => offer.availableCents > 0);

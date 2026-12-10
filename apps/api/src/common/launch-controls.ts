@@ -24,8 +24,8 @@ const changeSchema = z.object({
   reason: z.string().trim().min(5).max(300),
 }).strict();
 
-function readMode(value: unknown): LaunchMode {
-  if (value === undefined) return 'LIVE';
+function readMode(feature: LaunchFeature, value: unknown): LaunchMode {
+  if (value === undefined) return feature === 'bnplPurchases' ? 'OFF' : 'LIVE';
   const stored = modeSchema.safeParse(value);
   if (!stored.success) throw new ServiceUnavailableException('Feature availability could not be verified.');
   return stored.data;
@@ -40,14 +40,14 @@ export class LaunchControlsService {
     const byKey = new Map(rows.map(row => [row.key, row]));
     return features.map(feature => {
       const row = byKey.get(keyFor(feature));
-      return { feature, mode: readMode(row?.value), changedAt: row?.updatedAt.toISOString() ?? null };
+      return { feature, mode: readMode(feature, row?.value), changedAt: row?.updatedAt.toISOString() ?? null };
     });
   }
 
   async assertLive(feature: LaunchFeature) {
     const [row] = await this.db.select({ value: platformSettings.value })
       .from(platformSettings).where(eq(platformSettings.key, keyFor(feature)));
-    const mode = readMode(row?.value);
+    const mode = readMode(feature, row?.value);
     const label = LAUNCH_FEATURES[feature].label;
     if (mode === 'MAINTENANCE') throw new ServiceUnavailableException(label + ' is temporarily unavailable. Try again later.');
     if (mode === 'OFF') throw new ServiceUnavailableException(label + ' is currently unavailable.');
@@ -57,10 +57,10 @@ export class LaunchControlsService {
     if (!actor.roles.includes('SUPER_ADMIN') || actor.supportSessionId) throw new ForbiddenException();
     const key = keyFor(feature);
     return this.db.transaction(async tx => {
-      const [initial] = await tx.insert(platformSettings).values({ key, value: 'LIVE' })
+      const [initial] = await tx.insert(platformSettings).values({ key, value: readMode(feature, undefined) })
         .onConflictDoNothing({ target: platformSettings.key }).returning({ key: platformSettings.key });
       const [current] = await tx.select().from(platformSettings).where(eq(platformSettings.key, key)).for('update');
-      const previous = readMode(current.value);
+      const previous = readMode(feature, current.value);
       const changedAt = initial ? null : current.updatedAt.toISOString();
       if (previous !== input.expectedMode || changedAt !== input.expectedChangedAt) {
         throw new ConflictException('Another administrator changed this feature. Refresh and try again.');

@@ -302,6 +302,13 @@
       "when": 1796868000000,
       "tag": "0042_billing_price_catalogue",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796875200000,
+      "tag": "0043_restaurant_onboarding_contact",
+      "breakpoints": true
     }
   ]
 }

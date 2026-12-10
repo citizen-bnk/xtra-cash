@@ -65,8 +65,7 @@ export default function Landing() {
             <Zap className="h-3.5 w-3.5 text-brand-orange" /> Credit at the point of payment
           </span>
           <h1 className="mt-5 text-5xl font-bold uppercase leading-[0.95] drop-shadow-lg sm:text-7xl">
-            Put out <br className="sm:hidden" />
-            the <span className="text-white">fire.</span>
+            <span className="bg-gradient-to-r from-[#ff529c] via-[#ff8c23] to-[#ffe257] bg-clip-text text-transparent">Put out the</span> <span className="text-white">fire.</span>
           </h1>
           <p className="mt-5 max-w-xl text-lg text-white/80 sm:text-xl">
             Money trouble spreads fast. XTRA-CASH stops it at the till, in seconds.
