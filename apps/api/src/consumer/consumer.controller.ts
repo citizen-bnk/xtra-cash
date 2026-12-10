@@ -131,8 +131,8 @@ export class ConsumerController {
   @HttpCode(200)
   @Post('cards/:id/purchase')
   purchase(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: PurchaseDto) {
-    if (dto.channel !== 'MARKETPLACE' && process.env.ENABLE_SIMULATION !== 'true') {
-      throw new ForbiddenException('Card purchases are authorised by the card network');
+    if (process.env.ENABLE_SIMULATION !== 'true') {
+      throw new ForbiddenException('Use a verified merchant checkout or the card network to pay.');
     }
     return this.authz.authorize({ ...dto, cardId: id, userId: u.id, idempotencyKey: `${u.id}:${dto.idempotencyKey}` });
   }

@@ -35,11 +35,15 @@ async function main() {
       totalCents: 10000, items: [{ label: 'Training item', cents: 10000 }],
     });
     assert.equal(training.canPayFromWallet, false);
+    await pg.exec(fs.readFileSync(path.join(__dirname, '../drizzle/0043_restaurant_onboarding_contact.sql'), 'utf8'));
     const payouts = new RestaurantPayoutService(pool);
     await assert.rejects(
       payouts.configureMerchant('8466a511-32ab-4f49-8d22-001900001001', { status: 'ACTIVE' }),
       /Training restaurants/,
     );
+    const pending = await payouts.createMerchant({ tradingName: 'Pending owner', portalEmail: 'unregistered@example.test' });
+    assert.equal(pending.needsRegistration, true);
+    await assert.rejects(payouts.configureMerchant(pending.id, { status: 'ACTIVE', qrChecked: true }), /Verify the restaurant contact/);
     const draft = await payouts.createMerchant({ tradingName: 'Onboarding example', portalEmail: 'diner-a@example.test' });
     assert.equal((await service.resolveMerchant(draft.displayCode)).previewOnly, true);
     await assert.rejects(service.create('diner-a', {
@@ -104,6 +108,7 @@ async function main() {
     await assert.rejects(payouts.requestPayout('diner-a', ['CONSUMER'], merchantId), /No paid transactions/);
     assert.equal(Number((await payouts.dashboard('diner-a', ['CONSUMER'])).totals.available_cents), 0);
     await payouts.recordBankOutcome(payout.id, true, 'BANKREF123');
+    assert.deepEqual(await payouts.recordBankOutcome(payout.id, true, 'bankref123'), { status: 'PAID' });
     assert.equal((await service.view(created.shareToken)).status, 'SETTLED');
     assert.equal((await service.notifications('diner-a')).length, 2);
     const payoutLedger = await pg.query("SELECT sum(amount_cents)::int AS total FROM ledger_entries WHERE account=$1", [`merchant_payable:${merchantId}`]);
