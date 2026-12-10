@@ -10,25 +10,33 @@ export function SpendingPowerDetails({ balance, children }: { balance?: XtraBala
       {children ?? <View style={{ padding: 12, borderRadius: 14, backgroundColor: colors.white }}><Text style={{ color: colors.muted, fontSize: 12 }}>Spending power · tap for breakdown</Text><Text style={{ color: colors.ink, fontSize: 20, fontWeight: '900' }}>{balance ? formatZAR(balance.xtraBalanceCents) : '—'}</Text></View>}
     </Pressable>
     <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setOpen(false)}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 22, paddingTop: 36, gap: 14, backgroundColor: colors.surface }}>
-        <Text style={{ color: colors.ink, fontSize: 25, fontWeight: '900' }}>Your spending power</Text>
-        <Text style={{ color: colors.muted }}>Here’s what makes up the amount available to spend.</Text>
-        {balance ? <View style={{ padding: 16, gap: 13, borderRadius: 18, backgroundColor: colors.white }}>
-          <Line label="Wallet balance" value={formatZAR(balance.walletBalanceCents ?? balance.walletCents)} />
-          <Line label="Available wallet balance" value={formatZAR(balance.availableBalanceCents ?? balance.walletCents)} />
-          {(balance.pendingWalletCents ?? 0) > 0 ? <Line label="Pending reconciliation" value={formatZAR(balance.pendingWalletCents ?? 0)} pending /> : null}
-          <Line label="Matched lender offers" value={formatZAR(balance.creditCents)} />
+      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 16, paddingTop: 24, gap: 10, backgroundColor: colors.surface }}>
+        <Text style={{ color: colors.ink, fontSize: 21, fontWeight: '900' }}>Spending power</Text>
+        {balance ? <View style={{ padding: 13, gap: 9, borderRadius: 16, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line }}>
+          <Line label="Total available to spend" value={formatZAR(balance.xtraBalanceCents)} bold highlight />
           <View style={{ height: 1, backgroundColor: colors.line }} />
-          <Line label="Total spending power" value={formatZAR(balance.xtraBalanceCents)} bold />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 }}>
+            <View style={{ width: '50%', paddingRight: 6 }}><Line label="Wallet balance" value={formatZAR(balance.walletBalanceCents ?? balance.walletCents)} compact /></View>
+            <View style={{ width: '50%', paddingLeft: 6 }}><Line label="Available wallet" value={formatZAR(balance.availableBalanceCents ?? balance.walletCents)} compact green /></View>
+            <View style={{ width: '50%', paddingRight: 6 }}><Line label="Lender offers" value={formatZAR(balance.creditCents)} compact /></View>
+            {(balance.pendingWalletCents ?? 0) > 0 ? <View style={{ width: '50%', paddingLeft: 6 }}><Line label="Pending deposit" value={formatZAR(balance.pendingWalletCents ?? 0)} compact pending /></View> : null}
+          </View>
         </View> : null}
-        {balance?.offers.filter(o => (o.spendableCents ?? 0) > 0).map(offer => <View key={offer.offerId} style={{ padding: 14, borderRadius: 14, backgroundColor: colors.white }}><Line label={`${offer.lenderName} · ${offer.offerName}`} value={formatZAR(offer.spendableCents ?? 0)} /><Text style={{ marginTop: 4, color: colors.muted, fontSize: 12 }}>{offer.termMonths} months</Text></View>)}
-        <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18 }}>Lender credit is an eligible offer amount, not cash already held in your wallet. Loan terms apply when you use it.</Text>
-        <Pressable accessibilityRole="button" onPress={() => setOpen(false)} style={{ alignItems: 'center', padding: 14, borderRadius: 28, backgroundColor: colors.purple }}><Text style={{ color: colors.white, fontWeight: '800' }}>Done</Text></Pressable>
+        {balance?.offers.some(o => (o.spendableCents ?? 0) > 0) ? <View style={{ paddingHorizontal: 12, borderRadius: 14, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line }}>
+          <Text style={{ paddingTop: 9, color: colors.muted, fontSize: 10, fontWeight: '800', letterSpacing: 0.7 }}>OFFERS BY LENDER</Text>
+          {balance.offers.filter(o => (o.spendableCents ?? 0) > 0).map((offer, index) => <View key={offer.offerId} style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderTopWidth: index === 0 ? 0 : 1, borderColor: colors.line, paddingVertical: 7 }}>
+            <Text numberOfLines={1} style={{ flex: 1, color: colors.ink, fontSize: 13, fontWeight: '600' }}>{offer.lenderName}<Text style={{ color: colors.muted, fontWeight: '400' }}> · {offer.termMonths} mo</Text></Text>
+            <Text style={{ color: colors.purple, fontSize: 13, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{formatZAR(offer.spendableCents ?? 0)}</Text>
+          </View>)}
+        </View> : null}
+        <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 15 }}>Offers are eligible credit, not cash in your wallet.</Text>
+        <Pressable accessibilityRole="button" onPress={() => setOpen(false)} style={{ alignItems: 'center', paddingVertical: 11, borderRadius: 24, backgroundColor: colors.purple }}><Text style={{ color: colors.white, fontWeight: '800' }}>Done</Text></Pressable>
       </ScrollView>
     </Modal>
   </>;
 }
 
-function Line({ label, value, bold = false, pending = false }: { label: string; value: string; bold?: boolean; pending?: boolean }) {
-  return <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}><Text style={{ flex: 1, color: pending ? '#92400e' : colors.ink, fontWeight: bold ? '800' : '500' }}>{label}</Text><Text style={{ color: pending ? '#92400e' : colors.ink, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{value}</Text></View>;
+function Line({ label, value, bold = false, compact = false, pending = false, green = false, highlight = false }: { label: string; value: string; bold?: boolean; compact?: boolean; pending?: boolean; green?: boolean; highlight?: boolean }) {
+  const color = pending ? '#92400e' : green ? '#087443' : highlight ? colors.purple : colors.ink;
+  return <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 }}><Text numberOfLines={1} style={{ flex: 1, color: compact ? colors.muted : color, fontSize: compact ? 11 : bold ? 12 : 13, fontWeight: bold ? '800' : '500' }}>{label}</Text><Text style={{ color, fontSize: highlight ? 20 : compact ? 12 : 13, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{value}</Text></View>;
 }
