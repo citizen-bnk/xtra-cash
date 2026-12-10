@@ -1,9 +1,9 @@
 {
   "cli": { "appVersionSource": "remote" },
   "build": {
-    "development": { "developmentClient": true, "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://xtra-cash-api.vercel.app", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
-    "preview": { "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://xtra-cash-api.vercel.app", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
-    "production": { "autoIncrement": true, "env": { "EXPO_PUBLIC_API_URL": "https://xtra-cash-api.vercel.app", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } }
+    "development": { "developmentClient": true, "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
+    "preview": { "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
+    "production": { "autoIncrement": true, "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } }
   },
   "submit": {
     "production": {

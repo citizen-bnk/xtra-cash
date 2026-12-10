@@ -17,15 +17,15 @@ import { notificationEmail } from './notification-email';
 export function notificationUrl(path: string) {
   const inviteId = path.startsWith('/lender-invite/') ? path.slice('/lender-invite/'.length) : '';
   if (lenderInviteId.test(inviteId)) {
-    const url = new URL('/lender-invite', process.env.CUSTOMER_APP_URL || 'https://xtra-cash.vercel.app');
+    const url = new URL('/lender-invite', process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com');
     url.hash = 'invite=' + lenderInviteToken(inviteId);
     return url.toString();
   }
   if (path !== lenderPortalPath && !/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|loans\/[A-Za-z0-9-]+|pay|wallet)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
     throw new BadRequestException('Notification destination unavailable.');
   const admin = path === '/money' || path.startsWith('/applications/');
-  const origin = admin ? process.env.ADMIN_APP_URL || 'https://xtra-cash-admin.vercel.app'
-    : process.env.CUSTOMER_APP_URL || 'https://xtra-cash.vercel.app';
+  const origin = admin ? process.env.ADMIN_APP_URL || 'https://admin.xtra-cash.com'
+    : process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com';
   return new URL(path, origin).toString();
 }
 @Injectable()

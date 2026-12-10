@@ -1,6 +1,6 @@
 /* XTRA-CASH service worker: fast app start (cached build files and images) and an offline screen. Balances, payments and anything else
  * under /api/ always go to the network and are never cached. Bump VERSION to drop old caches. */
-const VERSION = 'xc-v7-account-alerts';
+const VERSION = 'xc-v8-account-alerts';
 const SHELL = `${VERSION}-shell`;
 const STATIC = `${VERSION}-static`;
 const SCAN_URL = '/scanqr';
@@ -37,7 +37,7 @@ self.addEventListener('message', (event) => {
 function accountAlertUrl(value) {
   try {
     const url = new URL(value);
-    const allowedOrigin = [self.location.origin, 'https://xtra-cash.com', 'https://www.xtra-cash.com', 'https://xtra-cash.vercel.app', 'https://xtra-cash-admin.vercel.app'].includes(url.origin);
+    const allowedOrigin = [self.location.origin, 'https://xtra-cash.com', 'https://www.xtra-cash.com', 'https://admin.xtra-cash.com'].includes(url.origin);
     if (allowedOrigin && /^\/(?:app\/(?:(?:applications|loans)\/[A-Za-z0-9-]+|pay|wallet)|lender\/(?:accreditation|applications\/[A-Za-z0-9-]+)|applications\/[A-Za-z0-9-]+|money)$/.test(url.pathname)) return url.href;
   } catch {}
 }

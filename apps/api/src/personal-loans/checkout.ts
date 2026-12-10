@@ -59,7 +59,7 @@ export class PersonalCheckoutController {
     const bill = await this.db.execute(sql`SELECT b.id FROM restaurant_bills b JOIN restaurant_bill_items i ON i.bill_id=b.id
       WHERE b.share_token=${input.tableToken} AND b.status='OPEN' AND b.expires_at>now() AND i.claimed_by=${actor.id} AND i.status='CLAIMED' LIMIT 1`);
     if (!bill.rows.length) throw new ForbiddenException('Claim your bill items first.');
-    const returnUrl = new URL('/scanqr', process.env.RESTAURANT_CHECKOUT_BASE_URL || 'https://xtra-cash.vercel.app');
+    const returnUrl = new URL('/scanqr', process.env.RESTAURANT_CHECKOUT_BASE_URL || 'https://xtra-cash.com');
     returnUrl.searchParams.set('table',input.tableToken);
     const result = z.object({ sessionReference:z.string().min(1).max(200), url:z.string().url() }).parse(
       await this.connector.call('/v1/repayment-methods/sessions', { userId:actor.id, applicationId:id, type:'CARD', returnUrl:returnUrl.toString(), idempotencyKey:`repayment-${id}` }),

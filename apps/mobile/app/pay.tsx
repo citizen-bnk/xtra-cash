@@ -6,7 +6,7 @@ import { errorMessage, useApi, useAuth } from '../src/auth';
 import { Button, Card, Chip, ErrorText, Field, H1, Loading, Muted, Row, Screen, toCents } from '../src/ui';
 import { colors } from '../src/theme';
 
-const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || 'https://xtra-cash.vercel.app';
+const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || 'https://xtra-cash.com';
 const CARD_ART = require('../assets/card.jpg');
 const CUSTOMER_PHOTO = require('../assets/customer-phone.png');
 

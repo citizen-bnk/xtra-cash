@@ -2,10 +2,11 @@
 import Link from 'next/link';
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, FireExtinguisher, Flame, Landmark, ShieldCheck, Siren, Snowflake, Store, Users, Zap } from 'lucide-react';
+import { ArrowRight, Banknote, CreditCard, FireExtinguisher, Flame, Landmark, ReceiptText, ShieldCheck, Siren, Snowflake, Store, Users, Zap } from 'lucide-react';
 import { Button, Logo, useAuth, XtraCard } from '@xtra/ui';
 import { homeFor } from '@/lib/config';
 import { MobileWelcome } from '@/components/MobileWelcome';
+import { GetAppAction, StoreBadges } from '@/components/StoreBadges';
 import { usePwa } from '@/components/pwa';
 
 /** The four beats of the "Put out the fire" story (docs/MESSAGING.md). */
@@ -70,20 +71,14 @@ export default function Landing() {
           <p className="mt-5 max-w-xl text-lg text-white/80 sm:text-xl">
             Money trouble spreads fast. XTRA-CASH stops it at the till, in seconds.
           </p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Link href="/personal-loan?start=amount">
-              <Button size="lg" variant="accent">Apply for a personal loan <ArrowRight className="h-4 w-4" /></Button>
-            </Link>
-            <Link href="/register?type=CONSUMER">
-              <Button size="lg" variant="accent">
-                Get my card <ArrowRight className="h-4 w-4" />
-              </Button>
-            </Link>
-            <Link href="/login">
-              <Button size="lg" variant="secondary">
-                Sign in
-              </Button>
-            </Link>
+          <div className="mt-8 flex flex-wrap gap-3" aria-label="Quick actions">
+            <Link href="/personal-loan?start=amount"><Button size="lg" variant="accent"><Banknote className="h-4 w-4" />Get Cash</Button></Link>
+            <Link href="/scanqr/"><Button size="lg" variant="accent"><ReceiptText className="h-4 w-4" />Pay Bill</Button></Link>
+            <Link href="/register?type=CONSUMER"><Button size="lg" variant="accent"><CreditCard className="h-4 w-4" />Get Card</Button></Link>
+          </div>
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <GetAppAction />
+            <StoreBadges />
           </div>
           <p className="mt-5 max-w-xl text-xs text-white/60">
             <Link href="/personal-loan?start=identity" className="mb-2 block font-semibold text-white underline">Start with your ID or passport instead →</Link>
@@ -173,6 +168,7 @@ export default function Landing() {
           <nav aria-label="XTRA-CASH services" className="mb-5 flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold text-brand-purple">
             <Link href="/team/login" className="underline">XTRA Payday employee workspace</Link>
             <Link href="/xtra-api" className="underline">XTRA-API developer platform</Link>
+            <Link href="/media" className="underline">Media & brand resources</Link>
           </nav>
           <div className="font-display text-lg font-bold">
             XTRA-CASH. <span className="text-brand-purple">Put out the fire.</span>

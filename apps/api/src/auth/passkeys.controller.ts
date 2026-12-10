@@ -21,7 +21,7 @@ class FinishDto extends OriginDto {
 }
 const hash = (v: string) => createHash('sha256').update(v).digest('hex');
 export function relyingParty(origin: string) {
-  const defaults = ['https://web-tawny-three-22.vercel.app', 'https://xtra-cash-admin.vercel.app'];
+  const defaults = ['https://xtra-cash.com', 'https://www.xtra-cash.com', 'https://admin.xtra-cash.com'];
   if (process.env.NODE_ENV !== 'production') defaults.push('http://localhost:3000', 'http://localhost:3001');
   const allowed = (process.env.PASSKEY_ORIGINS || defaults.join(',')).split(',').map(x => x.trim());
   if (!allowed.includes(origin)) throw new BadRequestException('Passkeys are available on the main XTRA-CASH website.');

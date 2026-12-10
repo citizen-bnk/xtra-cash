@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Alert, Button, Field, Input, PasswordResetLink, useAuth } from '@xtra/ui';
 import { ArrowLeft, ArrowRight, BriefcaseBusiness, Check, ChevronRight, Eye, EyeOff, Fingerprint, IdCard, LockKeyhole, Mail, Phone, UserRound, Users } from 'lucide-react';
 import { GoogleAccess } from './GoogleAccess';
-import { homeFor } from '@/lib/config';
+import { ADMIN_URL, homeFor } from '@/lib/config';
 
 export function safeNext(value: string | null, fallback = '/app') {
   return value && (value === '/merchant-claim' || /^\/(app|lender|affiliate)(\/|\?|$)/.test(value) || /^\/scanqr\/?(\?|$)/.test(value)) && !value.includes('\\') ? value : fallback;
@@ -105,7 +105,7 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
         </form>
       </section>}
       {(!register || (type === 'CONSUMER' && stage === 1)) && <GoogleAccess signup={register} next={params.get('next')} />}
-      {register ? <div className="mt-6 text-center text-sm text-muted">Already have an account? <Link href={`/login${params.get('next') ? `?next=${encodeURIComponent(params.get('next')!)}` : ''}`} className="font-bold text-brand-purple underline">Log in</Link></div> : <nav aria-label="Sign-in links" className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] sm:gap-x-6 sm:text-xs"><Link href="/" className="font-semibold text-muted underline underline-offset-2">Home</Link><PasswordResetLink /><Link href="/register" className="font-semibold text-brand-purple underline underline-offset-2">Register</Link><Link href="https://xtra-cash-admin.vercel.app/login" className="font-semibold text-brand-purple underline underline-offset-2">Back office</Link></nav>}
+      {register ? <div className="mt-6 text-center text-sm text-muted">Already have an account? <Link href={`/login${params.get('next') ? `?next=${encodeURIComponent(params.get('next')!)}` : ''}`} className="font-bold text-brand-purple underline">Log in</Link></div> : <nav aria-label="Sign-in links" className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] sm:gap-x-6 sm:text-xs"><Link href="/" className="font-semibold text-muted underline underline-offset-2">Home</Link><PasswordResetLink /><Link href="/register" className="font-semibold text-brand-purple underline underline-offset-2">Register</Link><Link href={`${ADMIN_URL}/login`} className="font-semibold text-brand-purple underline underline-offset-2">Back office</Link></nav>}
   </div>;
 }
 

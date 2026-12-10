@@ -1,7 +1,7 @@
 function accountAlertUrl(value) {
   try {
     const url = new URL(value);
-    const allowedOrigin = [self.location.origin, 'https://xtra-cash.vercel.app', 'https://xtra-cash-admin.vercel.app'].includes(url.origin);
+    const allowedOrigin = [self.location.origin, 'https://xtra-cash.com', 'https://www.xtra-cash.com', 'https://admin.xtra-cash.com'].includes(url.origin);
     if (allowedOrigin && /^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|pay|wallet)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(url.pathname)) return url.href;
   } catch {}
 }

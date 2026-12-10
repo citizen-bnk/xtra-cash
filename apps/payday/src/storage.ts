@@ -3,7 +3,7 @@ import {randomUUID} from 'expo-crypto';
 import {XtraClient,type Tokens,type PaydayLeadInput,type PaydayVisitInput} from '@xtra/shared';
 const tokenKey='payday.session';
 export const tokens={get:async():Promise<Tokens|null>=>{const s=await SecureStore.getItemAsync(tokenKey);return s?JSON.parse(s):null;},set:async(t:Tokens|null)=>{if(t)await SecureStore.setItemAsync(tokenKey,JSON.stringify(t));else await SecureStore.deleteItemAsync(tokenKey);}};
-export const client=new XtraClient({baseUrl:process.env.EXPO_PUBLIC_API_URL??'https://xtra-cash-api.vercel.app',tokens});
+export const client=new XtraClient({baseUrl:process.env.EXPO_PUBLIC_API_URL??'https://api.xtra-cash.com',tokens});
 export type FieldDraft={id:string;kind:'lead';body:PaydayLeadInput}|{id:string;kind:'visit';body:PaydayVisitInput};
 function chunks(s:string){const out:string[]=[];let part='',size=0;for(const ch of s){const c=ch.codePointAt(0)!;const bytes=c>0xffff?4:c>0x7ff?3:c>0x7f?2:1;if(size+bytes>1300){out.push(part);part='';size=0;}part+=ch;size+=bytes;}if(part)out.push(part);return out;}
 type Manifest={generation:string;count:number};

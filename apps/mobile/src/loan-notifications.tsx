@@ -8,7 +8,7 @@ import { Button, Card, ErrorText, Muted } from './ui';
 import { colors } from './theme';
 
 type LoanNotification = { key: string; applicationId: string; title: string; description: string; cta: string; kind: string; owner: string; read: boolean };
-const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || 'https://xtra-cash.vercel.app';
+const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || 'https://xtra-cash.com';
 
 export function NativeLoanNotifications() {
   const { client, me } = useAuth();

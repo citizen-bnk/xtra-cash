@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Alert, Button, Card, Field, Input, Logo, PasswordResetLink, useAuth } from '@xtra/ui';
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react';
-const WEB_URL = (process.env.NEXT_PUBLIC_WEB_URL ?? 'https://xtra-cash.vercel.app').replace(/\/$/, '');
+const WEB_URL = (process.env.NEXT_PUBLIC_WEB_URL ?? 'https://xtra-cash.com').replace(/\/$/, '');
 
 export default function AdminLogin() {
   const { client, refreshMe } = useAuth(), router = useRouter();

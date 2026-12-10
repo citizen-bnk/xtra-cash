@@ -28,7 +28,7 @@ export class DeveloperOperationsController {
     if (user.supportSessionId) throw new ForbiddenException('Use your own staff session for developer operations.');
     const secret = process.env.XTRA_OPERATIONS_SECRET;
     if (!secret || secret.length < 43) throw new ServiceUnavailableException('Developer operations are awaiting configuration.');
-    const origin = process.env.XTRA_API_ORIGIN || 'https://xtra-api.vercel.app';
+    const origin = process.env.XTRA_API_ORIGIN || 'https://operations-api.xtra-cash.com';
     let response: Response;
     try {
       response = await fetch(new URL('/operations/developers' + suffix, origin), {

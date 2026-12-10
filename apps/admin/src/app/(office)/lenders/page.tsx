@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatZAR } from '@xtra/shared';
 import { Alert, Badge, Button, Field, Input, Loading, Modal, PageHeader, RecordActions, StatusBadge, Table, Tabs, useApi, useClient } from '@xtra/ui';
-const WEB_URL = (process.env.NEXT_PUBLIC_WEB_URL ?? 'https://xtra-cash.vercel.app').replace(/\/$/, '');
+const WEB_URL = (process.env.NEXT_PUBLIC_WEB_URL ?? 'https://xtra-cash.com').replace(/\/$/, '');
 
 export default function LendersPage() {
   const router = useRouter();

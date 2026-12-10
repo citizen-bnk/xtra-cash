@@ -2,8 +2,8 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { ArrowLeftRight, Banknote, Building2, ChevronRight, CreditCard, Ellipsis, Gift, House, LogOut, ReceiptText, ScanLine, ShieldCheck, ShoppingBag, UserRound, Wallet, X } from 'lucide-react';
-import { ADMIN_URL } from '@/lib/config';
+import { ArrowLeftRight, Banknote, Building2, ChevronRight, CreditCard, Ellipsis, Gift, House, Landmark, LogOut, ReceiptText, ScanLine, ShieldCheck, ShoppingBag, UserRound, Wallet, X } from 'lucide-react';
+import { ADMIN_URL, WEB_URL } from '@/lib/config';
 import { Logo, useAuth } from '@xtra/ui';
 
 export const moreLinks = [
@@ -40,8 +40,12 @@ export function CustomerMoreMenu({ open, onClose }: { open: boolean; onClose: ()
         <button type="button" aria-label="Close menu" onClick={onClose} className="grid h-10 w-10 place-items-center rounded-full bg-[#f3e7f8]"><X className="h-5 w-5" /></button>
       </div>
       <nav aria-label="More services" className="grid max-h-[min(60dvh,28rem)] gap-2.5 overflow-y-auto overscroll-contain px-1 py-1">
-        {[...moreLinks, ...(me?.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN')
-          ? [{ label: 'Open back office', href: ADMIN_URL, icon: Building2 }] : [])].map(({ label, href, icon: Icon }) => {
+        {[...moreLinks,
+          ...(me?.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN') ? [{ label: 'Back office', href: ADMIN_URL, icon: Building2 }] : []),
+          ...(me?.roles.includes('LENDER') ? [{ label: 'Lender portal', href: `${WEB_URL}/lender`, icon: Landmark }] : []),
+          ...(me?.roles.includes('AFFILIATE') ? [{ label: 'Affiliate portal', href: `${WEB_URL}/affiliate`, icon: Gift }] : []),
+          ...(me?.roles.includes('SALES_REP') ? [{ label: 'XTRA Payday', href: `${WEB_URL}/team`, icon: Building2 }] : []),
+        ].map(({ label, href, icon: Icon }) => {
           const current = pathname === href;
           return <Link key={href} href={href} onClick={onClose} aria-current={current ? 'page' : undefined}
             className={`flex min-h-14 items-center gap-3 rounded-2xl border px-3 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-purple-700 ${current ? 'border-purple-300 bg-purple-100' : 'border-purple-100 bg-[#fcf8ff] hover:bg-purple-50'}`}>

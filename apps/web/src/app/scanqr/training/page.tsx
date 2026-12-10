@@ -1,4 +1,5 @@
 import { QRCodeSVG } from 'qrcode.react';
+import { WEB_URL } from '@/lib/config';
 
 const restaurants = [
   { code: '123ABC', name: 'Casa Bella' },
@@ -19,7 +20,7 @@ export default function RestaurantQrTraining() {
       <p>Scan a code from another device or open the checkout link on this device. Use a sample receipt. These training records use real branch names. They do not represent onboarded restaurants and cannot accept payments.</p>
       <div className="grid gap-4 sm:grid-cols-2">
         {restaurants.map(({ code, name }) => {
-          const url = `https://xtra-cash.vercel.app/scanqr?code=${code}`;
+          const url = `${WEB_URL}/scanqr?code=${code}`;
           return (
             <section key={code} className="grid justify-items-center gap-3 rounded-2xl border border-purple-100 bg-white p-5 text-center text-slate-900">
               <h2 className="font-bold">{name} · Mall of Africa</h2>

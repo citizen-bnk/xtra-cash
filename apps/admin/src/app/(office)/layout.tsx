@@ -36,7 +36,7 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
 
   if (loading || !staff) return <Loading />;
   const s = stats.data;
-  const customerOrigin = (process.env.NEXT_PUBLIC_WEB_URL ?? 'https://xtra-cash.vercel.app').replace(/\/$/, '');
+  const customerOrigin = (process.env.NEXT_PUBLIC_WEB_URL ?? 'https://xtra-cash.com').replace(/\/$/, '');
   const apps = [{ label: 'Back office', href: '/', current: true }, { label: 'Customer app', href: customerOrigin + '/app' }];
   if (me?.roles.includes('LENDER')) apps.push({ label: 'Lender portal', href: customerOrigin + '/lender', current: false });
   if (me?.roles.includes('AFFILIATE')) apps.push({ label: 'Affiliate portal', href: customerOrigin + '/affiliate', current: false });

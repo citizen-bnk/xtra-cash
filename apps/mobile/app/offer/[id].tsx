@@ -4,7 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { formatZAR, type NearbyCampaign } from '@xtra/shared';
 import { useApi, useAuth } from '../../src/auth';
 import { Button, Card, H1, Loading, Muted, Screen } from '../../src/ui';
-const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || 'https://xtra-cash.vercel.app';
+const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || 'https://xtra-cash.com';
 export default function Offer() {
   const { id } = useLocalSearchParams<{ id: string }>(), { client, me } = useAuth();
   const offer = useApi(c => c.request<NearbyCampaign>('GET', `${me?.roles.includes('CONSUMER') ? '/marketing' : ''}/campaigns/${id}`), [id, me?.id]), [error, setError] = useState('');

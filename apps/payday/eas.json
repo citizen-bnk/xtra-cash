@@ -4,11 +4,11 @@
     "preview": {
       "distribution": "internal",
       "android": { "buildType": "apk" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://xtra-cash-api.vercel.app" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com" }
     },
     "production": {
       "autoIncrement": true,
-      "env": { "EXPO_PUBLIC_API_URL": "https://xtra-cash-api.vercel.app" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com" }
     }
   },
   "submit": {

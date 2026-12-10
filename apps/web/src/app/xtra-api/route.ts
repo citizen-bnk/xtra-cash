@@ -1,3 +1,5 @@
+import { XTRA_API_URL } from '@/lib/config';
+
 export function GET() {
-  return Response.redirect('https://xtra-api.vercel.app/', 307);
+  return Response.redirect(`${XTRA_API_URL}/`, 307);
 }
