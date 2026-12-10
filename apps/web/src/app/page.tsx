@@ -46,7 +46,7 @@ export default function Landing() {
         >
           <source src="/brand/xtra-cash-wallet-burning.mp4" type="video/mp4" />
         </video>
-        <div className="absolute inset-0 -z-10 bg-gradient-to-t from-ink via-ink/70 to-ink/30" />
+        <div className="absolute inset-0 -z-10 bg-gradient-to-t from-ink/75 via-ink/35 to-ink/20" />
 
         <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-5 sm:px-6">
           <Logo light size={36} className="text-base sm:text-lg" />
@@ -60,11 +60,11 @@ export default function Landing() {
           </nav>
         </header>
 
-        <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-end px-4 pb-16 pt-24 sm:px-6 md:justify-center md:pb-24">
+        <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-end px-4 pb-16 pt-24 sm:px-6 md:justify-center md:pb-40">
           <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold backdrop-blur">
             <Zap className="h-3.5 w-3.5 text-brand-orange" /> Credit at the point of payment
           </span>
-          <h1 className="mt-5 text-5xl font-bold uppercase leading-[0.95] sm:text-7xl">
+          <h1 className="mt-5 text-5xl font-bold uppercase leading-[0.95] drop-shadow-lg sm:text-7xl">
             Put out <br className="sm:hidden" />
             the <span className="text-white">fire.</span>
           </h1>
@@ -93,8 +93,8 @@ export default function Landing() {
         </div>
       </section>
 
-      <section className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-16 sm:px-6 md:grid-cols-2 md:py-24">
-        <div>
+      <section className="relative z-10 mx-auto grid max-w-6xl items-start gap-8 px-4 pb-16 sm:px-6 md:grid-cols-2 md:gap-10 md:pb-24">
+        <div className="order-2 md:order-1 md:pt-14">
           <h2 className="text-3xl font-bold sm:text-4xl">
             Tap. Covered. <span className="text-brand-gradient">Fire out.</span>
           </h2>
@@ -107,7 +107,7 @@ export default function Landing() {
             </Button>
           </Link>
         </div>
-        <div className="relative mx-auto w-full max-w-sm">
+        <div className="relative isolate order-1 mx-auto -mt-10 w-full max-w-sm md:order-2 md:-mt-20">
           <div className="absolute -inset-4 -z-10 rounded-[3rem] bg-gradient-to-br from-brand/25 to-brand-orange/25 blur-2xl sm:-inset-8" />
           <XtraCard name="NALEDI KHUMALO" maskedPan="5399 99•• •••• 4821" expiry="09/30" />
           <div className="relative z-10 -mt-3 ml-6 rounded-2xl border border-line bg-white p-4 shadow-xl sm:ml-10">
