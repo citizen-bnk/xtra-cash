@@ -6,6 +6,10 @@ import { PG_POOL } from '../common/db.module';
 import { FILE_STORAGE } from '../integrations/integrations.module';
 import type { FileStorage } from '../integrations/storage';
 
+const walletMerchantReady = `m.status='ACTIVE' AND NOT m.is_training
+  AND m.settlement_reference IS NOT NULL AND m.bank_recipient_token IS NOT NULL
+  AND EXISTS (SELECT 1 FROM users owner WHERE owner.id=m.portal_user_id AND owner.status='ACTIVE')`;
+
 type ItemInput = { label: string; cents: number };
 export type BillInput = { merchant: string; merchantCode?: string; employeeCode?: string; reference: string; totalCents: number; items: ItemInput[]; taxCents?: number; taxIncluded?: boolean; billTipCents?: number };
 
@@ -85,11 +89,11 @@ export class RestaurantService {
 
   async view(token: string) {
     if (!/^[a-f0-9]{64}$/.test(token)) throw new NotFoundException('Bill not found.');
-    const bill = await this.pool.query('SELECT b.id,b.merchant_name,b.bill_reference,b.total_cents,b.status,b.created_at,b.original_storage_key IS NOT NULL AS has_original,m.status AS merchant_status,m.tips_enabled,s.status AS waiter_status,s.shift_expires_at,u.first_name AS waiter_name,(m.settlement_reference IS NOT NULL AND m.bank_recipient_token IS NOT NULL) AS settlement_configured FROM restaurant_bills b LEFT JOIN restaurant_merchants m ON m.id=b.merchant_id LEFT JOIN restaurant_staff s ON s.id=b.waiter_id LEFT JOIN users u ON u.id=s.user_id WHERE b.share_token=$1 AND b.expires_at>now()', [token]);
+    const bill = await this.pool.query(`SELECT b.id,b.merchant_name,b.bill_reference,b.total_cents,b.status,b.created_at,b.original_storage_key IS NOT NULL AS has_original,m.tips_enabled,s.status AS waiter_status,s.shift_expires_at,u.first_name AS waiter_name,(${walletMerchantReady}) AS wallet_merchant_ready FROM restaurant_bills b LEFT JOIN restaurant_merchants m ON m.id=b.merchant_id LEFT JOIN restaurant_staff s ON s.id=b.waiter_id LEFT JOIN users u ON u.id=s.user_id WHERE b.share_token=$1 AND b.expires_at>now()`, [token]);
     if (!bill.rows[0]) throw new NotFoundException('Bill not found.');
     const items = await this.pool.query(`SELECT i.id,i.label,i.amount_cents,i.tax_cents,i.bill_tip_cents,i.status,i.claimed_by,u.first_name AS claimed_name FROM restaurant_bill_items i LEFT JOIN users u ON u.id=i.claimed_by WHERE i.bill_id=$1 ORDER BY i.position`, [bill.rows[0].id]);
-    const { id, merchant_status, settlement_configured, waiter_status, shift_expires_at, ...publicBill } = bill.rows[0];
-    return { ...publicBill, tips_enabled: !!publicBill.tips_enabled && waiter_status === 'ACTIVE' && new Date(shift_expires_at ?? 0).getTime() > Date.now(), canPayFromWallet: process.env.RESTAURANT_WALLET_PAYMENTS_ENABLED === 'true' && merchant_status === 'ACTIVE' && settlement_configured, items: items.rows, shareToken: token };
+    const { id, wallet_merchant_ready, waiter_status, shift_expires_at, ...publicBill } = bill.rows[0];
+    return { ...publicBill, tips_enabled: !!publicBill.tips_enabled && waiter_status === 'ACTIVE' && new Date(shift_expires_at ?? 0).getTime() > Date.now(), canPayFromWallet: process.env.RESTAURANT_WALLET_PAYMENTS_ENABLED === 'true' && wallet_merchant_ready === true, items: items.rows, shareToken: token };
   }
 
   async claim(token: string, userId: string, ids: string[]) {
@@ -134,11 +138,11 @@ export class RestaurantService {
     try {
       await db.query('BEGIN');
       if (process.env.RESTAURANT_WALLET_PAYMENTS_ENABLED !== 'true') throw new ForbiddenException('Restaurant wallet payments are not activated.');
-      const bill = await db.query(`SELECT b.id,b.status,b.merchant_id,b.waiter_id,b.merchant_name,b.bill_reference,b.original_storage_key,m.status AS merchant_status,m.tips_enabled,m.settlement_reference,m.bank_recipient_token,s.user_id AS waiter_user_id,s.status AS waiter_status,s.shift_expires_at FROM restaurant_bills b LEFT JOIN restaurant_merchants m ON m.id=b.merchant_id LEFT JOIN restaurant_staff s ON s.id=b.waiter_id WHERE b.share_token=$1 AND b.expires_at>now() FOR UPDATE OF b`, [token]);
+      const bill = await db.query(`SELECT b.id,b.status,b.merchant_id,b.waiter_id,b.merchant_name,b.bill_reference,b.original_storage_key,m.tips_enabled,(${walletMerchantReady}) AS wallet_merchant_ready,s.user_id AS waiter_user_id,s.status AS waiter_status,s.shift_expires_at FROM restaurant_bills b LEFT JOIN restaurant_merchants m ON m.id=b.merchant_id LEFT JOIN restaurant_staff s ON s.id=b.waiter_id WHERE b.share_token=$1 AND b.expires_at>now() FOR UPDATE OF b`, [token]);
       if (!bill.rows[0]) throw new NotFoundException('Bill not found.');
-      if (!bill.rows[0].merchant_id || bill.rows[0].merchant_status !== 'ACTIVE' || !bill.rows[0].settlement_reference || !bill.rows[0].bank_recipient_token) throw new ForbiddenException('This restaurant is not ready for wallet payments.');
       const prior = await db.query("SELECT id FROM ledger_journals WHERE type='RESTAURANT_WALLET_PAYMENT' AND ref_type='restaurant_bill_payment' AND ref_id=$1 LIMIT 1", [`${bill.rows[0].id}:${userId}:${idempotencyKey}`]);
       if (prior.rows.length) { await db.query('COMMIT'); return this.view(token); }
+      if (!bill.rows[0].wallet_merchant_ready) throw new ForbiddenException('This restaurant is not ready for wallet payments.');
       if (bill.rows[0].status !== 'OPEN') throw new ConflictException('This bill is closed.');
       const selected = await db.query("SELECT id,label,amount_cents,tax_cents,bill_tip_cents FROM restaurant_bill_items WHERE bill_id=$1 AND claimed_by=$2 AND status='CLAIMED' FOR UPDATE", [bill.rows[0].id, userId]);
       const amount = selected.rows.reduce((sum, row) => sum + Number(row.amount_cents), 0);
@@ -146,8 +150,12 @@ export class RestaurantService {
       if (tipCents > 0 && (!bill.rows[0].tips_enabled || !bill.rows[0].waiter_id || bill.rows[0].waiter_status !== 'ACTIVE' || new Date(bill.rows[0].shift_expires_at ?? 0).getTime() <= Date.now() || bill.rows[0].waiter_user_id === userId)) throw new ForbiddenException('Tips are unavailable for this bill.');
       const printedTip = selected.rows.reduce((sum, row) => sum + row.bill_tip_cents, 0);
       if (tipCents > amount - printedTip) throw new BadRequestException('The extra tip cannot exceed the picked items and VAT.');
-      const debit = await db.query('UPDATE users SET wallet_balance_cents=wallet_balance_cents-$1 WHERE id=$2 AND wallet_balance_cents >= $1 RETURNING wallet_balance_cents', [amount + tipCents, userId]);
-      if (!debit.rows.length) throw new ConflictException('Not enough money in your XTRA-CASH wallet.');
+      const debit = await db.query("UPDATE users SET wallet_balance_cents=wallet_balance_cents-$1 WHERE id=$2 AND status='ACTIVE' AND wallet_balance_cents >= $1 RETURNING wallet_balance_cents", [amount + tipCents, userId]);
+      if (!debit.rows.length) {
+        const payer = await db.query("SELECT 1 FROM users WHERE id=$1 AND status='ACTIVE'", [userId]);
+        if (!payer.rows.length) throw new ForbiddenException('Your wallet is unavailable. Contact support.');
+        throw new ConflictException('Not enough money in your XTRA-CASH wallet.');
+      }
       const journalId = randomUUID();
       await db.query("INSERT INTO ledger_journals(id,type,ref_type,ref_id,memo) VALUES($1,'RESTAURANT_WALLET_PAYMENT','restaurant_bill_payment',$2,$3)", [journalId, `${bill.rows[0].id}:${userId}:${idempotencyKey}`, `Wallet payment for ${bill.rows[0].bill_reference}`]);
       await db.query('INSERT INTO ledger_entries(id,journal_id,account,amount_cents) VALUES($1,$2,$3,$4),($5,$2,$6,$7)', [randomUUID(), journalId, `wallet:${userId}`, -(amount + tipCents), randomUUID(), `merchant_payable:${bill.rows[0].merchant_id}`, amount]);
