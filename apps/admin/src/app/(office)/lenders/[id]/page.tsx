@@ -12,12 +12,15 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
   const { client } = useAuth();
   const toast = useToast();
   const lender = useApi((c) => c.admin.lender(id), [id]);
+  const invitation = useApi(c => c.request<{ status: string | null; error_code: string | null; claimed_at: string | null } | null>(
+    'GET', '/lender-onboarding/organisations/' + id + '/invitation-delivery'), [id]);
   const [requesting,setRequesting]=useState(false);
   const [message,setMessage]=useState('Please sign in to your XTRA-CASH lender profile and upload the outstanding documents.');
   const requestDocuments=useAction(async()=>{
     const result=await client.request<{kind:string}>('POST',`/lender-onboarding/organisations/${id}/message`,{message});
     toast(result.kind==='invitation'?'Registration invitation queued':'Document request queued');
     setRequesting(false);
+    void invitation.reload();
   });
   const submitRecord=useAction(async ()=>{
     await client.request('POST',`/lender-onboarding/organisations/${id}/submit`);
@@ -70,6 +73,14 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
   return (
     <div className="space-y-6">
       <Link href="/lenders" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="h-4 w-4" /> Lenders</Link>
+      {invitation.data && <Card className="flex flex-wrap items-center gap-2 text-sm">
+        <strong>Registration invitation</strong>
+        <span>{invitation.data.claimed_at ? 'Accepted by lender' :
+          invitation.data.status === 'ACCEPTED' ? 'Accepted by email provider' :
+          invitation.data.status === 'FAILED' ? 'Email attempt failed' : invitation.data.status || 'Queued'}</span>
+        {invitation.data.error_code && <span className="text-muted">{invitation.data.error_code}</span>}
+        <Button size="sm" variant="secondary" loading={invitation.loading} onClick={() => invitation.reload()}>Refresh status</Button>
+      </Card>}
       <PageHeader
         title={l.name}
         subtitle={`${l.registrationNumber ?? 'No CIPC no.'} · ${l.ncrNumber ?? 'No NCR no.'} · ${l.contactEmail} · ${l.contactPhone}`}
