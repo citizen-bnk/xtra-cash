@@ -25,7 +25,9 @@ const changeSchema = z.object({
 }).strict();
 
 function readMode(feature: LaunchFeature, value: unknown): LaunchMode {
-  if (value === undefined) return feature === 'bnplPurchases' ? 'OFF' : 'LIVE';
+  if (value === undefined) return feature === 'bnplPurchases' ? 'OFF'
+    : feature === 'wholesaleLending' || feature === 'investmentProducts' ? 'HIDDEN'
+    : feature === 'billPayments' || feature === 'voucherHub' ? 'OFF' : 'LIVE';
   const stored = modeSchema.safeParse(value);
   if (!stored.success) throw new ServiceUnavailableException('Feature availability could not be verified.');
   return stored.data;
@@ -50,7 +52,8 @@ export class LaunchControlsService {
     const mode = readMode(feature, row?.value);
     const label = LAUNCH_FEATURES[feature].label;
     if (mode === 'MAINTENANCE') throw new ServiceUnavailableException(label + ' is temporarily unavailable. Try again later.');
-    if (mode === 'OFF') throw new ServiceUnavailableException(label + ' is currently unavailable.');
+    if (mode === 'OFF') throw new ServiceUnavailableException(label + ' is coming soon.');
+    if (mode === 'HIDDEN') throw new ServiceUnavailableException(label + ' is not available.');
   }
 
   async change(actor: AuthUser, feature: LaunchFeature, input: z.infer<typeof changeSchema>): Promise<LaunchRecord> {

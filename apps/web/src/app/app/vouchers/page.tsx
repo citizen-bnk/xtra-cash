@@ -1,2 +1,5 @@
-import { CustomerJourneyPage } from '@/components/CustomerJourneyPage';
-export default function VouchersPage() { return <CustomerJourneyPage journey="vouchers"/>; }
+import { ServiceStatusPage } from '@/components/ServiceStatusPage';
+
+export default function VouchersPage() {
+  return <ServiceStatusPage feature="voucherHub" />;
+}

@@ -2,9 +2,9 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Lock, Snowflake, Unlock } from 'lucide-react';
-import { formatZAR } from '@xtra/shared';
 import { Alert, Button, Card, Empty, Loading, PageHeader, StatusBadge, useApi, useAuth, useToast, XtraCard } from '@xtra/ui';
 import { PayModal } from '@/components/PayModal';
+import { SpendingPowerBreakdown } from '@/components/SpendingPowerBreakdown';
 
 export default function CardPage() {
   const { me, client } = useAuth();
@@ -55,6 +55,8 @@ export default function CardPage() {
             maskedPan={card.maskedPan}
             expiry={`${String(card.expiryMonth).padStart(2, '0')}/${String(card.expiryYear).slice(-2)}`}
             frozen={frozen}
+            kind={card.kind}
+            interactive
           />
           <div className="flex gap-2">
             <Button onClick={() => setPay(true)} disabled={frozen || !balance.data}>
@@ -74,10 +76,7 @@ export default function CardPage() {
             <span className="text-muted">Type</span>
             <span className="font-medium">{card.kind === 'VIRTUAL' ? 'Virtual' : 'Physical'}</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-muted">Spending power</span>
-            <span className="font-semibold">{formatZAR(balance.data?.xtraBalanceCents)}</span>
-          </div>
+          <SpendingPowerBreakdown balance={balance.data} className="w-full px-2 py-2" />
           <Alert tone="blue">
             Each payment uses your wallet first. Any shortfall is covered instantly by your best matched lender offer and repaid in fixed monthly installments.
           </Alert>

@@ -3,10 +3,12 @@ import { router } from 'expo-router';
 import { useApi, useAuth } from '../../src/auth';
 import { Button, Card, H1, Loading, Muted, Row, Screen, Status } from '../../src/ui';
 import { XtraCard } from '../../src/XtraCard';
+import { SpendingPowerDetails } from '../../src/SpendingPowerDetails';
 
 export default function CardScreen() {
   const { me, client } = useAuth();
   const cards = useApi((c) => c.consumer.cards());
+  const balance = useApi((c) => c.consumer.balance());
   const [busy, setBusy] = useState(false);
   if (!cards.data) return <Loading />;
   const card = cards.data[0];
@@ -42,7 +44,10 @@ export default function CardScreen() {
         maskedPan={card.maskedPan}
         expiry={`${String(card.expiryMonth).padStart(2, '0')}/${String(card.expiryYear).slice(-2)}`}
         frozen={frozen}
+        kind={card.kind}
+        interactive
       />
+      <SpendingPowerDetails balance={balance.data} />
       <Card>
         <Row k="Status" v={<Status status={card.status} />} />
         <Row k="Type" v={card.kind === 'VIRTUAL' ? 'Virtual' : 'Physical'} />

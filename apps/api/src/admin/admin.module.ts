@@ -5,11 +5,11 @@ import { AffiliateModule } from '../affiliate/affiliate.module';
 import { AdminController } from './admin.controller';
 import { PricingController, PricingService } from './pricing';
 import { AdminService } from './admin.service';
-import { DeveloperOperationsController } from './developer-operations.controller';
+import { DeveloperOperationsController, DeveloperOperationsService } from './developer-operations.controller';
 
 @Module({
   imports: [ConsumerModule, LenderModule, AffiliateModule],
   controllers: [AdminController, DeveloperOperationsController, PricingController],
-  providers: [AdminService, PricingService],
+  providers: [AdminService, PricingService, DeveloperOperationsService],
 })
 export class AdminModule {}

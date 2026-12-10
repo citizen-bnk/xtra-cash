@@ -8,10 +8,18 @@ export const LAUNCH_FEATURES = {
   payday: { label: 'XTRA Payday leads', scope: 'Creating employer leads and new intake links. Existing leads and staff operations stay open.' },
   walletWithdrawals: { label: 'Wallet withdrawals', scope: 'New EFT withdrawal requests. In-progress transfers still reconcile.' },
   customerAssistant: { label: 'Customer assistant', scope: 'Chat replies and confirmed assistant actions.' },
+  walletTopups: { label: 'Wallet top-ups', scope: 'New deposit requests. Pending funds stay unavailable until reconciled.' },
+  cardPayments: { label: 'Card and merchant payments', scope: 'New card or merchant payments using cleared wallet funds or eligible offers.' },
+  billPayments: { label: 'Bill payments', scope: 'New biller payments and scheduling.' },
+  voucherHub: { label: 'Vouchers and rewards', scope: 'Voucher purchase, issue and redemption.' },
+  nearbyStores: { label: 'Nearby offers', scope: 'Opt-in location-assisted discovery of marketing offers.' },
+  accountActivity: { label: 'Customer activity history', scope: 'Customer account and payment history.' },
+  wholesaleLending: { label: 'Wholesale lending to micro-lenders', scope: 'Institutional funding requests and facilities. Keep hidden until licensing, agreements, capital and operations are approved.' },
+  investmentProducts: { label: 'XTRA-CASH investment products', scope: 'Investor onboarding and investment servicing. Keep hidden until legal, regulatory and custody requirements are approved.' },
 } as const;
 
 export type LaunchFeature = keyof typeof LAUNCH_FEATURES;
-export const LAUNCH_MODES = ['LIVE', 'MAINTENANCE', 'OFF'] as const;
+export const LAUNCH_MODES = ['LIVE', 'MAINTENANCE', 'OFF', 'HIDDEN'] as const;
 export type LaunchMode = typeof LAUNCH_MODES[number];
 export type LaunchStatus = Record<LaunchFeature, LaunchMode>;
 export type LaunchRecord = { feature: LaunchFeature; mode: LaunchMode; changedAt: string | null };

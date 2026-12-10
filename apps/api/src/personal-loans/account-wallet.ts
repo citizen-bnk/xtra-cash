@@ -10,6 +10,8 @@ import { AuditService } from '../common/audit.service';
 import { Accounts, LedgerService } from '../common/ledger.service';
 import { encryptIdentity, decryptIdentity } from '../auth/identity-crypto';
 import { parse } from '../payday/payday.dto';
+import { LoansService } from '../consumer/loans.service';
+import { RequiresLiveFeature } from '../common/launch-controls';
 
 export function validateSignature(value: string) {
   if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value) || value.length > 180000)
@@ -30,7 +32,7 @@ export async function saveAgreementSignature(tx: DbOrTx, agreementId: string, us
 }
 @Injectable()
 export class AccountWalletService {
-  constructor(@InjectDb() private db: Db, private ledger: LedgerService, private audit: AuditService) {}
+  constructor(@InjectDb() private db: Db, private ledger: LedgerService, private audit: AuditService, private loans: LoansService) {}
   async signature(userId: string) {
     const result = await this.db.execute<{ image_encrypted: string }>(sql`SELECT image_encrypted FROM user_signatures WHERE user_id=${userId}`);
     return { signature: result.rows[0] ? decryptIdentity(result.rows[0].image_encrypted) : null };
@@ -50,14 +52,18 @@ export class AccountWalletService {
     if (!result.rows[0]) throw new NotFoundException();
     const deposits = await this.db.execute(sql`SELECT id,amount_cents,reference,status,note,created_at,decided_at FROM wallet_deposits
       WHERE user_id=${actor.id} ORDER BY created_at DESC LIMIT 30`);
-    return { walletCents: result.rows[0].wallet_balance_cents,
+    const pending = await this.db.execute<{ pending_cents: number }>(sql`SELECT COALESCE(SUM(amount_cents),0)::int AS pending_cents
+      FROM wallet_deposits WHERE user_id=${actor.id} AND status='PENDING'`);
+    const walletCents = result.rows[0].wallet_balance_cents;
+    const pendingCents = Number(pending.rows[0]?.pending_cents ?? 0);
+    return { walletCents, availableBalanceCents: walletCents, pendingCents, walletBalanceCents: walletCents + pendingCents,
       bankDetails: process.env.WALLET_DEPOSIT_BANK_DETAILS?.trim() || null, deposits: deposits.rows };
   }
   async requestDeposit(actor: AuthUser, body: unknown) {
     const input = parse(z.object({ amountCents: z.number().int().min(100).max(10000000),
       clientKey: z.string().min(8).max(100) }).strict(), body);
     if (!process.env.WALLET_DEPOSIT_BANK_DETAILS?.trim()) throw new BadRequestException('Bank deposit details are awaiting setup by XTRA-CASH.');
-    return this.db.transaction(async tx => {
+    const result = await this.db.transaction(async tx => {
       const existing = await tx.execute<{ amount_cents: number }>(sql`SELECT * FROM wallet_deposits WHERE user_id=${actor.id} AND client_key=${input.clientKey}`);
       if (existing.rows[0]) {
         if (existing.rows[0].amount_cents !== input.amountCents) throw new ConflictException('This request has a different amount. Start a new deposit.');
@@ -72,8 +78,13 @@ export class AccountWalletService {
       if (deposit.amount_cents !== input.amountCents) throw new ConflictException('This request has a different amount. Start a new deposit.');
       if (deposit.id !== id) return deposit;
       await this.audit.log(actor,'wallet.deposit_requested','wallet_deposit',id,{ amountCents:input.amountCents, reference },tx);
+      await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+        VALUES(${actor.id},${'wallet-deposit-request:' + id},'Wallet deposit instructions ready',
+          ${'Transfer the requested amount using reference ' + reference + '. It will show as available after XTRA-CASH confirms receipt.'},
+          '/app/wallet','View bank details','Applicant') ON CONFLICT DO NOTHING`);
       return result.rows[0];
     });
+    return result;
   }
   async creditSettledDeposit(actor: AuthUser, userId: string, body: unknown) {
     if (!actor.roles.includes('SUPER_ADMIN') || actor.supportSessionId) throw new ForbiddenException();
@@ -85,7 +96,7 @@ export class AccountWalletService {
       confirmed: z.literal(true),
     }).strict(), body);
 
-    return this.db.transaction(async tx => {
+    const result = await this.db.transaction(async tx => {
       await this.ensureDepositReference(tx,input.bankReference);
       const target = await tx.execute<{wallet_balance_cents: number}>(sql`
         SELECT wallet_balance_cents FROM users
@@ -121,6 +132,8 @@ export class AccountWalletService {
         ON CONFLICT DO NOTHING`);
       return { reference, walletCents };
     });
+    await this.loans.collectWalletArrearsOnCredit(userId);
+    return result;
   }
 
   private async ensureDepositReference(tx: DbOrTx, reference: string) {
@@ -150,7 +163,7 @@ export class AccountWalletService {
     const input = parse(z.object({ action: z.enum(['CONFIRM','REJECT']), note: z.string().trim().min(3).max(1000),
       bankReference: z.string().trim().min(3).max(150).optional() }).strict(),body);
     if (input.action === 'CONFIRM' && !input.bankReference) throw new BadRequestException('Enter the unique transaction reference from the bank statement.');
-    return this.db.transaction(async tx => {
+    const result = await this.db.transaction(async tx => {
       if (input.action==='CONFIRM') await this.ensureDepositReference(tx,input.bankReference!);
       const result = await tx.execute<{ status:string; user_id:string; amount_cents:number; bank_reference:string|null }>(
         sql`SELECT * FROM wallet_deposits WHERE id=${id} FOR UPDATE`);
@@ -170,6 +183,8 @@ export class AccountWalletService {
       if ((error.cause?.code ?? error.code) === '23505') throw new ConflictException('This bank transaction has already been used for a deposit.');
       throw error;
     });
+    if (input.action === 'CONFIRM') await this.loans.collectWalletArrearsOnCredit((await this.db.execute<{user_id:string}>(sql`SELECT user_id FROM wallet_deposits WHERE id=${id}`)).rows[0]!.user_id);
+    return result;
   }
 }
 @Controller('me')
@@ -178,7 +193,7 @@ export class AccountWalletController {
   @Get('signature') signature(@CurrentUser() actor: AuthUser) { return this.service.signature(actor.id); }
   @Put('signature') saveSignature(@CurrentUser() actor: AuthUser,@Body() body:unknown) { return this.service.saveSignature(actor,body); }
   @Get('wallet/deposits') wallet(@CurrentUser() actor:AuthUser) { return this.service.wallet(actor); }
-  @Post('wallet/deposits') request(@CurrentUser() actor:AuthUser,@Body() body:unknown) { return this.service.requestDeposit(actor,body); }
+  @RequiresLiveFeature('walletTopups') @Post('wallet/deposits') request(@CurrentUser() actor:AuthUser,@Body() body:unknown) { return this.service.requestDeposit(actor,body); }
 }
 @Controller('money/wallet/deposits') @Roles('ADMIN','SUPER_ADMIN')
 export class WalletDepositAdminController {

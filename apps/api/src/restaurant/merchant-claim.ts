@@ -9,6 +9,7 @@ import { secretHash } from '../auth/identity-crypto';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
 import { PG_POOL } from '../common/db.module';
 import { RequiresLiveFeature } from '../common/launch-controls';
+import { LoansService } from '../consumer/loans.service';
 
 const payment = z.object({
   channel: z.enum(['email', 'mobile']),
@@ -24,7 +25,7 @@ type Claim = {
 
 @Injectable()
 export class MerchantClaimService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(@Inject(PG_POOL) private readonly pool: Pool, private readonly loans: LoansService) {}
 
   private async transaction<T>(fn: (db: PoolClient) => Promise<T>): Promise<T> {
     const db = await this.pool.connect();
@@ -105,7 +106,7 @@ export class MerchantClaimService {
 
   async resolve(actor: string, id: string, token?: string) {
     if (!z.string().uuid().safeParse(id).success) throw new NotFoundException('Payment not found.');
-    return this.transaction(async db => {
+    const result = await this.transaction(async db => {
       const row = (await db.query<Claim>('SELECT * FROM merchant_wallet_claims WHERE id=$1 FOR UPDATE', [id])).rows[0];
       if (!row || (token === undefined && actor !== row.sender_id)) throw new NotFoundException('Payment not found.');
       if (token !== undefined) {
@@ -126,6 +127,8 @@ export class MerchantClaimService {
       await db.query('UPDATE merchant_wallet_claims SET status=$2,claimed_by=$3,resolved_at=now() WHERE id=$1', [id, status, token === undefined ? null : actor]);
       return { status };
     });
+    if (token !== undefined && result.status === 'CLAIMED') await this.loans.collectWalletArrearsOnCredit(actor);
+    return result;
   }
 }
 

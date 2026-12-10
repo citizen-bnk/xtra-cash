@@ -39,6 +39,7 @@ import { Accounts, LedgerService } from "../common/ledger.service";
 import { AuditService } from "../common/audit.service";
 import { SettingsService } from "../common/settings.service";
 import { CreditService } from '../consumer/credit.service';
+import { LoansService } from '../consumer/loans.service';
 import { offerCapacity } from '../consumer/credit-engine';
 import { saveAgreementSignature } from './account-wallet';
 import { createApplicationOffer } from './application-offer';
@@ -77,6 +78,7 @@ export class SettlementService {
     private settings: SettingsService,
     private connector: MoneyConnector,
     private credit: CreditService,
+    private loans: LoansService,
   ) {}
   configuration() {
     return this.connector.readiness();
@@ -523,7 +525,7 @@ export class SettlementService {
   }
   async confirmExternalPayment(a: AuthUser, id: string, input: ExternalPaymentInput) {
     if (!isAdmin(a) && (!a.roles.includes("LENDER") || !("route" in input) || input.route !== "DIRECT_BANK")) throw new ForbiddenException();
-    return this.db.transaction(async tx => {
+    const result = await this.db.transaction(async tx => {
       const app = await this.app(a, id, tx, true);
       if (!isAdmin(a) && (a.supportSessionId || !app.lenderId)) throw new ForbiddenException();
       if (app.userId === a.id) throw new ForbiddenException('You cannot confirm payment to yourself.');
@@ -584,6 +586,11 @@ export class SettlementService {
       await this.audit.log(a,'personal_loan.external_payment_confirmed','personal_loan_application',id,{depositReference:reference,amountCents:t.principalCents,note:input.note,loanId:loan.id,route,bankReference:details?.bankReference,paidAt,walletCredited:route==='WALLET_DEPOSIT'},tx);
       return {ok:true,depositReference:reference};
     });
+    if (!('route' in input) || input.route === 'WALLET_DEPOSIT') {
+      const record = await this.db.execute<{user_id:string}>(sql`SELECT user_id FROM personal_loan_applications WHERE id=${id}`);
+      if (record.rows[0]) await this.loans.collectWalletArrearsOnCredit(record.rows[0].user_id);
+    }
+    return result;
   }
   async fund(a: AuthUser, id: string, customerCheckout = false) {
     this.connector.requireReady();
@@ -1057,7 +1064,7 @@ export class SettlementService {
     return { checked: results.length, results };
   }
   async settle(event: MoneyEvent) {
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       const [m] = await tx
         .select()
         .from(movements)
@@ -1278,6 +1285,11 @@ export class SettlementService {
       );
       return { ok: true };
     });
+    if (event.status === 'SUCCEEDED') {
+      const movement = await this.db.execute<{user_id:string;kind:string}>(sql`SELECT user_id,kind FROM money_movements WHERE id=${event.movementId}`);
+      if (movement.rows[0]?.kind === 'FUNDING') await this.loans.collectWalletArrearsOnCredit(movement.rows[0].user_id);
+    }
+    return result;
   }
   async operations() {
     const rows = await this.db

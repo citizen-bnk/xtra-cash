@@ -4,11 +4,12 @@ import { useState } from 'react';
 import { LAUNCH_FEATURES, LAUNCH_MODES, type LaunchMode, type LaunchRecord } from '@xtra/shared';
 import { Alert, Button, Card, Field, Loading, Modal, PageHeader, Select, Textarea, useApi, useAuth } from '@xtra/ui';
 
-const labels: Record<LaunchMode, string> = { LIVE: 'Live', MAINTENANCE: 'Maintenance', OFF: 'Off' };
+const labels: Record<LaunchMode, string> = { LIVE: 'Live', MAINTENANCE: 'Maintenance', OFF: 'Coming soon', HIDDEN: 'Hidden' };
 const colors: Record<LaunchMode, string> = {
   LIVE: 'bg-emerald-100 text-emerald-900',
   MAINTENANCE: 'bg-amber-100 text-amber-900',
-  OFF: 'bg-slate-100 text-slate-900',
+  OFF: 'bg-violet-100 text-violet-900',
+  HIDDEN: 'bg-slate-200 text-slate-900',
 };
 
 export default function LaunchControlsPage() {
@@ -65,7 +66,7 @@ export default function LaunchControlsPage() {
         <Field label="Status"><Select value={mode} onChange={event => setMode(event.target.value as LaunchMode)}>
           {LAUNCH_MODES.map(value => <option key={value} value={value}>{labels[value]}</option>)}
         </Select></Field>
-        <p className="text-sm text-muted">{mode === 'LIVE' ? 'Allows new activity.' : mode === 'MAINTENANCE' ? 'Pauses new activity and tells customers to try again later.' : 'Closes the feature to new activity until you turn it back on.'}</p>
+        <p className="text-sm text-muted">{mode === 'LIVE' ? 'Allows new activity.' : mode === 'MAINTENANCE' ? 'Pauses new activity and tells customers to try again later.' : mode === 'OFF' ? 'Keeps the feature visible with a “Coming soon” status and blocks new activity.' : 'Hides the feature from customer and staff navigation and blocks new activity.'}</p>
         <Field label="Reason for change"><Textarea required minLength={5} maxLength={300} value={reason} onChange={event => setReason(event.target.value)} /></Field>
         {error && <Alert tone="red">{error}</Alert>}
         <Button type="submit" loading={busy} disabled={!selected || mode === selected.mode || reason.trim().length < 5}>Save status</Button>

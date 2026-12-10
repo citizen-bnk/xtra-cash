@@ -127,7 +127,12 @@ export class CreditService {
 
   async balance(userId: string): Promise<XtraBalance> {
     const ctx = await this.context(userId);
+    const pending = await this.db.execute<{ pending_cents: number }>(sql`
+      SELECT COALESCE(SUM(amount_cents),0)::int AS pending_cents
+      FROM wallet_deposits WHERE user_id=${userId} AND status='PENDING'`);
+    const pendingWalletCents = Number(pending.rows[0]?.pending_cents ?? 0);
     const total = allocate(ctx.eligible, Infinity, ctx.affordableCents);
+    const spendableByOffer = new Map(total.allocations.map(allocation => [allocation.offer.offerId, allocation.principalCents]));
     const offers: MatchedOffer[] = ctx.eligible
       .map((o) => {
         const available = offerCapacity(o, ctx.affordableCents);
@@ -142,6 +147,7 @@ export class CreditService {
           initiationFeeCents: o.initiationFeeCents,
           monthlyServiceFeeCents: o.monthlyServiceFeeCents,
           availableCents: available,
+          spendableCents: spendableByOffer.get(o.offerId) ?? 0,
           exampleQuote: example && {
             principalCents: example.principalCents,
             monthlyInstallmentCents: example.monthlyInstallmentCents,
@@ -154,7 +160,7 @@ export class CreditService {
       .map(({ _rank, ...o }) => o);
 
     const creditCents = total.fundedCents;
-    const visibleOffers = offers.filter(offer => offer.availableCents > 0);
+    const visibleOffers = offers.filter(offer => (offer.spendableCents ?? 0) > 0);
     if (visibleOffers.length) await this.db.execute(sql`
       INSERT INTO lender_offer_followers (offer_id,user_id)
       VALUES ${sql.join(visibleOffers.map(offer => sql`(${offer.offerId},${userId})`), sql`,`)}
@@ -162,6 +168,9 @@ export class CreditService {
     `);
     return {
       walletCents: ctx.walletCents,
+      walletBalanceCents: ctx.walletCents + pendingWalletCents,
+      availableBalanceCents: ctx.walletCents,
+      pendingWalletCents,
       creditCents,
       xtraBalanceCents: ctx.walletCents + creditCents,
       affordableInstallmentCents: ctx.affordableCents,

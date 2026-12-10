@@ -5,6 +5,7 @@ import { bpsToPercent, formatZAR } from '@xtra/shared';
 import { useApi, useAuth } from '../../src/auth';
 import { Button, Card, H2, Loading, Muted, Notice, Screen, Status } from '../../src/ui';
 import { colors } from '../../src/theme';
+import { SpendingPowerDetails } from '../../src/SpendingPowerDetails';
 
 export default function Home() {
   const { me, refreshMe } = useAuth();
@@ -39,16 +40,18 @@ export default function Home() {
         </Notice>
       )}
 
-      <View style={{ backgroundColor: colors.ink, borderRadius: 24, padding: 20, gap: 8 }}>
+      <SpendingPowerDetails balance={b}><View style={{ backgroundColor: colors.ink, borderRadius: 24, padding: 20, gap: 8 }}>
         <Text style={{ color: 'rgba(255,255,255,0.6)' }}>XTRA-Balance · available now</Text>
         <Text style={{ color: colors.white, fontSize: 38, fontWeight: '900', letterSpacing: -1 }}>{formatZAR(b.xtraBalanceCents)}</Text>
-        <Text style={{ color: 'rgba(255,255,255,0.8)' }}>Wallet {formatZAR(b.walletCents)} · Credit {formatZAR(b.creditCents)}</Text>
+        <Text style={{ color: 'rgba(255,255,255,0.8)' }}>Wallet {formatZAR(b.walletBalanceCents ?? b.walletCents)} · Credit {formatZAR(b.creditCents)}</Text>
+        <Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 12 }}>Tap to see breakdown</Text>
         {b.reasonIfNone && kyc?.status === 'VERIFIED' && <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13 }}>{b.reasonIfNone}</Text>}
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
           <Button title="Pay" variant="accent" style={{ flex: 1 }} onPress={() => router.push('/pay')} disabled={kyc?.status !== 'VERIFIED'} />
           <Button title="Top up" variant="secondary" style={{ flex: 1 }} onPress={() => router.push({ pathname: '/pay', params: { mode: 'topup' } })} />
         </View>
       </View>
+      </SpendingPowerDetails>
 
       <H2>Matched lender offers</H2>
       {b.offers.length ? (
@@ -59,7 +62,7 @@ export default function Home() {
                 <Text style={{ fontWeight: '700', color: colors.ink }}>{o.offerName}{i === 0 ? '  · lowest cost' : ''}</Text>
                 <Muted>{o.lenderName}</Muted>
               </View>
-              <Text style={{ fontWeight: '800', color: colors.ink }}>{formatZAR(o.availableCents)}</Text>
+              <Text style={{ fontWeight: '800', color: colors.ink }}>{formatZAR(o.spendableCents ?? o.availableCents)}</Text>
             </View>
             <Muted style={{ fontSize: 12 }}>
               {bpsToPercent(o.monthlyInterestRateBps)} p/m · {o.termMonths} months · fees {formatZAR(o.initiationFeeCents)} + {formatZAR(o.monthlyServiceFeeCents)}/m

@@ -5,6 +5,9 @@ import { formatZAR, type Transaction } from '@xtra/shared';
 import { errorMessage, useApi, useAuth } from '../src/auth';
 import { Button, Card, Chip, ErrorText, Field, H1, Loading, Muted, Row, Screen, toCents } from '../src/ui';
 import { colors } from '../src/theme';
+import { SpendingPowerDetails } from '../src/SpendingPowerDetails';
+
+type DepositInfo = { id?: string; amount_cents: number; reference: string; status?: string; bankDetails?: string | null; deposits?: { id: string; amount_cents: number; reference: string; status: string }[] };
 
 const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || 'https://xtra-cash.com';
 const CARD_ART = require('../assets/card.jpg');
@@ -25,10 +28,30 @@ export default function Pay() {
   const [estimate, setEstimate] = useState<string | null>(null);
   const [view, setView] = useState<'home' | 'merchant'>('home');
   const [topUpInfo, setTopUpInfo] = useState(false);
+  const [topUpAmount, setTopUpAmount] = useState('');
+  const [deposit, setDeposit] = useState<DepositInfo | null>(null);
+  const [topUpBusy, setTopUpBusy] = useState(false);
   const amount = toCents(amountText) ?? 0;
   const b = balance.data;
   const fromWallet = Math.min(b?.walletCents ?? 0, amount);
   const fromCredit = Math.max(0, amount - fromWallet);
+
+  async function requestTopUp() {
+    const amountCents = toCents(topUpAmount);
+    if (!amountCents || amountCents < 100 || topUpBusy) return;
+    setTopUpBusy(true);
+    setError(null);
+    try {
+      const result = await client.request<DepositInfo>('POST', '/me/wallet/deposits', { amountCents, clientKey: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}` });
+      const account = await client.request<{ bankDetails: string | null }>('GET', '/me/wallet/deposits');
+      setDeposit({ ...result, bankDetails: account.bankDetails });
+      balance.reload();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setTopUpBusy(false);
+    }
+  }
 
   async function openRestaurantCheckout() {
     setError(null);
@@ -58,7 +81,10 @@ export default function Pay() {
   }
 
   if (mode === 'topup') {
-    return <Screen><H1>Top up funds</H1><Card><Muted>Wallet top-ups will be available after the payment provider is connected. No funds will be moved from this screen yet.</Muted></Card><Button title="Get a loan" onPress={() => router.push('/(tabs)/loans')} /><Button title="Back to Pay" variant="secondary" onPress={() => router.replace('/pay')} /></Screen>;
+    return <Screen><H1>Top up wallet</H1><Card>
+      {deposit ? <><Muted>Deposit {formatZAR(deposit.amount_cents)} into the XTRA-CASH account using this reference:</Muted><Text selectable style={{ color: colors.ink, fontSize: 18, fontWeight: '900', marginVertical: 8 }}>{deposit.reference}</Text><Text selectable style={{ color: colors.ink }}>{deposit.bankDetails || 'Bank deposit details are awaiting setup.'}</Text><Muted style={{ marginTop: 8 }}>Your funds become available after XTRA-CASH confirms the deposit.</Muted></>
+        : <><Muted>Choose an amount, then transfer it to XTRA-CASH using your unique reference. It will show as pending until reconciled.</Muted><Field label="Amount (R)" keyboardType="decimal-pad" value={topUpAmount} onChangeText={setTopUpAmount} placeholder="0.00" /><ErrorText>{error}</ErrorText><Button title="Get deposit reference" loading={topUpBusy} disabled={!toCents(topUpAmount) || (toCents(topUpAmount) ?? 0) < 100} onPress={requestTopUp} /></>}
+    </Card><Button title="Back to Pay" variant="secondary" onPress={() => router.replace('/pay')} /></Screen>;
   }
 
   if (result)
@@ -86,13 +112,13 @@ export default function Pay() {
   const card = cards.data?.[0];
   if (view === 'home') return <Screen>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><H1>Pay</H1><Image source={CUSTOMER_PHOTO} resizeMode="cover" style={{ width: 62, height: 62, borderRadius: 31, backgroundColor: '#e9caef' }} /></View>
-    <ImageBackground source={CARD_ART} resizeMode="cover" imageStyle={{ borderRadius: 22 }} style={{ aspectRatio: 1.586, borderRadius: 22, overflow: 'hidden', padding: 20, justifyContent: 'flex-end', backgroundColor: colors.purple }}>
+    <SpendingPowerDetails balance={b}><ImageBackground source={CARD_ART} resizeMode="cover" imageStyle={{ borderRadius: 22 }} style={{ aspectRatio: 1.586, borderRadius: 22, overflow: 'hidden', padding: 20, justifyContent: 'flex-end', backgroundColor: colors.purple }}>
       <Text style={{ color: colors.white, fontSize: 12, fontWeight: '800', textShadowColor: '#24013d', textShadowRadius: 5 }}>AVAILABLE TO SPEND</Text>
       <Text style={{ color: colors.white, fontSize: 34, fontWeight: '900', textShadowColor: '#24013d', textShadowRadius: 7 }}>{formatZAR(b.xtraBalanceCents)}</Text>
-      <Text style={{ color: colors.white, fontSize: 12, textShadowColor: '#24013d', textShadowRadius: 5 }}>Wallet and eligible credit</Text>
-    </ImageBackground>
-    <Card><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><View><Muted>Wallet balance</Muted><Text style={{ color: colors.ink, fontWeight: '900', fontSize: 20 }}>{formatZAR(b.walletCents)}</Text></View>{b.walletCents === 0 ? <Pressable accessibilityRole="button" onPress={() => setTopUpInfo(true)} style={{ backgroundColor: colors.purple, borderRadius: 24, paddingHorizontal: 14, paddingVertical: 10 }}><Text style={{ color: colors.white, fontWeight: '800' }}>Top up funds</Text></Pressable> : null}</View></Card>
-    {topUpInfo ? <Card><Muted>Wallet top-ups will be available when the payment provider is connected.</Muted><Button title="Close" variant="secondary" onPress={() => setTopUpInfo(false)} /></Card> : null}
+      <Text style={{ color: colors.white, fontSize: 12, textShadowColor: '#24013d', textShadowRadius: 5 }}>Tap to see breakdown · Wallet and eligible credit</Text>
+    </ImageBackground></SpendingPowerDetails>
+    <Card><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><View><Muted>Available wallet balance</Muted><Text style={{ color: colors.ink, fontWeight: '900', fontSize: 20 }}>{formatZAR(b.availableBalanceCents ?? b.walletCents)}</Text></View><Pressable accessibilityRole="button" onPress={() => setTopUpInfo(value => !value)} style={{ backgroundColor: colors.purple, borderRadius: 24, paddingHorizontal: 14, paddingVertical: 10 }}><Text style={{ color: colors.white, fontWeight: '800' }}>{topUpInfo ? 'Close' : 'Top up funds'}</Text></Pressable></View>{(b.pendingWalletCents ?? 0) > 0 && <Text style={{ color: '#92400e', marginTop: 8 }}>Pending reconciliation · {formatZAR(b.pendingWalletCents ?? 0)}</Text>}</Card>
+    {topUpInfo ? <Card><Muted>Enter an amount to create a bank deposit reference. Your wallet is credited only after XTRA-CASH confirms receipt.</Muted><Field label="Amount (R)" keyboardType="decimal-pad" value={topUpAmount} onChangeText={setTopUpAmount} placeholder="0.00" /><ErrorText>{error}</ErrorText>{deposit ? <><Text selectable style={{ color: colors.ink, fontWeight: '900' }}>{deposit.reference}</Text><Text selectable style={{ color: colors.ink }}>{deposit.bankDetails || 'Bank deposit details are awaiting setup.'}</Text></> : <Button title="Get deposit reference" loading={topUpBusy} disabled={!toCents(topUpAmount) || (toCents(topUpAmount) ?? 0) < 100} onPress={requestTopUp} />}</Card> : null}
     <Button title="Scan a restaurant bill · Preview" onPress={openRestaurantCheckout} />
     <Button title="Get a loan" variant="secondary" onPress={() => router.push('/(tabs)/loans')} />
     <Button title="Pay a merchant" variant="secondary" onPress={() => setView('merchant')} />

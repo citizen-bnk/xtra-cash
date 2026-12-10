@@ -2,23 +2,27 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { ArrowLeftRight, Banknote, Building2, ChevronRight, CreditCard, Ellipsis, Gift, House, Landmark, LogOut, ReceiptText, ScanLine, ShieldCheck, ShoppingBag, UserRound, Wallet, X } from 'lucide-react';
+import { ArrowLeftRight, Banknote, Building2, ChevronRight, CreditCard, Ellipsis, Gift, House, Landmark, LogOut, MapPin, ReceiptText, ScanLine, ShieldCheck, ShoppingBag, UserRound, Wallet, X } from 'lucide-react';
 import { ADMIN_URL, WEB_URL } from '@/lib/config';
-import { Logo, useAuth } from '@xtra/ui';
+import type { LaunchFeature } from '@xtra/shared';
+import { Logo, useAuth, useLaunchStatus } from '@xtra/ui';
 
-export const moreLinks = [
+export const moreLinks: { label: string; icon: typeof Wallet; href: string; feature?: LaunchFeature }[] = [
   { label: 'My wallet', icon: Wallet, href: '/app/wallet' },
   { label: 'My card', icon: CreditCard, href: '/app/card' },
   { label: 'My guarantees', icon: ShieldCheck, href: '/app/guarantees' },
   { label: 'Transactions', icon: ArrowLeftRight, href: '/app/activity' },
-  { label: 'Pay bills', icon: ReceiptText, href: '/app/bills' },
+  { label: 'Loan repayments', icon: ReceiptText, href: '/app/bills' },
   { label: 'Shop now, pay later', icon: ShoppingBag, href: '/app/bnpl' },
-  { label: 'Vouchers', icon: Gift, href: '/app/vouchers' },
+  { label: 'Vouchers & rewards', icon: Gift, href: '/app/vouchers', feature: 'voucherHub' },
+  { label: 'Nearby offers', icon: MapPin, href: '/app/nearby', feature: 'nearbyStores' },
   { label: 'My profile', icon: UserRound, href: '/app/profile' },
 ];
 
 export function CustomerMoreMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { me, logout } = useAuth();
+  const launch = useLaunchStatus();
+  const visibleMoreLinks = moreLinks.filter(link => !link.feature || launch?.[link.feature] !== 'HIDDEN');
   const router = useRouter();
   const pathname = usePathname();
   const [signingOut, setSigningOut] = useState(false);
@@ -40,7 +44,7 @@ export function CustomerMoreMenu({ open, onClose }: { open: boolean; onClose: ()
         <button type="button" aria-label="Close menu" onClick={onClose} className="grid h-10 w-10 place-items-center rounded-full bg-[#f3e7f8]"><X className="h-5 w-5" /></button>
       </div>
       <nav aria-label="More services" className="grid max-h-[min(60dvh,28rem)] gap-2.5 overflow-y-auto overscroll-contain px-1 py-1">
-        {[...moreLinks,
+        {[...visibleMoreLinks,
           ...(me?.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN') ? [{ label: 'Back office', href: ADMIN_URL, icon: Building2 }] : []),
           ...(me?.roles.includes('LENDER') ? [{ label: 'Lender portal', href: `${WEB_URL}/lender`, icon: Landmark }] : []),
           ...(me?.roles.includes('AFFILIATE') ? [{ label: 'Affiliate portal', href: `${WEB_URL}/affiliate`, icon: Gift }] : []),

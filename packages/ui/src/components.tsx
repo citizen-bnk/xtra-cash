@@ -1,5 +1,5 @@
 'use client';
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, ChevronDown, Loader2, X } from 'lucide-react';
 
@@ -378,36 +378,49 @@ export function Tabs<T extends string>({ value, onChange, options }: { value: T;
  * artwork (/brand/card-frozen.jpg) with its own logo. Gradients show if an image is missing.
  * No card-network logo until XTRA-CASH has an issuing agreement.
  */
-export function XtraCard({ name, maskedPan, expiry, frozen }: { name: string; maskedPan: string; expiry: string; frozen?: boolean }) {
-  return (
-    <div
-      className={cx(
-        'relative aspect-[1.586] w-full max-w-sm overflow-hidden rounded-2xl bg-cover bg-center p-5 shadow-lg transition',
-        frozen ? 'text-ink' : 'text-white',
-      )}
-      style={{
-        backgroundImage: frozen
-          ? 'url(/brand/card-frozen.jpg), linear-gradient(135deg, #bfe3f5 0%, #6fb3d9 100%)'
-          : 'url(/brand/card.jpg), linear-gradient(135deg, #fb9320 0%, #e55b51 30%, #b51d8a 60%, #5c2394 100%)',
-      }}
-      role="img"
-      aria-label={`XTRA-CASH card ${maskedPan}${frozen ? ', frozen' : ''}`}
-    >
-      {frozen && (
-        <div className="relative flex items-start justify-between">
-          <Logo />
-          <span className="rounded-full bg-ink/80 px-2 py-0.5 text-xs font-bold text-white">FROZEN</span>
-        </div>
-      )}
+export function XtraCard({ name, maskedPan, expiry, frozen, interactive = false, kind = 'VIRTUAL', pan, cvv }: { name: string; maskedPan: string; expiry: string; frozen?: boolean; interactive?: boolean; kind?: 'VIRTUAL' | 'PHYSICAL'; pan?: string; cvv?: string }) {
+  const [flipped, setFlipped] = useState(false);
+  const shownCvv = cvv ? kind === 'PHYSICAL' ? `••${cvv.slice(-1)}` : cvv : null;
+  const face = (back: boolean) => <div
+    className={cx(
+      'absolute inset-0 overflow-hidden rounded-2xl bg-cover bg-center p-5 shadow-lg',
+      frozen ? 'text-ink' : 'text-white',
+      back ? 'bg-[linear-gradient(135deg,#30104f,#7416a2_55%,#cf1b82)]' : '',
+    )}
+    style={!back ? { backgroundImage: frozen
+      ? 'url(/brand/card-frozen.jpg), linear-gradient(135deg, #bfe3f5 0%, #6fb3d9 100%)'
+      : 'url(/brand/card.jpg), linear-gradient(135deg, #fb9320 0%, #e55b51 30%, #b51d8a 60%, #5c2394 100%)' } : undefined}
+  >
+    {back ? <>
+      <div className="-mx-5 mt-2 h-10 bg-black/75" />
+      <div className="mt-5 flex items-center justify-end gap-3 rounded-lg bg-white px-3 py-2 text-ink">
+        <span className="text-[10px] font-bold uppercase tracking-widest">Security code</span>
+        <strong className="font-mono tracking-[.25em]">{shownCvv ?? '•••'}</strong>
+      </div>
+      <div className="mt-4 space-y-2 text-sm">
+        <p className="text-[10px] font-bold uppercase tracking-widest text-white/75">Card number</p>
+        <p className="font-mono tracking-widest">{pan ?? maskedPan}</p>
+        <p className="pt-1 text-[10px] font-bold uppercase tracking-widest text-white/75">Expires</p>
+        <p className="font-mono">{expiry}</p>
+      </div>
+      {!pan || !cvv ? <p className="absolute bottom-3 left-5 right-5 text-[10px] leading-snug text-white/75">Full card details are not available from the current card issuer connection.</p> : null}
+    </> : <>
+      {frozen && <div className="relative flex items-start justify-between"><Logo /><span className="rounded-full bg-ink/80 px-2 py-0.5 text-xs font-bold text-white">FROZEN</span></div>}
       {!frozen && <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/35 to-transparent" />}
       <div className="absolute bottom-5 left-5 right-5">
         <div className="whitespace-nowrap font-mono text-base tracking-widest drop-shadow sm:text-lg">{maskedPan}</div>
-        <div className={cx('mt-2 flex justify-between text-xs font-semibold uppercase drop-shadow', frozen ? 'text-ink/80' : 'text-white/90')}>
-          <span>{name}</span>
-          <span>{expiry}</span>
-        </div>
+        <div className={cx('mt-2 flex justify-between text-xs font-semibold uppercase drop-shadow', frozen ? 'text-ink/80' : 'text-white/90')}><span>{name}</span><span>{expiry}</span></div>
       </div>
-    </div>
+    </>}
+  </div>;
+  return (
+    interactive ? <button type="button" onClick={() => setFlipped(value => !value)} aria-label={`${flipped ? 'Show front of' : 'Flip'} XTRA-CASH card`} aria-pressed={flipped} className="block w-full max-w-sm rounded-2xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#a617d3]">
+      <div className="relative block aspect-[1.586] [perspective:1100px]"><div className={cx('absolute inset-0 transition-transform duration-500 [transform-style:preserve-3d]', flipped ? '[transform:rotateY(180deg)]' : '')}>
+        <div className="absolute inset-0 [backface-visibility:hidden]">{face(false)}</div>
+        <div className="absolute inset-0 [backface-visibility:hidden] [transform:rotateY(180deg)]">{face(true)}</div>
+      </div></div>
+      <span className="mt-2 block text-center text-xs font-semibold text-purple-800">Tap card to {flipped ? 'show front' : 'view card details'}</span>
+    </button> : <div role="img" aria-label={`XTRA-CASH card ${maskedPan}${frozen ? ', frozen' : ''}`} className="relative aspect-[1.586] w-full max-w-sm overflow-hidden rounded-2xl">{face(false)}</div>
   );
 }
 

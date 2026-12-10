@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import { PG_POOL } from '../common/db.module';
 import { FILE_STORAGE } from '../integrations/integrations.module';
 import type { FileStorage } from '../integrations/storage';
+import { LoansService } from '../consumer/loans.service';
 
 const walletMerchantReady = `m.status='ACTIVE' AND NOT m.is_training
   AND m.settlement_reference IS NOT NULL AND m.bank_recipient_token IS NOT NULL
@@ -15,7 +16,7 @@ export type BillInput = { merchant: string; merchantCode?: string; employeeCode?
 
 @Injectable()
 export class RestaurantService {
-  constructor(@Inject(PG_POOL) private pool: Pool, @Inject(FILE_STORAGE) private files: FileStorage) {}
+  constructor(@Inject(PG_POOL) private pool: Pool, @Inject(FILE_STORAGE) private files: FileStorage, private loans: LoansService) {}
 
   async resolveMerchant(codeInput: string, employeeCode?: string) {
     const code = String(codeInput ?? '').trim().toUpperCase();
@@ -177,6 +178,7 @@ export class RestaurantService {
         await db.query("INSERT INTO restaurant_bill_notifications(id,user_id,bill_id,kind) SELECT gen_random_uuid()::text,user_id,bill_id,'BILL_FUNDED' FROM restaurant_bill_participants WHERE bill_id=$1 ON CONFLICT DO NOTHING", [bill.rows[0].id]);
       }
       await db.query('COMMIT');
+      if (tipCents > 0 && bill.rows[0].waiter_user_id) await this.loans.collectWalletArrearsOnCredit(bill.rows[0].waiter_user_id);
       return this.view(token);
     } catch (error) { await db.query('ROLLBACK'); throw error; }
     finally { db.release(); }

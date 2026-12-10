@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { and, asc, count, desc, eq, inArray, lt, ne, SQL, sql } from 'drizzle-orm';
 import { InjectDb } from '../common/db.module';
 import { Db } from '../db/client';
@@ -41,6 +41,7 @@ const loanWith = {
 
 @Injectable()
 export class LoansService {
+  private readonly logger = new Logger(LoansService.name);
   constructor(
     @InjectDb() private db: Db,
     private ledger: LedgerService,
@@ -101,7 +102,7 @@ export class LoansService {
     if (!isSimulationEnabled()) throw new ForbiddenException('Direct top-ups are disabled; use the payment page');
     const pay = await this.gateway.collect({ amountCents, reference: `TOPUP-${userId}`, payerUserId: userId });
     if (!pay.success) throw new BadRequestException('Payment failed');
-    return this.db.transaction(async (tx) => {
+    const result = await this.db.transaction(async (tx) => {
       const [u] = await tx
         .update(users)
         .set({ walletBalanceCents: sql`${users.walletBalanceCents} + ${amountCents}` })
@@ -113,6 +114,8 @@ export class LoansService {
       ]);
       return u;
     });
+    await this.collectWalletArrearsOnCredit(userId);
+    return result;
   }
 
   /** Repays a loan from the consumer's wallet, oldest installment first. */
@@ -262,6 +265,25 @@ export class LoansService {
       }
     }
     return {attempted,skipped};
+  }
+
+  /** Apply a newly settled wallet credit immediately to overdue instalments covered by an active borrower mandate. */
+  async collectWalletArrearsOnCredit(userId: string) {
+    try {
+      const candidates = await this.db.execute<{ id: string }>(sql`SELECT l.id FROM loans l
+        JOIN wallet_repayment_mandates m ON m.loan_id=l.id
+        WHERE l.user_id=${userId} AND l.status IN ('ACTIVE','IN_ARREARS')
+        AND m.revoked_at IS NULL AND m.notice_delivered_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM installments i
+          JOIN jsonb_to_recordset(m.terms) AS authorised(id text, amount_cents integer, due_date timestamptz)
+            ON authorised.id=i.id AND authorised.amount_cents=i.amount_cents AND authorised.due_date=i.due_date
+          WHERE i.loan_id=l.id AND i.status<>'PAID' AND i.paid_cents<i.amount_cents AND i.due_date<now())
+        ORDER BY (SELECT min(i.due_date) FROM installments i WHERE i.loan_id=l.id AND i.paid_cents<i.amount_cents),l.id LIMIT 50`);
+      for (const row of candidates.rows) await this.recoverWalletArrears(new Date(), { loanId: row.id });
+    } catch (error) {
+      // The credit is already committed. Keep it safe and let the scheduled recovery job retry.
+      this.logger.error(`Immediate arrears collection could not complete for credited wallet ${userId}`, error instanceof Error ? error.stack : undefined);
+    }
   }
 
   /** Sum of repayments received by a lender (for lender stats). */

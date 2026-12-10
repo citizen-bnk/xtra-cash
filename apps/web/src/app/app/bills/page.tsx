@@ -88,7 +88,7 @@ export default function BillsPage() {
       <header className="flex items-center gap-3">
         <ReceiptText className="h-7 w-7 text-brand" />
         <div>
-          <h1 className="text-2xl font-bold">Bills to pay</h1>
+          <h1 className="text-2xl font-bold">Loan repayments</h1>
           <p className="text-sm text-muted">
             Your loan repayments, in one place.
           </p>

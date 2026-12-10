@@ -316,6 +316,13 @@
       "when": 1796878800000,
       "tag": "0044_merchant_wallet_claims",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796882400000,
+      "tag": "0045_developer_operations_mvp",
+      "breakpoints": true
     }
   ]
 }

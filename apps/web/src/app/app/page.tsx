@@ -2,19 +2,21 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Banknote, CreditCard, Gift, Grid2X2, HandCoins, MapPin, Mic, ReceiptText, ShoppingCart, Sparkles } from 'lucide-react';
-import { formatZAR } from '@xtra/shared';
-import { Alert, Button, Logo, Modal, useApi, useAuth } from '@xtra/ui';
+import { ArrowRight, Banknote, CreditCard, Gift, HandCoins, MapPin, Mic, ReceiptText, ShoppingCart, Sparkles, UserRound } from 'lucide-react';
+import { formatZAR, type LaunchFeature } from '@xtra/shared';
+import { Alert, Button, Logo, Modal, useApi, useAuth, useLaunchStatus } from '@xtra/ui';
 import { PAY_EVENT } from '@/lib/pay-event';
 import { CustomerBottomNav } from '@/components/CustomerBottomNav';
 import { CustomerHeader } from '@/components/CustomerHeader';
 
 import { RoleHome } from '@/components/RoleWorkspace';
+import { SpendingPowerBreakdown } from '@/components/SpendingPowerBreakdown';
 
 export default function ConsumerHome() {
   const { me } = useAuth();
   const hasCustomerAccess = me?.roles.includes('CONSUMER') ?? false;
   const balance = useApi(c => hasCustomerAccess ? c.consumer.balance() : Promise.resolve(undefined), [hasCustomerAccess]);
+  const launch = useLaunchStatus();
   const [notice, setNotice] = useState('');
   const router = useRouter();
   const b = balance.data;
@@ -36,23 +38,25 @@ export default function ConsumerHome() {
     }
   }, [router]);
 
-  const shortcuts = [
-    { label: 'Get a Loan', icon: HandCoins, href: '/app/loans' },
-    { label: 'BNPL Shop Now', icon: ShoppingCart, href: '/app/bnpl' },
-    { label: 'Pay Bills', icon: ReceiptText, href: '/app/bills' },
-    { label: 'Vouchers & Rewards', icon: Gift, href: '/app/vouchers' },
-    { label: 'Nearby Stores', icon: MapPin, href: '/app/bnpl' },
-    { label: 'My Card', icon: CreditCard, href: '/app/card' },
-    { label: 'Transactions', icon: ArrowRight, href: '/app/activity' },
-    { label: 'More', icon: Grid2X2, href: '/app/profile' },
+  const shortcuts: { label: string; icon: typeof HandCoins; href: string; feature?: LaunchFeature }[] = [
+    { label: 'Get a Loan', icon: HandCoins, href: '/app/loans', feature: 'personalLoans' },
+    { label: 'BNPL Shop Now', icon: ShoppingCart, href: '/app/bnpl', feature: 'bnplPurchases' },
+    { label: 'Pay Bills', icon: ReceiptText, href: '/app/pay-bills', feature: 'billPayments' },
+    { label: 'Vouchers & Rewards', icon: Gift, href: '/app/vouchers', feature: 'voucherHub' },
+    { label: 'Nearby Offers', icon: MapPin, href: '/app/nearby', feature: 'nearbyStores' },
+    { label: 'My Card', icon: CreditCard, href: '/app/card', feature: 'cardPayments' },
+    { label: 'Transactions', icon: ArrowRight, href: '/app/activity', feature: 'accountActivity' },
+    { label: 'Profile', icon: UserRound, href: '/app/profile' },
   ];
   const suggestions = [
-    { label: '💸 Get a loan', href: '/app/loans', size: 'col-span-2' },
-    { label: '🛒 Buy now, pay later', href: '/app/bnpl', size: 'col-span-2' },
-    { label: '🧾 Pay a bill', href: '/app/bills', size: 'col-span-2' },
-    { label: '📍 Find stores near me', href: '/app/bnpl', size: 'col-span-3' },
-    { label: '🎁 Get a voucher', href: '/app/vouchers', size: 'col-span-3' },
+    { label: '💸 Get a loan', href: '/app/loans', size: 'col-span-2', feature: 'personalLoans' as const },
+    { label: '🛒 Buy now, pay later', href: '/app/bnpl', size: 'col-span-2', feature: 'bnplPurchases' as const },
+    { label: '🧾 Pay a bill', href: '/app/pay-bills', size: 'col-span-2', feature: 'billPayments' as const },
+    { label: '📍 Nearby offers', href: '/app/nearby', size: 'col-span-3', feature: 'nearbyStores' as const },
+    { label: '🎁 Get a voucher', href: '/app/vouchers', size: 'col-span-3', feature: 'voucherHub' as const },
   ];
+  const featureMode = (feature?: LaunchFeature) => feature ? launch?.[feature] ?? (feature === 'billPayments' || feature === 'voucherHub' ? 'OFF' : 'LIVE') : 'LIVE';
+  const featureVisible = (feature?: LaunchFeature) => featureMode(feature) !== 'HIDDEN';
 
   return <div className="xc-app-theme relative min-h-[100dvh] overflow-clip bg-[#1b1030] text-white">
     <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_15%_8%,rgba(166,23,211,.65),transparent_36%),radial-gradient(ellipse_at_95%_70%,rgba(217,31,99,.55),transparent_35%),linear-gradient(165deg,#1b1030_0%,#5c2394_44%,#d91f63_78%,#fb9320_115%)]" />
@@ -64,7 +68,7 @@ export default function ConsumerHome() {
       <section className="mx-auto flex w-full max-w-[520px] items-center gap-3 px-4 py-3" aria-label="Account overview">
         <div className="grid h-[58px] w-[58px] shrink-0 place-items-center rounded-full border-[3px] border-white bg-gradient-to-br from-orange-300 via-pink-400 to-purple-700 text-lg font-black text-white shadow-[0_0_18px_rgba(255,95,222,.65)]">{initials}</div>
         <div className="min-w-0 flex-1"><h1 className="truncate text-xl font-black leading-tight">Hi {name} <span aria-hidden>👋</span></h1></div>
-        {hasCustomerAccess && <Link href="/app/loans" className="min-w-[112px] rounded-2xl border border-white/70 bg-white/90 px-3 py-2 text-left text-ink shadow-lg shadow-purple-950/25"><span className="block text-[11px] font-medium">Available to spend</span><strong className="mt-0.5 block truncate text-lg font-black leading-tight">{b ? formatZAR(b.xtraBalanceCents) : 'Check limit'}</strong></Link>}
+        {hasCustomerAccess && <SpendingPowerBreakdown balance={b} className="min-w-[132px] rounded-2xl border border-white/70 bg-white/95 px-3 py-2 text-ink shadow-lg shadow-purple-950/25"><span className="block text-[11px] font-medium">Available to spend</span><strong className="mt-0.5 block truncate text-lg font-black leading-tight">{b ? formatZAR(b.xtraBalanceCents) : 'Loading…'}</strong><span className="block text-[10px] font-semibold text-[#7100ad]">Tap for breakdown</span></SpendingPowerBreakdown>}
       </section>
     </div>
     <div className="relative mx-auto min-h-[100dvh] w-full max-w-[520px] px-4 pb-[calc(7.25rem+env(safe-area-inset-bottom,0px))] pt-2">
@@ -73,12 +77,12 @@ export default function ConsumerHome() {
 
       {me && <RoleHome key={me.id} roles={me.roles} />}
 
-      <Link href="/app/assistant" className="group mt-5 flex w-full items-center gap-3 rounded-full border-[3px] border-white bg-gradient-to-r from-[#ecd8f8] via-white to-[#fbe7ee] px-4 py-3 text-left text-[#1b1030] shadow-[0_0_12px_#a617d3,0_0_30px_rgba(217,31,99,.5)] transition active:scale-[.99]">
+      {featureVisible('customerAssistant') && (featureMode('customerAssistant') === 'LIVE' ? <Link href="/app/assistant" className="group mt-5 flex w-full items-center gap-3 rounded-full border-[3px] border-white bg-gradient-to-r from-[#ecd8f8] via-white to-[#fbe7ee] px-4 py-3 text-left text-[#1b1030] shadow-[0_0_12px_#a617d3,0_0_30px_rgba(217,31,99,.5)] transition active:scale-[.99]">
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white"><Sparkles className="h-5 w-5" /></span><span className="min-w-0 flex-1 truncate text-xl font-bold">Ask XTRA-CASH…</span><Mic className="h-6 w-6 shrink-0 text-[#5c2394]" />
-      </Link>
+      </Link> : <button type="button" onClick={() => unavailable('XTRA-CASH Assistant is coming soon')} className="group mt-5 flex w-full items-center gap-3 rounded-full border-[3px] border-white bg-gradient-to-r from-[#ecd8f8] via-white to-[#fbe7ee] px-4 py-3 text-left text-[#1b1030] shadow-[0_0_12px_#a617d3,0_0_30px_rgba(217,31,99,.5)]"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-violet-600 to-fuchsia-600 text-white"><Sparkles className="h-5 w-5" /></span><span className="min-w-0 flex-1 truncate text-xl font-bold">Ask XTRA-CASH…</span><span className="text-xs font-bold text-[#7100ad]">Coming soon</span></button>)}
 
       {hasCustomerAccess && <><nav aria-label="Suggested actions" className="mt-4 grid grid-cols-6 gap-2">
-        {suggestions.map(item => item.href ? <Link key={item.label} href={item.href} className={`${item.size} flex min-h-10 items-center justify-center rounded-full border border-white/80 bg-white/95 px-2 text-center text-[11px] font-bold text-ink shadow-md sm:text-xs`}>{item.label}</Link> : <button key={item.label} type="button" onClick={() => unavailable(item.label.replace(/^[^ ]+ /, ''))} className={`${item.size} flex min-h-10 items-center justify-center rounded-full border border-white/80 bg-white/95 px-2 text-center text-[11px] font-bold text-ink shadow-md sm:text-xs`}>{item.label}</button>)}
+        {suggestions.filter(item => featureVisible(item.feature)).map(item => featureMode(item.feature) === 'LIVE' ? <Link key={item.label} href={item.href} className={`${item.size} flex min-h-10 items-center justify-center rounded-full border border-white/80 bg-white/95 px-2 text-center text-[11px] font-bold text-ink shadow-md sm:text-xs`}>{item.label}</Link> : <button key={item.label} type="button" onClick={() => unavailable('Coming soon: ' + item.label.replace(/^[^ ]+ /, ''))} className={`${item.size} flex min-h-10 items-center justify-center rounded-full border border-amber-200 bg-amber-50 px-2 text-center text-[11px] font-bold text-amber-900 shadow-md sm:text-xs`}>{item.label} · Coming soon</button>)}
       </nav>
 
       <section className="mt-4 rounded-[24px] border border-white/75 bg-gradient-to-br from-white/90 via-[#f3e7f8]/90 to-[#f7dce7]/90 p-3.5 text-ink shadow-[0_8px_28px_rgba(37,0,65,.32)] backdrop-blur" aria-label="XTRA-CASH assistant">
@@ -87,8 +91,9 @@ export default function ConsumerHome() {
       </section>
 
       <section className="mt-3 grid grid-cols-4 gap-2" aria-label="XTRA-CASH services">
-        {shortcuts.map(item => {
+        {shortcuts.filter(item => featureVisible(item.feature)).map(item => {
           const content = <><span className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-[#f3e7f8] to-white text-[#a617d3]"><item.icon className="h-6 w-6" /></span><span className="max-w-full text-center text-[11px] font-bold leading-tight text-ink">{item.label}</span></>;
+          if (featureMode(item.feature) !== 'LIVE') return <button key={item.label} type="button" onClick={() => unavailable('Coming soon: ' + item.label)} className="relative flex min-h-[92px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl border border-amber-200 bg-white/95 px-1.5 py-2 text-ink shadow-md shadow-purple-950/20"><span className="absolute right-1 top-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[8px] font-bold text-amber-900">Soon</span>{content}</button>;
           return item.href ? <Link key={item.label} href={item.href} className="flex min-h-[92px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl border border-white/70 bg-white/95 px-1.5 py-2 text-ink shadow-md shadow-purple-950/20 transition hover:-translate-y-0.5">{content}</Link> : <button key={item.label} type="button" onClick={() => unavailable(item.label)} className="flex min-h-[92px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl border border-white/70 bg-white/95 px-1.5 py-2 text-ink shadow-md shadow-purple-950/20 transition hover:-translate-y-0.5">{content}</button>;
         })}
       </section>

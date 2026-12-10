@@ -168,12 +168,21 @@ export interface MatchedOffer {
   monthlyServiceFeeCents: number;
   /** How much this offer can advance right now (per-user cap, lender liquidity and affordability). */
   availableCents: number;
+  /** Portion of the combined spending power allocated to this offer after affordability and lender-capacity limits. */
+  spendableCents?: number;
   /** Illustrative quote for R1 000 (or the offer's available amount if smaller). */
   exampleQuote: { principalCents: number; monthlyInstallmentCents: number; totalRepayableCents: number } | null;
 }
 
 export interface XtraBalance {
+  /** Cleared cash in the wallet. Kept as walletCents for existing consumers. */
   walletCents: number;
+  /** All wallet funds, including deposits awaiting reconciliation. */
+  walletBalanceCents?: number;
+  /** Cash that is cleared and spendable from the wallet. */
+  availableBalanceCents?: number;
+  /** Customer top-ups not yet reconciled by XTRA-CASH. Not spendable. */
+  pendingWalletCents?: number;
   creditCents: number;
   /** wallet + credit — the total purchasing power at the point of payment */
   xtraBalanceCents: number;

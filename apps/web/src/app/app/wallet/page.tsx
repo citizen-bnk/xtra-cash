@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Banknote, Plus, RefreshCw, Wallet } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
 import { Alert, Button, Card, Modal, StatusBadge, WalletTopUp, WalletTransferView, useApi, useAuth } from '@xtra/ui';
+import { SpendingPowerBreakdown } from '@/components/SpendingPowerBreakdown';
 
 type Deposit = {
   id: string;
@@ -16,7 +17,8 @@ type Deposit = {
 
 export default function WalletPage() {
   const { me } = useAuth();
-  const wallet = useApi(c => c.request<{ walletCents: number; deposits: Deposit[] }>('GET', '/me/wallet/deposits'), [me?.id]);
+  const wallet = useApi(c => c.request<{ walletCents: number; availableBalanceCents: number; pendingCents: number; walletBalanceCents: number; deposits: Deposit[] }>('GET', '/me/wallet/deposits'), [me?.id]);
+  const spending = useApi(c => c.consumer.balance(), [me?.id]);
   const [action, setAction] = useState<'top-up' | 'transfer' | 'merchant' | null>(null);
   useEffect(() => {
     const refresh = () => { if (!document.hidden) void wallet.reload(); };
@@ -28,7 +30,7 @@ export default function WalletPage() {
     };
   }, [wallet.reload]);
 
-  const balance = wallet.data?.walletCents ?? me?.walletBalanceCents;
+  const balance = wallet.data?.availableBalanceCents ?? wallet.data?.walletCents ?? me?.walletBalanceCents;
   return <section className="mx-auto w-full max-w-xl space-y-4" aria-labelledby="wallet-title">
     <div className="flex items-center justify-between gap-2">
       <h1 id="wallet-title" className="text-2xl font-black text-[#1b1030]">My wallet</h1>
@@ -38,9 +40,10 @@ export default function WalletPage() {
     </div>
     <div className="space-y-2 rounded-[24px] bg-gradient-to-br from-[#4c146e] to-[#7100ad] p-5 text-white shadow-lg">
       <Wallet size={23} aria-hidden />
-      <p className="text-sm font-semibold text-white/85">{wallet.data ? 'Available cash' : balance === undefined ? 'Wallet balance' : 'Last loaded balance'}</p>
+      <p className="text-sm font-semibold text-white/85">Available balance</p>
       <p className="break-words text-3xl font-black tabular-nums">{balance === undefined ? (wallet.error ? 'Unavailable' : 'Loading…') : formatZAR(balance)}</p>
     </div>
+    <Card className="space-y-2"><div className="flex items-center justify-between gap-3 text-sm"><span>Wallet balance</span><strong className="tabular-nums">{formatZAR(wallet.data?.walletBalanceCents ?? balance ?? 0)}</strong></div>{(wallet.data?.pendingCents ?? 0) > 0 && <div className="flex items-center justify-between rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-950"><span>Pending reconciliation</span><strong className="tabular-nums">{formatZAR(wallet.data?.pendingCents ?? 0)}</strong></div>}<div className="border-t border-line pt-2"><SpendingPowerBreakdown balance={spending.data} className="w-full px-2 py-2" /></div></Card>
     {wallet.error && <Alert tone="amber">{wallet.error} Select Refresh to try again.</Alert>}
     <div className="flex flex-wrap gap-2">
       <Button type="button" onClick={() => setAction('top-up')}><Plus size={17} aria-hidden /> Top up wallet</Button>
