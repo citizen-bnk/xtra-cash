@@ -32,6 +32,7 @@ import {
 } from "./components";
 import { DisbursementEvidence, RecordDisbursement } from './disbursement';
 import { RecordActions } from "./record-actions";
+import { CelebrationEffects } from "./celebration-effects";
 const reviewStates = [
   "SUBMITTED",
   "REFERRED",
@@ -51,6 +52,7 @@ export function PersonalSettlementView({
   const [panel, setPanel] = useState<null | 'details' | 'documents' | 'activity' | 'journey' | 'guarantee' | 'messages'>(null);
   const [intervening, setIntervening] = useState(false);
   const [humanReviewOpen, setHumanReviewOpen] = useState(false), [offerSent, setOfferSent] = useState(false);
+  const [successOfferOpen, setSuccessOfferOpen] = useState(false);
   const [decisionOpen, setDecisionOpen] = useState(false), [quickAction, setQuickAction] = useState<null | 'INFO' | 'HOLD' | 'DECLINE'>(null), [decisionNote, setDecisionNote] = useState('');
   const data = useApi(
     (c) =>
@@ -60,6 +62,14 @@ export function PersonalSettlementView({
       ),
     [applicationId],
   );
+  useEffect(() => {
+    const current = data.data?.application;
+    if (!current || reviewer || current.status !== 'OFFERED' || typeof window === 'undefined') return;
+    const key = `xc-approved-offer-announced-${applicationId}`;
+    if (window.sessionStorage.getItem(key)) return;
+    window.sessionStorage.setItem(key, '1');
+    setSuccessOfferOpen(true);
+  }, [applicationId, data.data?.application.status, reviewer]);
   useEffect(() => {
     const refresh = () => { if (!document.hidden && navigator.onLine) void data.reload(); };
     const timer = window.setInterval(refresh, 15000);
@@ -169,6 +179,17 @@ export function PersonalSettlementView({
   }
   return (
     <div className="space-y-5">
+      <Modal open={successOfferOpen} title="Congratulations!" onClose={() => setSuccessOfferOpen(false)}>
+        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#32144e] via-[#6816a8] to-[#c018a8] p-5 pt-20 text-white">
+          <CelebrationEffects success chime />
+          <p className="text-center text-xl font-extrabold">You have an offer from XTRA-CASH for {formatZAR(ag?.terms.principalCents ?? d.application.amountCents)}.</p>
+          <p className="mt-2 text-center text-sm text-white/85">Review the repayment details and accept only if they work for you.</p>
+          <div className="mt-5 grid gap-2 sm:grid-cols-2">
+            <Button onClick={() => { setSuccessOfferOpen(false); document.getElementById('loan-offer-details')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>View offer</Button>
+            <Button variant="secondary" onClick={() => { window.location.href = `/app/loans?start=apply&amountCents=${d.application.amountCents}`; }}>Get XTRA-CASH</Button>
+          </div>
+        </div>
+      </Modal>
       <PageHeader
         title={isOffice ? "Loan progress and intervention" : reviewer ? "Loan request" : "Your loan application"}
         subtitle={`${formatZAR(d.application.amountCents)} · ${d.application.termMonths} months · ${d.application.purpose}`}
@@ -276,7 +297,7 @@ export function PersonalSettlementView({
           </Card>
         )}
       {ag && (
-        <Card className="space-y-4">
+        <Card id="loan-offer-details" className="space-y-4">
           <h2 className="text-xl font-bold">Loan terms</h2>
           <dl className="grid grid-cols-2 gap-3 text-sm">
             <div><dt className="text-muted">Loan amount</dt><dd className="font-bold">{formatZAR(ag.terms.principalCents)}</dd></div>

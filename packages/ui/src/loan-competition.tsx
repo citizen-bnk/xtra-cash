@@ -5,6 +5,7 @@ import { formatZAR, type LoanOffer } from "@xtra/shared";
 import { RecordActions } from "./record-actions";
 import { useApi, useAuth } from "./api";
 import { Alert, Button, Card, Field, Input, Select, Modal, Textarea } from "./components";
+import { CelebrationEffects } from "./celebration-effects";
 
 export function CompetitionRelease({
   applicationId,
@@ -244,9 +245,18 @@ export function CandidateOffers({ applicationId, onSelected, autoRefresh = false
   const offers = useApi((c) => c.request<CandidateOffer[]>('GET', `/loan-operations/competitions/${applicationId}/offers`), [applicationId]);
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [reviewId, setReviewId] = useState<string | null>(null);
+  const [newOffer, setNewOffer] = useState<CandidateOffer | null>(null);
   const [decision, setDecision] = useState<{offer: CandidateOffer; action: 'select' | 'decline'} | null>(null);
   const [conversation, setConversation] = useState<CandidateOffer | null>(null);
   const reviewing = offers.data?.find(offer => offer.id === reviewId);
+  useEffect(() => {
+    const firstOffer = offers.data?.[0];
+    if (!firstOffer || typeof window === 'undefined') return;
+    const key = `xc-offer-announced-${applicationId}`;
+    if (window.sessionStorage.getItem(key)) return;
+    window.sessionStorage.setItem(key, '1');
+    setNewOffer(firstOffer);
+  }, [applicationId, offers.data]);
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = window.setInterval(() => { if (!document.hidden && navigator.onLine) void offers.reload(); }, 15000);
@@ -297,6 +307,17 @@ export function CandidateOffers({ applicationId, onSelected, autoRefresh = false
           <div><dt>Monthly service fee</dt><dd>{formatZAR(reviewing.monthlyServiceFeeCents)}</dd></div>
         </dl>{reviewing.selectionIssue && <Alert tone="amber">{reviewing.selectionIssue}</Alert>}{actions(reviewing)}
       </div> : <Alert tone="amber">This offer is no longer available. Close this window to see current offers.</Alert>}
+    </Modal>
+    <Modal open={!!newOffer} title="Congratulations!" onClose={() => setNewOffer(null)}>
+      {newOffer && <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#32144e] via-[#6816a8] to-[#c018a8] p-5 pt-20 text-white">
+        <CelebrationEffects success chime />
+        <p className="text-center text-xl font-extrabold">You have an offer from XTRA-CASH for {formatZAR(newOffer.amountCents)}.</p>
+        <p className="mt-2 text-center text-sm text-white/85">Offered by {newOffer.lenderName}. Review the repayment details before accepting.</p>
+        <div className="mt-5 grid gap-2 sm:grid-cols-2">
+          <Button onClick={() => { setNewOffer(null); setReviewId(newOffer.id); }}>Review offer</Button>
+          <Button variant="secondary" onClick={() => { window.location.href = `/app/loans?start=apply&amountCents=${newOffer.amountCents}`; }}>Get XTRA-CASH</Button>
+        </div>
+      </div>}
     </Modal>
     <Modal open={!!decision} title={decision?.action === 'select' ? 'Accept this offer?' : 'Decline this offer?'} onClose={() => { if (!busy) setDecision(null); }}>
       {decision && <div className="space-y-4"><p className="font-bold">{decision.offer.lenderName} · {formatZAR(decision.offer.monthlyInstallmentCents)} / month</p><p className="text-sm">{decision.offer.termMonths} months · {formatZAR(decision.offer.totalRepayableCents)} total repayment</p>
