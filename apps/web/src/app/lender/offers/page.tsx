@@ -13,6 +13,7 @@ const blank: OfferInput = {
   description: '',
   monthlyInterestRateBps: 300,
   termMonths: 3,
+  repaymentDays: null,
   initiationFeeCents: 5_000,
   monthlyServiceFeeCents: 2_500,
   minAmountCents: 10_000,
@@ -71,12 +72,12 @@ export default function OffersPage() {
         <div className="overflow-hidden rounded-2xl border border-line bg-white">
           {offers.data.map((o) => (
             <div key={o.id} className="border-b border-line last:border-0">
-              <RecordLine title={o.name} description={`${o.productType === 'PERSONAL' ? 'Personal loan' : 'BNPL'} · ${o.termMonths} months · ${bpsToPercent(o.monthlyInterestRateBps)} / month`} value={`${formatZAR(o.minAmountCents, { decimals: false })}–${formatZAR(o.maxAmountPerUserCents, { decimals: false })}`} status={o.suspended ? 'SUSPENDED' : o.active ? 'ACTIVE' : 'PAUSED'} actions={<RecordActions label={`Actions for ${o.name}`} actions={[{ label: 'Edit offer', onSelect: () => { setDraft(null); setEditing(o); } }, { label: o.suspended ? 'Resume offer' : o.active ? 'Pause offer' : 'Activate offer', disabled: toggle.loading || suspend.loading, onSelect: () => toggle.run(o) }, ...(o.suspended ? [] : [{ label: 'Suspend offer', disabled: toggle.loading || suspend.loading, onSelect: () => suspend.run(o) }])]} />} />
+              <RecordLine title={o.name} description={`${o.productType === 'PERSONAL' ? 'Personal loan' : 'BNPL'} · ${o.repaymentDays ? `single payment in ${o.repaymentDays} day${o.repaymentDays === 1 ? '' : 's'}` : `${o.termMonths} months`} · ${bpsToPercent(o.monthlyInterestRateBps)} / month`} value={`${formatZAR(o.minAmountCents, { decimals: false })}–${formatZAR(o.maxAmountPerUserCents, { decimals: false })}`} status={o.suspended ? 'SUSPENDED' : o.active ? 'ACTIVE' : 'PAUSED'} actions={<RecordActions label={`Actions for ${o.name}`} actions={[{ label: 'Edit offer', onSelect: () => { setDraft(null); setEditing(o); } }, { label: o.suspended ? 'Resume offer' : o.active ? 'Pause offer' : 'Activate offer', disabled: toggle.loading || suspend.loading, onSelect: () => toggle.run(o) }, ...(o.suspended ? [] : [{ label: 'Suspend offer', disabled: toggle.loading || suspend.loading, onSelect: () => suspend.run(o) }])]} />} />
               <details className="px-4 pb-3 text-sm text-ink">
                 <summary className="cursor-pointer font-semibold text-brand-purple">Eligibility & pricing</summary>
                 <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
                   <Kv k="Initiation fee" v={formatZAR(o.initiationFeeCents)} />
-                  <Kv k="Service fee" v={`${formatZAR(o.monthlyServiceFeeCents)} / month`} />
+                  <Kv k={o.repaymentDays ? 'Service fee (once)' : 'Service fee'} v={o.repaymentDays ? formatZAR(o.monthlyServiceFeeCents) : `${formatZAR(o.monthlyServiceFeeCents)} / month`} />
                   <Kv k="Minimum income" v={formatZAR(o.minMonthlyIncomeCents, { decimals: false })} />
                   <Kv k="Welcome offer" v={o.welcomeOnly ? 'First loan only' : 'Standard'} />
                   <Kv k="Income multiple" v={o.incomeMultiple ? `${o.incomeMultiple} × offer limit` : 'Minimum income'} />
@@ -171,9 +172,10 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
           <Field label="Interest % per month" hint={caps.data ? `Max ${bpsToPercent(caps.data.maxRateBps)}` : undefined}>
             <Input type="number" step="0.01" min={0} value={f.monthlyInterestRateBps / 100} onChange={(e) => setF({ ...f, monthlyInterestRateBps: Math.round(Number(e.target.value) * 100) })} />
           </Field>
-          <Field label="Term (months)"><Input type="number" min={1} max={24} value={f.termMonths} onChange={num('termMonths')} /></Field>
+          {f.productType === 'PERSONAL' ? <Field label="Repayment schedule"><select className="h-10 w-full rounded-xl border border-line px-3 text-sm" value={f.repaymentDays ?? ''} onChange={e => setF({ ...f, repaymentDays: e.target.value ? Number(e.target.value) as 1 | 7 | 30 : null, termMonths: e.target.value ? 1 : Math.max(1, f.termMonths || 3) })}><option value="">Monthly · choose term below</option><option value="1">One payment · tomorrow</option><option value="7">One payment · next week</option><option value="30">One payment · next month</option></select></Field> : <Field label="Term (months)"><Input type="number" min={1} max={24} value={f.termMonths} onChange={num('termMonths')} /></Field>}
+          {f.productType === 'PERSONAL' && !f.repaymentDays && <Field label="Term (months)"><Input type="number" min={1} max={24} value={f.termMonths} onChange={num('termMonths')} /></Field>}
           <Field label="Initiation fee"><MoneyInput cents={f.initiationFeeCents} onCents={(c) => setF({ ...f, initiationFeeCents: c ?? 0 })} /></Field>
-          <Field label="Monthly service fee" hint={caps.data ? `Max ${formatZAR(caps.data.maxMonthlyServiceFeeCents)}` : undefined}>
+          <Field label={f.repaymentDays ? 'Service fee (once)' : 'Monthly service fee'} hint={caps.data ? `Max ${formatZAR(caps.data.maxMonthlyServiceFeeCents)}` : undefined}>
             <MoneyInput cents={f.monthlyServiceFeeCents} onCents={(c) => setF({ ...f, monthlyServiceFeeCents: c ?? 0 })} />
           </Field>
           <Field label="Min amount"><MoneyInput cents={f.minAmountCents} onCents={(c) => setF({ ...f, minAmountCents: c ?? 0 })} /></Field>
@@ -181,7 +183,7 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
         </div>
         {example && (
           <div className="rounded-xl bg-surface px-3 py-2 text-sm">
-            Example: {formatZAR(example.principalCents)} → {f.termMonths} × {formatZAR(example.monthlyInstallmentCents)}, total {formatZAR(example.totalRepayableCents)} (cost of credit {formatZAR(example.costOfCreditCents)})
+            Example: {formatZAR(example.principalCents)} → {f.repaymentDays ? `one payment in ${f.repaymentDays} day${f.repaymentDays === 1 ? '' : 's'}` : `${f.termMonths} monthly payments`} · {formatZAR(example.monthlyInstallmentCents)}{f.repaymentDays ? ' due' : ' / month'}, total {formatZAR(example.totalRepayableCents)} (cost of credit {formatZAR(example.costOfCreditCents)})
           </div>
         )}
         <div className="text-xs font-bold uppercase tracking-wide text-muted">Who you lend to</div>

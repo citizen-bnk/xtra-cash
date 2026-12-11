@@ -92,6 +92,7 @@ export type OfferInput = OfferCriteria & {
   active?: boolean;
   monthlyInterestRateBps: number;
   termMonths: number;
+  repaymentDays?: number | null;
   initiationFeeCents: number;
   monthlyServiceFeeCents: number;
   minAmountCents: number;

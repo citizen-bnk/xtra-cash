@@ -19,6 +19,7 @@ export async function createApplicationOffer(
     locationTarget: template.locationTarget,
     monthlyInterestRateBps: template.monthlyInterestRateBps,
     termMonths: application.termMonths,
+    repaymentDays: application.repaymentDays,
     initiationFeeCents: template.initiationFeeCents,
     monthlyServiceFeeCents: template.monthlyServiceFeeCents,
     minAmountCents: application.amountCents,

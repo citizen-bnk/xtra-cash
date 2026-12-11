@@ -419,6 +419,7 @@ export class LenderService {
       throw new BadRequestException('Minimum amount must not exceed the maximum per consumer');
     }
     if (dto.minAge !== undefined && dto.maxAge !== undefined && dto.minAge > dto.maxAge) throw new BadRequestException('minAge must be ≤ maxAge');
+    if (dto.repaymentDays && dto.productType === 'BNPL') throw new BadRequestException('Short-term repayment dates are available for personal-loan offers only.');
   }
 
   listOffers(lenderId: string) {

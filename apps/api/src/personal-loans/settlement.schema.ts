@@ -40,6 +40,7 @@ export const agreements = pgTable("personal_agreements", {
       offerId: string;
       principalCents: number;
       termMonths: number;
+      repaymentDays?: number | null;
       monthlyInterestRateBps: number;
       initiationFeeCents: number;
       monthlyServiceFeeCents: number;

@@ -82,7 +82,7 @@ export function PersonalSettlementView({
     [password, setPassword] = useState(""),
     [ack, setAck] = useState(false),
     [message, setMessage] = useState("");
-  const [editOpen, setEditOpen] = useState(false), [editAmount, setEditAmount] = useState(''), [editTerm, setEditTerm] = useState(''), [editPurpose, setEditPurpose] = useState('Other'), [editIncome, setEditIncome] = useState(''), [editExpenses, setEditExpenses] = useState('');
+  const [editOpen, setEditOpen] = useState(false), [editAmount, setEditAmount] = useState(''), [editTerm, setEditTerm] = useState(''), [editDays, setEditDays] = useState(''), [editPurpose, setEditPurpose] = useState('Other'), [editIncome, setEditIncome] = useState(''), [editExpenses, setEditExpenses] = useState('');
   const [documentType, setDocumentType] = useState('BANK_STATEMENT'), [documentBusy, setDocumentBusy] = useState(false), [documentError, setDocumentError] = useState(''), [documentConsent, setDocumentConsent] = useState(false), [selectedDocument, setSelectedDocument] = useState<File | null>(null);
   async function act(action: string, body: unknown = {}) {
     setBusy(true);
@@ -109,7 +109,7 @@ export function PersonalSettlementView({
   async function saveAmendment() {
     setBusy(true); setError('');
     try {
-      await client.request('PUT', `/personal-loans/applications/${applicationId}`, { amountCents: Math.round(Number(editAmount) * 100), termMonths: Number(editTerm), purpose: editPurpose, ...(isOffice ? { monthlyIncomeCents: Math.round(Number(editIncome) * 100), monthlyExpensesCents: Math.round(Number(editExpenses) * 100) } : {}) });
+      await client.request('PUT', `/personal-loans/applications/${applicationId}`, { amountCents: Math.round(Number(editAmount) * 100), termMonths: Number(editTerm), repaymentDays: editDays ? Number(editDays) : null, purpose: editPurpose, ...(isOffice ? { monthlyIncomeCents: Math.round(Number(editIncome) * 100), monthlyExpensesCents: Math.round(Number(editExpenses) * 100) } : {}) });
       setEditOpen(false); data.reload();
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not save these changes'); }
     finally { setBusy(false); }
@@ -197,7 +197,7 @@ export function PersonalSettlementView({
           { label: 'Loan messages', onSelect: () => setPanel('messages') },
           { label: 'Refresh application', onSelect: data.reload },
           ...(isOffice ? [{ label: intervening ? 'Exit lender controls' : 'Open lender controls', onSelect: () => setIntervening(!intervening) }] : []),
-          ...(isOffice && reviewStates.includes(d.application.status) ? [{ label: 'Amend application', onSelect: () => { setEditAmount((d.application.amountCents / 100).toFixed(2)); setEditTerm(String(d.application.termMonths)); setEditPurpose(d.application.purpose); setEditIncome((d.application.monthlyIncomeCents / 100).toFixed(2)); setEditExpenses((d.application.monthlyExpensesCents / 100).toFixed(2)); setEditOpen(true); } }] : []),
+          ...(isOffice && reviewStates.includes(d.application.status) ? [{ label: 'Amend application', onSelect: () => { setEditAmount((d.application.amountCents / 100).toFixed(2)); setEditTerm(String(d.application.termMonths)); setEditDays(d.application.repaymentDays ? String(d.application.repaymentDays) : ''); setEditPurpose(d.application.purpose); setEditIncome((d.application.monthlyIncomeCents / 100).toFixed(2)); setEditExpenses((d.application.monthlyExpensesCents / 100).toFixed(2)); setEditOpen(true); } }] : []),
           ...(d.humanReviewPending && canReview ? [{ label: 'Resolve human review', onSelect: () => setHumanReviewOpen(true) }] : []),
           ...(canReview ? [
             { label: 'Request more information', onSelect: () => { setQuickAction('INFO'); setDecisionNote(''); } },
@@ -220,7 +220,7 @@ export function PersonalSettlementView({
       {reviewer && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-3 text-sm"><strong>{formatZAR(d.application.amountCents)}</strong><span>· {d.application.termMonths} months</span><span className="truncate">· {d.application.purpose}</span></div>}
       <Modal open={!reviewer && panel === 'details'} title="Application submission" onClose={() => setPanel(null)}>
       <Card className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold">Application details</h2>{reviewStates.includes(d.application.status) && !reviewer && <Button variant="secondary" onClick={() => { setEditAmount((d.application.amountCents / 100).toFixed(2)); setEditTerm(String(d.application.termMonths)); setEditPurpose(d.application.purpose); setEditIncome((d.application.monthlyIncomeCents / 100).toFixed(2)); setEditExpenses((d.application.monthlyExpensesCents / 100).toFixed(2)); setEditOpen(true); }}>Edit application</Button>}</div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold">Application details</h2>{reviewStates.includes(d.application.status) && !reviewer && <Button variant="secondary" onClick={() => { setEditAmount((d.application.amountCents / 100).toFixed(2)); setEditTerm(String(d.application.termMonths)); setEditDays(d.application.repaymentDays ? String(d.application.repaymentDays) : ''); setEditPurpose(d.application.purpose); setEditIncome((d.application.monthlyIncomeCents / 100).toFixed(2)); setEditExpenses((d.application.monthlyExpensesCents / 100).toFixed(2)); setEditOpen(true); }}>Edit application</Button>}</div>
         {reviewer ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm"><strong>{formatZAR(d.application.amountCents)}</strong><span>{d.application.termMonths} months</span><span className="min-w-0 truncate text-muted">{d.application.purpose}</span><span className="ml-auto text-xs text-muted">{formatZAR(d.application.monthlyIncomeCents - d.application.monthlyExpensesCents)} disposable / month</span></div> : <dl className="grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-muted">Requested amount</dt><dd className="font-semibold">{formatZAR(d.application.amountCents)}</dd></div><div><dt className="text-muted">Repayment term</dt><dd className="font-semibold">{d.application.termMonths} months</dd></div><div><dt className="text-muted">Purpose</dt><dd className="font-semibold">{d.application.purpose}</dd></div><div><dt className="text-muted">Submitted</dt><dd className="font-semibold">{new Date(d.application.createdAt).toLocaleString('en-ZA')}</dd></div><div><dt className="text-muted">Monthly income used</dt><dd className="font-semibold">{formatZAR(d.application.monthlyIncomeCents)}</dd></div><div><dt className="text-muted">Monthly expenses used</dt><dd className="font-semibold">{formatZAR(d.application.monthlyExpensesCents)}</dd></div><div><dt className="text-muted">Application reference</dt><dd className="break-all font-mono text-xs">{d.application.id}</dd></div></dl>}
       </Card>
       </Modal>
@@ -267,7 +267,7 @@ export function PersonalSettlementView({
         <div className="space-y-4"><p className="text-sm text-muted">Add a clear note. The applicant and lender will see the recorded update in the application timeline.</p>{quickAction === 'HOLD' && <Alert tone="blue">This records the application as under review with your note. A separate paused status is not configured.</Alert>}<Field label={quickAction === 'INFO' ? 'What should the applicant provide?' : quickAction === 'HOLD' ? 'Review note' : 'Reason for declining'}><Textarea value={decisionNote} maxLength={500} onChange={e => setDecisionNote(e.target.value)} /></Field><div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setQuickAction(null)}>Cancel</Button><Button disabled={decisionNote.trim().length < 3} loading={busy} onClick={async () => { const action = quickAction; if (!action) return; const ok = action === 'INFO' ? await act('information', { message: decisionNote.trim() }) : await act('review', { action: action === 'DECLINE' ? 'DECLINE' : 'REVIEW', notes: decisionNote.trim() }); if (ok) { setQuickAction(null); setDecisionNote(''); setDecisionOpen(false); } }}>{quickAction === 'INFO' ? 'Send request' : quickAction === 'HOLD' ? 'Keep under review' : 'Confirm decline'}</Button></div></div>
       </Modal>
       <Modal open={editOpen} title={isOffice ? 'Amend loan application' : 'Edit loan application'} onClose={() => setEditOpen(false)}>
-        <div className="space-y-4"><Alert tone={isOffice ? 'amber' : 'blue'}>{isOffice ? 'Admin amendments are recorded in the application history. Financial profile edits are saved to the applicant’s profile and used by future applications.' : 'You can update the requested amount, term and purpose while the lender is reviewing your request.'}</Alert><Field label="Requested amount (ZAR)"><Input type="number" min="500" max="100000" step="50" value={editAmount} onChange={e=>setEditAmount(e.target.value)} /></Field><Field label="Repayment term (months)"><Select value={editTerm} onChange={e=>setEditTerm(e.target.value)}>{Array.from({length:24},(_,i)=><option key={i+1} value={i+1}>{i+1} months</option>)}</Select></Field><Field label="Purpose"><Select value={editPurpose} onChange={e=>setEditPurpose(e.target.value)}>{['Home & repairs','Education','Medical','Transport','Debt consolidation','Other'].map(x=><option key={x}>{x}</option>)}</Select></Field>{isOffice && <><Field label="Applicant monthly income (ZAR)"><Input type="number" min="1" step="50" value={editIncome} onChange={e=>setEditIncome(e.target.value)} /></Field><Field label="Applicant monthly expenses (ZAR)"><Input type="number" min="0" step="50" value={editExpenses} onChange={e=>setEditExpenses(e.target.value)} /></Field></>}<div className="flex justify-end gap-2"><Button variant="secondary" onClick={()=>setEditOpen(false)}>Cancel</Button><Button loading={busy} disabled={!Number.isFinite(Number(editAmount)) || Number(editAmount)<500 || Number(editAmount)>100000 || (isOffice && (!Number.isFinite(Number(editIncome)) || Number(editIncome)<=0 || !Number.isFinite(Number(editExpenses)) || Number(editExpenses)<0))} onClick={()=>void saveAmendment()}>Save changes</Button></div></div>
+        <div className="space-y-4"><Alert tone={isOffice ? 'amber' : 'blue'}>{isOffice ? 'Admin amendments are recorded in the application history. Financial profile edits are saved to the applicant’s profile and used by future applications.' : 'You can update the requested amount, repayment date and purpose while the lender is reviewing your request.'}</Alert><Field label="Requested amount (ZAR)"><Input type="number" min="100" max="100000" step="50" value={editAmount} onChange={e=>setEditAmount(e.target.value)} /></Field><Field label="Repayment schedule"><Select value={editDays} onChange={e=>setEditDays(e.target.value)}><option value="">Monthly schedule</option><option value="1">One payment · Tomorrow</option><option value="7">One payment · Next Week</option><option value="30">One payment · Next Month</option></Select></Field>{!editDays && <Field label="Repayment term (months)"><Select value={editTerm} onChange={e=>setEditTerm(e.target.value)}>{Array.from({length:24},(_,i)=><option key={i+1} value={i+1}>{i+1} months</option>)}</Select></Field>}<Field label="Purpose"><Select value={editPurpose} onChange={e=>setEditPurpose(e.target.value)}>{['Home & repairs','Education','Medical','Transport','Debt consolidation','Other'].map(x=><option key={x}>{x}</option>)}</Select></Field>{isOffice && <><Field label="Applicant monthly income (ZAR)"><Input type="number" min="1" step="50" value={editIncome} onChange={e=>setEditIncome(e.target.value)} /></Field><Field label="Applicant monthly expenses (ZAR)"><Input type="number" min="0" step="50" value={editExpenses} onChange={e=>setEditExpenses(e.target.value)} /></Field></>}<div className="flex justify-end gap-2"><Button variant="secondary" onClick={()=>setEditOpen(false)}>Cancel</Button><Button loading={busy} disabled={!Number.isFinite(Number(editAmount)) || Number(editAmount)<100 || Number(editAmount)>100000 || (isOffice && (!Number.isFinite(Number(editIncome)) || Number(editIncome)<=0 || !Number.isFinite(Number(editExpenses)) || Number(editExpenses)<0))} onClick={()=>void saveAmendment()}>Save changes</Button></div></div>
       </Modal>
       {d.humanReviewPending && (
         <Alert tone="amber">
@@ -301,8 +301,8 @@ export function PersonalSettlementView({
           <h2 className="text-xl font-bold">Loan terms</h2>
           <dl className="grid grid-cols-2 gap-3 text-sm">
             <div><dt className="text-muted">Loan amount</dt><dd className="font-bold">{formatZAR(ag.terms.principalCents)}</dd></div>
-            <div><dt className="text-muted">Term</dt><dd className="font-bold">{ag.terms.termMonths} months</dd></div>
-            <div><dt className="text-muted">First instalment</dt><dd className="font-bold">{formatZAR(ag.terms.monthlyInstallmentCents)}</dd></div>
+            <div><dt className="text-muted">{ag.terms.repaymentDays ? 'Repayment date' : 'Term'}</dt><dd className="font-bold">{ag.terms.repaymentDays ? `${ag.terms.repaymentDays} days after funding` : `${ag.terms.termMonths} months`}</dd></div>
+            <div><dt className="text-muted">{ag.terms.repaymentDays ? 'Single payment' : 'First instalment'}</dt><dd className="font-bold">{formatZAR(ag.terms.monthlyInstallmentCents)}</dd></div>
             <div><dt className="text-muted">Total repayment</dt><dd className="font-bold">{formatZAR(ag.terms.totalRepayableCents)}</dd></div>
           </dl>
           <details className="text-sm"><summary className="cursor-pointer font-semibold text-brand-purple">Read terms and conditions</summary>
@@ -319,14 +319,6 @@ export function PersonalSettlementView({
                   Signing is awaiting activation.
                 </Alert>
               )}
-              <label className="flex gap-2">
-                <input
-                  type="checkbox"
-                  checked={ack}
-                  onChange={(e) => setAck(e.target.checked)}
-                />
-                I agree to these loan terms and conditions.
-              </label>
               <SignatureInput key={ag.digest} onChange={image => setSignature({ digest: ag.digest, image })} />
               <Field label="Confirm your account password">
                 <Input
@@ -336,25 +328,15 @@ export function PersonalSettlementView({
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </Field>
-              <Button
-                loading={busy}
-                disabled={
-                  !ack ||
-                  !password || !signature.image || signature.digest !== ag.digest || d.humanReviewPending ||
-                  !d.configuration.agreementsEnabled ||
-                  new Date(ag.expiresAt).getTime() <= Date.now()
-                }
-                onClick={() =>
-                  act("accept", {
-                    digest: ag.digest,
-                    acknowledged: true,
-                    password,
-                    signature: signature.image,
-                  })
-                }
-              >
-                Sign and accept
-              </Button>
+              <div className="flex min-w-0 items-center gap-2 border-t border-line pt-3">
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-[clamp(.65rem,2.8vw,.8rem)] leading-tight">
+                  <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="h-4 w-4 shrink-0 accent-brand-purple" />
+                  <span>I agree to the loan terms</span>
+                </label>
+                <Button className="shrink-0 whitespace-nowrap px-3 text-[clamp(.68rem,2.9vw,.85rem)]" loading={busy} disabled={!ack || !password || !signature.image || signature.digest !== ag.digest || d.humanReviewPending || !d.configuration.agreementsEnabled || new Date(ag.expiresAt).getTime() <= Date.now()} onClick={() => act("accept", { digest: ag.digest, acknowledged: true, password, signature: signature.image })}>
+                  Sign &amp; accept
+                </Button>
+              </div>
             </div>
           )}
           {reviewer && d.application.status === 'ACCEPTED' && <div className="space-y-3"><RecordDisbursement directOnly={!isOffice} principal={ag.terms.principalCents} reference={d.depositReference} busy={busy} onRecord={body=>act('external-payment',body)} />{isOffice&&d.configuration.enabled&&intervening&&<Button variant="secondary" loading={busy} disabled={ag.approvedBy===me?.id} onClick={()=>act('fund')}>Use integrated wallet funding</Button>}</div>}

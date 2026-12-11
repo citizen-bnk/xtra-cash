@@ -196,7 +196,7 @@ export function CompetitionRelease({
     </Card>
   );
 }
-type CandidateOffer = { lenderId: string; selectionIssue: string | null; amountCents: number; termMonths: number; id: string; rank: number; lenderName: string; offerName: string; monthlyInterestRateBps: number; initiationFeeCents: number; monthlyServiceFeeCents: number; monthlyInstallmentCents: number; totalRepayableCents: number; costOfCreditCents: number };
+type CandidateOffer = { lenderId: string; selectionIssue: string | null; amountCents: number; termMonths: number; repaymentDays?: 1 | 7 | 30 | null; id: string; rank: number; lenderName: string; offerName: string; monthlyInterestRateBps: number; initiationFeeCents: number; monthlyServiceFeeCents: number; monthlyInstallmentCents: number; totalRepayableCents: number; costOfCreditCents: number };
 
 export function OfferConversation({ applicationId, lenderId }: { applicationId: string; lenderId: string }) {
   const { client } = useAuth();
@@ -290,21 +290,21 @@ export function CandidateOffers({ applicationId, onSelected, autoRefresh = false
     {!offers.data?.length && !offers.error && <Alert tone="blue">Your request is with active accredited lenders. You will be notified when an offer is ready.</Alert>}
     {offers.data?.map(offer => <div key={offer.id} className="space-y-3 rounded-xl border border-line bg-white p-3">
       <div className="flex items-center gap-2"><button type="button" className="min-w-0 flex-1 text-left" onClick={() => setReviewId(offer.id)}>
-        <span className="block truncate text-sm font-bold">{offer.lenderName} · {formatZAR(offer.monthlyInstallmentCents)} / month</span>
-        <span className="block truncate text-xs text-muted">{offer.termMonths} months · {formatZAR(offer.totalRepayableCents)} total{offer.rank === 1 ? ' · Lowest total cost' : ''}</span>
+        <span className="block truncate text-sm font-bold">{offer.lenderName} · {formatZAR(offer.monthlyInstallmentCents)}{offer.repaymentDays ? ' once' : ' / month'}</span>
+        <span className="block truncate text-xs text-muted">{offer.repaymentDays ? `Due ${offer.repaymentDays} days after funding` : `${offer.termMonths} months`} · {formatZAR(offer.totalRepayableCents)} total{offer.rank === 1 ? ' · Lowest total cost' : ''}</span>
       </button><RecordActions label={`Actions for ${offer.lenderName} offer`} actions={[{label:'Offer details', onSelect:() => setReviewId(offer.id)}]} /></div>
       {offer.selectionIssue && <p className="text-sm text-amber-800">{offer.selectionIssue}</p>}
       {actions(offer)}
     </div>)}
     <Modal open={reviewId !== null && !decision} title="Offer details" onClose={() => setReviewId(null)}>
-      {reviewing ? <div className="space-y-4"><h3 className="font-bold">{reviewing.lenderName} · {reviewing.offerName}</h3><p className="text-sm">{formatZAR(reviewing.amountCents)} over {reviewing.termMonths} months</p>
+      {reviewing ? <div className="space-y-4"><h3 className="font-bold">{reviewing.lenderName} · {reviewing.offerName}</h3><p className="text-sm">{formatZAR(reviewing.amountCents)} · {reviewing.repaymentDays ? `one payment ${reviewing.repaymentDays} days after funding` : `${reviewing.termMonths} months`}</p>
         <dl className="grid grid-cols-2 gap-3 text-sm">
-          <div><dt>Monthly instalment</dt><dd className="font-bold">{formatZAR(reviewing.monthlyInstallmentCents)}</dd></div>
+          <div><dt>{reviewing.repaymentDays ? 'Single payment' : 'Monthly instalment'}</dt><dd className="font-bold">{formatZAR(reviewing.monthlyInstallmentCents)}</dd></div>
           <div><dt>Total repayment</dt><dd className="font-bold">{formatZAR(reviewing.totalRepayableCents)}</dd></div>
           <div><dt>Cost of credit</dt><dd>{formatZAR(reviewing.costOfCreditCents)}</dd></div>
           <div><dt>Monthly interest</dt><dd>{(reviewing.monthlyInterestRateBps / 100).toFixed(2)}%</dd></div>
           <div><dt>Initiation fee</dt><dd>{formatZAR(reviewing.initiationFeeCents)}</dd></div>
-          <div><dt>Monthly service fee</dt><dd>{formatZAR(reviewing.monthlyServiceFeeCents)}</dd></div>
+          <div><dt>{reviewing.repaymentDays ? 'Service fee (once)' : 'Monthly service fee'}</dt><dd>{formatZAR(reviewing.monthlyServiceFeeCents)}</dd></div>
         </dl>{reviewing.selectionIssue && <Alert tone="amber">{reviewing.selectionIssue}</Alert>}{actions(reviewing)}
       </div> : <Alert tone="amber">This offer is no longer available. Close this window to see current offers.</Alert>}
     </Modal>
