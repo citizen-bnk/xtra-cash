@@ -18,11 +18,17 @@ export const RequiresLiveFeature = (feature: LaunchFeature) => SetMetadata(FEATU
 const features = Object.keys(LAUNCH_FEATURES) as LaunchFeature[];
 const keyFor = (feature: LaunchFeature) => 'launch.' + feature;
 const modeSchema = z.enum(LAUNCH_MODES);
+const reasonCodeSchema = z.enum(['LAUNCH_READY', 'MAINTENANCE', 'PARTNER_DEPENDENCY', 'COMPLIANCE_REVIEW', 'NOT_LAUNCHED', 'RETIRED']);
+const reasonLabels = {
+  LAUNCH_READY: 'Ready for launch', MAINTENANCE: 'Maintenance or service issue',
+  PARTNER_DEPENDENCY: 'Waiting for a partner connection', COMPLIANCE_REVIEW: 'Compliance or policy review',
+  NOT_LAUNCHED: 'Not launched yet', RETIRED: 'Feature retired',
+} as const;
 const changeSchema = z.object({
   mode: modeSchema,
   expectedMode: modeSchema,
   expectedChangedAt: z.string().datetime().nullable(),
-  reason: z.string().trim().min(5).max(300),
+  reasonCode: reasonCodeSchema,
 }).strict();
 
 function readMode(feature: LaunchFeature, value: unknown, walletTopupsConfigured = false): LaunchMode {
@@ -88,7 +94,7 @@ export class LaunchControlsService {
       const [saved] = await tx.update(platformSettings).set({ value: input.mode, updatedAt: new Date() })
         .where(eq(platformSettings.key, key)).returning();
       await this.audit.log(actor, 'launch_feature.changed', 'launch_feature', feature, {
-        previous, mode: input.mode, reason: input.reason,
+        previous, mode: input.mode, reasonCode: input.reasonCode, reason: reasonLabels[input.reasonCode],
       }, tx);
       return { feature, mode: input.mode, changedAt: saved.updatedAt.toISOString() };
     });
@@ -121,7 +127,7 @@ export class LaunchControlsController {
   change(@CurrentUser() actor: AuthUser, @Param('feature') feature: string, @Body() body: unknown) {
     const input = changeSchema.safeParse(body);
     if (!features.includes(feature as LaunchFeature) || !input.success) {
-      throw new BadRequestException('Select a valid feature and status and enter a reason of 5–300 characters.');
+      throw new BadRequestException('Select a valid feature, status and audit reason.');
     }
     return this.controls.change(actor, feature as LaunchFeature, input.data);
   }

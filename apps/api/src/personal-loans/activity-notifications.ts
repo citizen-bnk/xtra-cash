@@ -79,6 +79,7 @@ export class ActivityNotifications {
   async process(limit = 8) {
     const config = this.configuration();
     if (!config.email && !config.push) return { processed: 0 };
+    await this.queueWalletDepositReminders();
     const leased = await this.pool.query(
       "UPDATE notification_deliveries SET status='SENDING',lease_until=now()+interval '2 minutes',attempts=attempts+1 WHERE id IN (SELECT id FROM notification_deliveries WHERE (status IN ('QUEUED','FAILED','UNAVAILABLE') OR (status='SENDING' AND lease_until<now())) AND next_attempt<=now() AND attempts<8 AND ((channel='EMAIL' AND $1 AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)) OR (channel='PUSH' AND $2)) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT $3) RETURNING id",
       [config.email, config.push, limit, process.env.NOTIFICATION_EMAIL_NOT_BEFORE || null]);
@@ -102,7 +103,7 @@ export class ActivityNotifications {
         if (row.channel === 'EMAIL') {
           if (!row.email) { status = 'UNAVAILABLE'; code = 'NO_EMAIL'; }
           else {
-            let invoice: { amount: string; reference: string; bankDetails: string } | undefined;
+            let invoice: { amount: string; reference: string; bankDetails: string; pending?: { amount: string; reference: string }[] } | undefined;
             if (typeof row.event_key === 'string' && row.event_key.startsWith('wallet-deposit-request:')) {
               const depositId = row.event_key.slice('wallet-deposit-request:'.length);
               const [deposit, config] = await Promise.all([
@@ -115,6 +116,22 @@ export class ActivityNotifications {
                 reference: deposit.rows[0].reference,
                 bankDetails: `${details}\nPayment reference: ${deposit.rows[0].reference}`,
               };
+            } else if (typeof row.event_key === 'string' && row.event_key.startsWith('wallet-deposit-reminder:')) {
+              const [deposits, configResult] = await Promise.all([
+                this.pool.query('SELECT amount_cents,reference FROM wallet_deposits WHERE user_id=$1 AND status=$2 ORDER BY created_at', [row.user_id, 'PENDING']),
+                this.pool.query('SELECT value FROM platform_settings WHERE key=$1', [WALLET_DEPOSIT_SETTINGS_KEY]),
+              ]);
+              const details = formatWalletDepositDetails(configResult.rows[0]?.value) || process.env.WALLET_DEPOSIT_BANK_DETAILS?.trim() || null;
+              if (deposits.rows.length && details) {
+                const pending = deposits.rows.map(d => ({ amount: new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(Number(d.amount_cents) / 100), reference: d.reference }));
+                const total = deposits.rows.reduce((sum, d) => sum + Number(d.amount_cents), 0);
+                invoice = {
+                  amount: new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(total / 100),
+                  reference: 'Use the reference shown beside each deposit below',
+                  bankDetails: details,
+                  pending,
+                };
+              }
             }
             const response = await fetch('https://api.resend.com/emails', { method: 'POST',
               headers: { authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'content-type': 'application/json',
@@ -153,6 +170,30 @@ export class ActivityNotifications {
         [status,code,reference,Math.min(60,2 ** row.attempts),row.id]);
     }));
     return { processed: leased.rows.length };
+  }
+  private async queueWalletDepositReminders() {
+    await this.pool.query(`
+      WITH pending AS (
+        SELECT user_id, count(*)::int AS request_count,
+          sum(amount_cents)::bigint AS total_cents, min(created_at) AS oldest
+        FROM wallet_deposits WHERE status='PENDING' GROUP BY user_id
+      ), due AS (
+        SELECT p.*, (SELECT max(n.created_at) FROM activity_notifications n
+          WHERE n.user_id=p.user_id AND n.event_key LIKE 'wallet-deposit-reminder:%') AS last_reminder
+        FROM pending p
+      )
+      INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+      SELECT user_id,
+        'wallet-deposit-reminder:' || to_char(now(),'IYYY-IW') || ':' || user_id,
+        'Wallet deposit reminder',
+        'You have ' || request_count || ' pending deposit request(s) totaling ' ||
+          to_char(total_cents::numeric/100, 'FM999G999G990D00') || ' ZAR. Use the reference beside each request in your wallet.',
+        '/app/wallet','View deposit invoices','Applicant'
+      FROM due
+      WHERE oldest <= now() - interval '3 days'
+        AND (last_reminder IS NULL OR last_reminder <= now() - interval '7 days')
+      ON CONFLICT(user_id,event_key) DO NOTHING
+    `);
   }
 }
 @Injectable()

@@ -98,7 +98,8 @@ export class AccountWalletService {
   }
   async requestDeposit(actor: AuthUser, body: unknown) {
     const input = parse(z.object({ amountCents: z.number().int().min(100).max(10000000),
-      clientKey: z.string().min(8).max(100) }).strict(), body);
+      clientKey: z.string().min(8).max(100), termsAccepted: z.literal(true),
+      termsVersion: z.literal('1.0-2026-12-11') }).strict(), body);
     const bankDetails = await this.depositBankDetails();
     if (!bankDetails) throw new BadRequestException('XTRA-CASH is setting up its deposit account. Please try again later.');
     const result = await this.db.transaction(async tx => {
@@ -114,6 +115,9 @@ export class AccountWalletService {
       if (!reference && profile.identity_encrypted) { try { reference = decryptIdentity(profile.identity_encrypted).trim(); } catch { reference = ''; } }
       reference ||= profile.email?.trim() || profile.wallet_account_number;
       const id = randomUUID();
+      await this.audit.log(actor, 'policy.accepted', 'policy', 'wallet-funding-terms', {
+        version: input.termsVersion, accepted: input.termsAccepted, depositRequestId: id,
+      }, tx);
       const result = await tx.execute(sql`INSERT INTO wallet_deposits(id,user_id,amount_cents,client_key,reference)
         VALUES(${id},${actor.id},${input.amountCents},${input.clientKey},${reference})
         ON CONFLICT(user_id,client_key) DO UPDATE SET client_key=excluded.client_key

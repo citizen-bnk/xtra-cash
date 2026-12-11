@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { Alert, Button, Modal, useApi, useAuth } from '@xtra/ui';
 
 export function GoogleAccess({ signup = false, next }: { signup?: boolean; next: string | null }) {
@@ -35,7 +36,7 @@ export function GoogleAccess({ signup = false, next }: { signup?: boolean; next:
     {error && !confirm && <Alert tone="red">{error}</Alert>}
     <Modal open={confirm} title="Create your personal account" onClose={() => { if (!busy) setConfirm(false); }}>
       <div className="space-y-4">
-        <p className="text-sm text-ink">By continuing, you agree to the XTRA-CASH Terms &amp; Conditions and Privacy Policy. You can complete identity verification after signing up.</p>
+        <p className="text-sm text-ink">By continuing, you agree to the XTRA-CASH <Link href="/terms" target="_blank" className="font-bold text-brand-purple underline">Terms &amp; Conditions</Link> and <Link href="/privacy" target="_blank" className="font-bold text-brand-purple underline">Privacy Policy</Link>. You can complete identity verification after signing up.</p>
         {error && <Alert tone="red">{error}</Alert>}
         <Button loading={busy} onClick={start}>Agree and continue with Google</Button>
       </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import Link from 'next/link';
 import { formatZAR } from '@xtra/shared';
 import { useApi, useAuth } from './api';
 import { Alert, Button, Card, Field, Input, MoneyInput, Select, StatusBadge } from './components';
@@ -26,6 +27,7 @@ export function WalletTopUp() {
   const banks = useApi(c => c.request<BankOption[]>('GET', '/wallet/banks'));
   const [amount, setAmount] = useState<number | null>(null);
   const [addTenPercent, setAddTenPercent] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const [method, setMethod] = useState<Method>('EFT');
   const [busy, setBusy] = useState(false);
@@ -59,7 +61,7 @@ export function WalletTopUp() {
     setBusy(true); setError('');
     try {
       key.current ||= crypto.randomUUID();
-      const created = await client.request<Deposit>('POST', '/me/wallet/deposits', { amountCents: dueCents, clientKey: key.current });
+      const created = await client.request<Deposit>('POST', '/me/wallet/deposits', { amountCents: dueCents, clientKey: key.current, termsAccepted: true, termsVersion: '1.0-2026-12-11' });
       setDeposit(created);
       await data.reload();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not create your deposit request.'); }
@@ -114,6 +116,10 @@ export function WalletTopUp() {
           <div className="flex justify-between border-t border-line pt-2 text-sm"><span>Pending total, including this</span><strong>{formatZAR(pendingCents + dueCents)}</strong></div>
         </>}
       </Card>
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-ink">
+        <input type="checkbox" checked={termsAccepted} onChange={event => setTermsAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-violet-700" />
+        <span>I’ve read and agree to the <Link href="/terms#section-3" target="_blank" className="font-bold text-violet-800 underline">wallet funding terms</Link>.</span>
+      </label>
       <div className="grid grid-cols-3 gap-1 rounded-xl bg-brand-soft/60 p-1 sm:grid-cols-5">
         {(['EFT', 'CARD', 'BANK', 'DEBIT_CHECK', 'PAYSHAP'] as Method[]).map(item => <button type="button" key={item} onClick={() => { setMethod(item); setError(''); }} className={`rounded-lg px-2 py-2 text-xs font-semibold ${method === item ? 'bg-white text-brand-dark shadow-sm' : 'text-muted'}`}>{methodLabels[item]}</button>)}
       </div>
@@ -128,7 +134,7 @@ export function WalletTopUp() {
           <p className="text-sm font-semibold">Pay by EFT</p>
           <div className="rounded-xl bg-brand-soft/50 p-3 text-sm"><div className="flex justify-between"><span>Amount to deposit</span><strong>{formatZAR(dueCents)}</strong></div><p className="mt-2 text-xs text-muted">Your payment reference · {data.data?.referenceSource || 'Account reference'}</p><strong className="font-mono">{data.data?.depositReference || 'Create a request to generate reference'}</strong></div>
           {data.data?.bankDetails ? <p className="whitespace-pre-wrap text-sm">{data.data.bankDetails}</p> : <p className="text-sm text-muted">Deposit account details are being set up.</p>}
-          <Button className="w-full" loading={busy} disabled={!data.data?.bankDetails} onClick={() => void requestEft()}>Create EFT request · {formatZAR(dueCents)}</Button>
+          <Button className="w-full" loading={busy} disabled={!termsAccepted || !data.data?.bankDetails} onClick={() => void requestEft()}>Create EFT request · {formatZAR(dueCents)}</Button>
           <p className="text-xs text-muted">Previous pending requests stay separate above; each is reconciled individually.</p>
         </>}
       </Card>}
