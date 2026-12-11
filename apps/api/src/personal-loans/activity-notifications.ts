@@ -38,14 +38,18 @@ export class ActivityNotifications {
       vapidPublicKey: process.env.VAPID_PUBLIC_KEY || null };
   }
   async inbox(userId: string) {
-    const { rows } = await this.pool.query('SELECT * FROM activity_notifications WHERE user_id=$1 AND path NOT LIKE $2 ORDER BY created_at DESC LIMIT 100', [userId, '/lender-invite/%']);
+    const { rows } = await this.pool.query('SELECT * FROM activity_notifications WHERE user_id=$1 AND path NOT LIKE $2 ORDER BY created_at DESC', [userId, '/lender-invite/%']);
     return rows.map(n => ({ key: 'activity:' + n.id, applicationId: n.application_id ?? 'wallet',
       title: n.title, description: n.body, cta: n.cta, owner: n.owner, read: !!n.read_at,
-      kind: 'ACTIVITY', path: n.path, url: notificationUrl(n.path) }));
+      kind: 'ACTIVITY', path: n.path, url: notificationUrl(n.path), createdAt: new Date(n.created_at).toISOString() }));
   }
   async read(userId: string, key: string) {
     const result = await this.pool.query('UPDATE activity_notifications SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND user_id=$2 RETURNING id', [key.replace(/^activity:/, ''), userId]);
     return { ok: !!result.rows.length };
+  }
+  async markAllRead(userId: string) {
+    await this.pool.query('UPDATE activity_notifications SET read_at=COALESCE(read_at,now()) WHERE user_id=$1 AND read_at IS NULL AND path NOT LIKE $2', [userId, '/lender-invite/%']);
+    return { ok: true };
   }
   async device(userId: string, body: unknown) {
     if (!this.configuration().push) throw new BadRequestException('Device notifications await activation.');

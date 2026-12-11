@@ -217,7 +217,7 @@ export class RestaurantService {
   }
 
   async notifications(userId: string) {
-    const result = await this.pool.query(`SELECT n.id,n.kind,n.created_at,n.read_at,b.share_token,b.merchant_name,b.bill_reference FROM restaurant_bill_notifications n JOIN restaurant_bills b ON b.id=n.bill_id WHERE n.user_id=$1 ORDER BY n.created_at DESC LIMIT 50`, [userId]);
+    const result = await this.pool.query(`SELECT n.id,n.kind,n.created_at,n.read_at,b.share_token,b.merchant_name,b.bill_reference FROM restaurant_bill_notifications n JOIN restaurant_bills b ON b.id=n.bill_id WHERE n.user_id=$1 ORDER BY n.created_at DESC`, [userId]);
     return result.rows;
   }
 
@@ -226,6 +226,11 @@ export class RestaurantService {
     const result = await this.pool.query('UPDATE restaurant_bill_notifications SET read_at=coalesce(read_at,now()) WHERE id=$1 AND user_id=$2 RETURNING id', [notificationId, userId]);
     if (!result.rows.length) throw new NotFoundException();
     return { read: true };
+  }
+
+  async readAllNotifications(userId: string) {
+    await this.pool.query('UPDATE restaurant_bill_notifications SET read_at=COALESCE(read_at,now()) WHERE user_id=$1 AND read_at IS NULL', [userId]);
+    return { ok: true };
   }
 
   async receiptOriginal(userId: string, receiptId: string) {

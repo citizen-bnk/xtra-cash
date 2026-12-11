@@ -50,7 +50,7 @@ export class AccountWalletService {
     return { ok: true };
   }
   async wallet(actor: AuthUser) {
-    const result = await this.db.execute<{ wallet_balance_cents: number }>(sql`SELECT wallet_balance_cents FROM users WHERE id=${actor.id} AND status='ACTIVE'`);
+    const result = await this.db.execute<{ wallet_balance_cents: number; phone: string | null; email: string | null; identity_type: string | null; identity_encrypted: string | null; wallet_account_number: string }>(sql`SELECT wallet_balance_cents,phone,email,identity_type,identity_encrypted,wallet_account_number FROM users WHERE id=${actor.id} AND status='ACTIVE'`);
     if (!result.rows[0]) throw new NotFoundException();
     const deposits = await this.db.execute(sql`SELECT id,amount_cents,reference,status,note,created_at,decided_at FROM wallet_deposits
       WHERE user_id=${actor.id} ORDER BY created_at DESC LIMIT 30`);
@@ -58,8 +58,16 @@ export class AccountWalletService {
       FROM wallet_deposits WHERE user_id=${actor.id} AND status='PENDING'`);
     const walletCents = result.rows[0].wallet_balance_cents;
     const pendingCents = Number(pending.rows[0]?.pending_cents ?? 0);
+    const profile = result.rows[0];
+    let depositReference = profile.phone?.trim() || '';
+    let referenceSource = 'Mobile number';
+    if (!depositReference && profile.identity_encrypted) {
+      try { depositReference = decryptIdentity(profile.identity_encrypted).trim(); referenceSource = profile.identity_type === 'PASSPORT' ? 'Passport number' : 'ID number'; }
+      catch { depositReference = ''; }
+    }
+    if (!depositReference) { depositReference = profile.email?.trim() || profile.wallet_account_number; referenceSource = profile.email?.trim() ? 'Email address' : 'Wallet number'; }
     return { walletCents, availableBalanceCents: walletCents, pendingCents, walletBalanceCents: walletCents + pendingCents,
-      bankDetails: await this.depositBankDetails(), deposits: deposits.rows };
+      bankDetails: await this.depositBankDetails(), depositReference, referenceSource, deposits: deposits.rows };
   }
   async depositBankDetails() {
     const [row] = await this.db.select({ value: platformSettings.value }).from(platformSettings)
@@ -99,7 +107,13 @@ export class AccountWalletService {
         if (existing.rows[0].amount_cents !== input.amountCents) throw new ConflictException('This request has a different amount. Start a new deposit.');
         return existing.rows[0];
       }
-      const id = randomUUID(), reference = 'XCW' + randomUUID().replace(/-/g,'').slice(0,12).toUpperCase();
+      const owner = await tx.execute<{ phone: string | null; email: string | null; identity_type: string | null; identity_encrypted: string | null; wallet_account_number: string }>(sql`SELECT phone,email,identity_type,identity_encrypted,wallet_account_number FROM users WHERE id=${actor.id} AND status='ACTIVE'`);
+      const profile = owner.rows[0];
+      if (!profile) throw new NotFoundException();
+      let reference = profile.phone?.trim() || '';
+      if (!reference && profile.identity_encrypted) { try { reference = decryptIdentity(profile.identity_encrypted).trim(); } catch { reference = ''; } }
+      reference ||= profile.email?.trim() || profile.wallet_account_number;
+      const id = randomUUID();
       const result = await tx.execute(sql`INSERT INTO wallet_deposits(id,user_id,amount_cents,client_key,reference)
         VALUES(${id},${actor.id},${input.amountCents},${input.clientKey},${reference})
         ON CONFLICT(user_id,client_key) DO UPDATE SET client_key=excluded.client_key

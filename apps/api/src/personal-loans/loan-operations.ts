@@ -9,7 +9,7 @@ import {
   Param,
   Post,
 } from "@nestjs/common";
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, max, or, sql } from "drizzle-orm";
 import { createHash } from 'node:crypto';
 import { z } from "zod";
 import { CurrentUser, Roles, type AuthUser } from "../common/auth";
@@ -647,6 +647,7 @@ export class LoanOperationsService {
       cta: string;
       kind: string;
       owner: string;
+      createdAt: Date | string;
       read?: boolean;
     }[] = [];
     let rows: (typeof applications.$inferSelect)[] = [];
@@ -679,6 +680,9 @@ export class LoanOperationsService {
         .where(eq(applications.userId, a.id))
         .orderBy(desc(applications.createdAt))
         .limit(100);
+    const latestEvents = rows.length ? await this.db.select({ applicationId: applicationEvents.applicationId, createdAt: max(applicationEvents.createdAt) })
+      .from(applicationEvents).where(inArray(applicationEvents.applicationId, rows.map(row => row.id))).groupBy(applicationEvents.applicationId) : [];
+    const lastEventByApplication = new Map(latestEvents.map(event => [event.applicationId, event.createdAt]));
     const paidExternally = new Map((rows.length ? await this.db.select({id: externalLoanPayments.applicationId,route:externalLoanPayments.route}).from(externalLoanPayments).where(inArray(externalLoanPayments.applicationId,rows.map(r=>r.id))) : []).map(r=>[r.id,r.route] as const));
     const offeredProductIds = [...new Set(rows.filter(row => row.status === 'OFFERED' && row.offerId).map(row => row.offerId!))];
     const inactiveOffers = new Set((offeredProductIds.length
@@ -762,15 +766,16 @@ export class LoanOperationsService {
           cta,
           kind: app.status === "DISBURSED" && !paidExternally.has(app.id) ? "WALLET" : "APPLICATION",
           owner,
+          createdAt: lastEventByApplication.get(app.id) ?? app.reviewedAt ?? app.createdAt,
         });
     }
     if (!office(a) && !a.roles.includes('LENDER')) {
       const [pendingDocs, flaggedReviews] = await Promise.all([
-        this.db.select({ id: vaultDocuments.id, type: vaultDocuments.type }).from(vaultDocuments).where(and(eq(vaultDocuments.userId, a.id), inArray(vaultDocuments.status, ['PROCESSING', 'RECEIVED']))).orderBy(desc(vaultDocuments.createdAt)).limit(20),
-        this.db.select({ id: vaultDocumentReviews.id, applicationId: vaultDocumentReviews.applicationId, status: vaultDocumentReviews.status, comment: vaultDocumentReviews.comment, documentId: vaultDocumentReviews.documentId }).from(vaultDocumentReviews).where(and(eq(vaultDocumentReviews.userId, a.id), inArray(vaultDocumentReviews.status, ['REJECTED', 'REVOKED']))).orderBy(desc(vaultDocumentReviews.createdAt)).limit(20),
+        this.db.select({ id: vaultDocuments.id, type: vaultDocuments.type, createdAt: vaultDocuments.createdAt }).from(vaultDocuments).where(and(eq(vaultDocuments.userId, a.id), inArray(vaultDocuments.status, ['PROCESSING', 'RECEIVED']))).orderBy(desc(vaultDocuments.createdAt)).limit(20),
+        this.db.select({ id: vaultDocumentReviews.id, applicationId: vaultDocumentReviews.applicationId, status: vaultDocumentReviews.status, comment: vaultDocumentReviews.comment, documentId: vaultDocumentReviews.documentId, createdAt: vaultDocumentReviews.createdAt }).from(vaultDocumentReviews).where(and(eq(vaultDocumentReviews.userId, a.id), inArray(vaultDocumentReviews.status, ['REJECTED', 'REVOKED']))).orderBy(desc(vaultDocumentReviews.createdAt)).limit(20),
       ]);
-      for (const doc of pendingDocs) notifications.unshift({ key: `vault:${doc.id}:processing`, applicationId: 'vault', title: 'Document received · review pending', description: 'This document is safely stored in your profile vault. Automated extraction is waiting for the OCR provider; no profile match or discrepancy has been confirmed yet.', cta: 'Open my data vault', kind: 'VAULT', owner: 'Applicant' });
-      for (const review of flaggedReviews) notifications.unshift({ key: `vault-review:${review.id}`, applicationId: review.applicationId, title: review.status === 'REVOKED' ? 'Document acceptance was revoked' : 'Document needs attention', description: review.comment, cta: 'Review document', kind: 'VAULT', owner: 'Applicant' });
+      for (const doc of pendingDocs) notifications.unshift({ key: `vault:${doc.id}:processing`, applicationId: 'vault', title: 'Document received · review pending', description: 'This document is safely stored in your profile vault. Automated extraction is waiting for the OCR provider; no profile match or discrepancy has been confirmed yet.', cta: 'Open my data vault', kind: 'VAULT', owner: 'Applicant', createdAt: doc.createdAt });
+      for (const review of flaggedReviews) notifications.unshift({ key: `vault-review:${review.id}`, applicationId: review.applicationId, title: review.status === 'REVOKED' ? 'Document acceptance was revoked' : 'Document needs attention', description: review.comment, cta: 'Review document', kind: 'VAULT', owner: 'Applicant', createdAt: review.createdAt });
     }
     const openCustomerApplications = a.roles.includes('CONSUMER') && (office(a) || a.roles.includes('LENDER'))
       ? await this.db.select().from(applications).where(and(eq(applications.userId, a.id), inArray(applications.status, openStates)))
@@ -794,13 +799,14 @@ export class LoanOperationsService {
           title: offers.length === 1 ? 'Your loan offer is ready' : 'Your loan offers are ready',
           description: 'Review the offer terms and choose an agreement to read.',
           cta: 'View offers', kind: 'APPLICATION', owner: 'Applicant',
+          createdAt: offers.reduce((latest, row) => row.candidate.updatedAt > latest ? row.candidate.updatedAt : latest, offers[0].candidate.updatedAt),
         });
       }
     }
     const updates = await this.db.execute<{
-      id: string; application_id: string | null; title: string; description: string;
+      id: string; application_id: string | null; title: string; description: string; created_at: Date;
     }>(sql`
-      SELECT id,application_id,title,description FROM lender_offer_updates
+      SELECT id,application_id,title,description,created_at FROM lender_offer_updates
       WHERE user_id = ${a.id} ORDER BY created_at DESC LIMIT 20
     `);
     for (const update of updates.rows.reverse()) notifications.unshift({
@@ -811,13 +817,14 @@ export class LoanOperationsService {
       cta: update.application_id ? 'View application' : 'View offers',
       kind: update.application_id ? 'APPLICATION' : 'OFFERS',
       owner: 'Applicant',
+      createdAt: update.created_at,
     });
     const receipts = await this.db
       .select()
       .from(loanNotificationReceipts)
       .where(eq(loanNotificationReceipts.userId, a.id));
-    const guarantees = await this.db.execute<{ id: string; status: string; signer: boolean }>(sql`
-      SELECT g.id,g.status,g.signer_id=${a.id} AS signer FROM personal_guarantees g
+    const guarantees = await this.db.execute<{ id: string; status: string; signer: boolean; created_at: Date }>(sql`
+      SELECT g.id,g.status,g.created_at,g.signer_id=${a.id} AS signer FROM personal_guarantees g
       JOIN personal_loan_applications a ON a.id=g.application_id
       WHERE (g.signer_id=${a.id} AND g.status='READY' AND g.expires_at>now()
         AND a.status IN ('SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED','OFFERS_AVAILABLE'))
@@ -828,10 +835,10 @@ export class LoanOperationsService {
       key: `guarantee:${guarantee.id}:${guarantee.status}`, applicationId: guarantee.id,
       title: guarantee.signer ? 'Review a guarantee request' : guarantee.status === 'SIGNED' ? 'Your guarantor signed' : 'Guarantee request declined',
       description: guarantee.signer ? 'Read the terms and decide whether to sign.' : 'View the status of your guarantee request.',
-      cta: 'View guarantees', kind: 'GUARANTEE', owner: guarantee.signer ? 'Guarantor' : 'Applicant',
+      cta: 'View guarantees', kind: 'GUARANTEE', owner: guarantee.signer ? 'Guarantor' : 'Applicant', createdAt: guarantee.created_at,
     });
     return {
-      notifications: [...await this.activity.inbox(a.id), ...notifications].slice(0, 150).map((n) => ({
+      notifications: [...await this.activity.inbox(a.id), ...notifications].map((n) => ({
         ...n,
         read: ('read' in n && !!n.read) || receipts.some((r) => r.notificationKey === n.key),
       })),
@@ -848,6 +855,14 @@ export class LoanOperationsService {
       .insert(loanNotificationReceipts)
       .values({ userId: a.id, notificationKey: key })
       .onConflictDoNothing();
+    return { ok: true };
+  }
+  async readAll(a: AuthUser) {
+    const current = await this.notifications(a);
+    const generatedKeys = current.notifications.filter(n => !n.key.startsWith('activity:')).map(n => n.key);
+    if (generatedKeys.length) await this.db.insert(loanNotificationReceipts)
+      .values(generatedKeys.map(notificationKey => ({ userId: a.id, notificationKey }))).onConflictDoNothing();
+    await this.activity.markAllRead(a.id);
     return { ok: true };
   }
   async close(a: AuthUser, id: string, input: z.infer<typeof releaseInput>) {
@@ -995,6 +1010,9 @@ export class LoanOperationsController {
       a,
       parse(z.object({ key: z.string().min(1).max(250) }).strict(), b).key,
     );
+  }
+  @Post("notifications/read-all") readAll(@CurrentUser() a: AuthUser) {
+    return this.service.readAll(a);
   }
   @Roles("ADMIN", "SUPER_ADMIN", "LENDER") @Get("evidence/:id") evidence(
     @CurrentUser() a: AuthUser,

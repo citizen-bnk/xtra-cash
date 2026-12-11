@@ -50,5 +50,6 @@ export class CustomerReceiptsController {
 export class RestaurantNotificationsController {
   constructor(private service: RestaurantService) {}
   @Get() list(@CurrentUser() user: AuthUser) { return this.service.notifications(user.id); }
+  @Post('read-all') readAll(@CurrentUser() user: AuthUser) { return this.service.readAllNotifications(user.id); }
   @Post(':id/read') read(@CurrentUser() user: AuthUser, @Param('id') id: string) { return this.service.readNotification(user.id, id); }
 }

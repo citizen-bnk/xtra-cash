@@ -330,6 +330,13 @@
       "when": 1796925600000,
       "tag": "0046_wallet_qr_transfers",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796959200000,
+      "tag": "0047_wallet_deposit_profile_reference",
+      "breakpoints": true
     }
   ]
 }
