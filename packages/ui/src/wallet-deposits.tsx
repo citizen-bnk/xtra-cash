@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Banknote, Building2, ChevronDown, CreditCard, Landmark, Plus, ShieldCheck, Smartphone } from 'lucide-react';
+import { Banknote, Building2, ChevronDown, CreditCard, Landmark, Plus, ShieldCheck, Smartphone, X } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
 import { useApi, useAuth } from './api';
 import { CelebrationEffects } from './celebration-effects';
@@ -19,7 +19,7 @@ type WalletDetails = {
 type BankOption = { code: string; name: string };
 type Beneficiary = { id: string; bankCode: string; last4: string; status: string; verifiedAt?: string | null };
 
-const presets = [10000, 20000, 50000, 100000, 200000];
+const presets = [5000, 10000, 20000];
 const methods: { key: Method; label: string; icon: typeof Banknote }[] = [
   { key: 'EFT', label: 'EFT', icon: Landmark }, { key: 'CARD', label: 'Card', icon: CreditCard },
   { key: 'BANK', label: 'Bank', icon: Building2 }, { key: 'DEBIT_CHECK', label: 'Debit', icon: ShieldCheck },
@@ -32,7 +32,7 @@ export function WalletTopUp({ onComplete }: { onComplete?: () => void }) {
   const wallet = useApi(c => c.request<{ beneficiaries: Beneficiary[] }>('GET', '/wallet'));
   const banks = useApi(c => c.request<BankOption[]>('GET', '/wallet/banks'));
   const [amount, setAmount] = useState<number | null>(null);
-  const [addTenPercent, setAddTenPercent] = useState(false);
+  const [addTenPercent, setAddTenPercent] = useState(true);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [pendingExpanded, setPendingExpanded] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
@@ -105,17 +105,20 @@ export function WalletTopUp({ onComplete }: { onComplete?: () => void }) {
     {(error || data.error) && <Alert tone="red">{error || data.error}</Alert>}
     {data.loading && !data.data && <p className="text-sm text-muted">Loading top-up options…</p>}
     {step === 1 && <>
-      <Card className="space-y-2.5 p-3">
-        <div className="flex items-center gap-2"><Plus className="h-4 w-4 text-brand-purple" /><p className="text-sm font-bold">Add funds</p></div>
-        <Field label="Amount"><MoneyInput cents={amount} onCents={value => { setAmount(value); key.current = ''; }} aria-label="Amount to add" /></Field>
-        <div className="flex gap-2 overflow-x-auto pb-0.5">
-          {presets.map(cents => <button key={cents} type="button" className="flex min-h-9 shrink-0 items-center gap-1 rounded-xl border border-line bg-white px-2.5 text-xs font-semibold text-ink" onClick={() => addPreset(cents)}>
+      <Card className="space-y-4 p-4 pb-8">
+        <h2 className="text-base font-extrabold">How much do you need?</h2>
+        <div className="relative">
+          <MoneyInput cents={amount} onCents={value => { setAmount(value); key.current = ''; }} aria-label="How much do you need?" placeholder="Enter amount" className="pr-11" />
+          {amount !== null && <button type="button" aria-label="Clear amount" onClick={() => { setAmount(null); key.current = ''; }} className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-muted hover:bg-brand-soft hover:text-brand-dark"><X className="h-4 w-4" /></button>}
+        </div>
+        <div className="ml-auto grid w-full grid-cols-3 gap-2 sm:w-3/4">
+          {presets.map(cents => <button key={cents} type="button" className="flex min-h-10 items-center justify-center gap-1 rounded-full border border-violet-200 bg-white px-2 text-xs font-bold text-ink shadow-sm" onClick={() => addPreset(cents)}>
             <Plus className="h-3.5 w-3.5 text-brand-purple" />{formatZAR(cents)}
           </button>)}
         </div>
-        <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-brand-soft/50 px-3 py-2 text-xs">
+        <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
           <input type="checkbox" checked={addTenPercent} onChange={event => setAddTenPercent(event.target.checked)} className="h-4 w-4 accent-brand-purple" />
-          <span>Add 10%</span><strong className="ml-auto">{formatZAR(extraCents)}</strong>
+          <span>Add 10% to your request</span>
         </label>
         {pendingCents > 0 && <PendingSummary pending={pending} amountCents={pendingCents} expanded={pendingExpanded} onToggle={() => setPendingExpanded(value => !value)} />}
         <Button className="w-full" disabled={dueCents < 100 || totalToPayCents > 10000000} onClick={next}>Continue · {formatZAR(totalToPayCents)}</Button>
