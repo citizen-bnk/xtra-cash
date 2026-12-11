@@ -8,7 +8,7 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { and, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { compare } from "bcryptjs";
 import { addMonths, quoteLoan, formatZAR } from "@xtra/shared";
 import { z } from "zod";
@@ -65,6 +65,41 @@ import type { ExternalPaymentInput } from './settlement.dto';
 const calendar = new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Johannesburg',dateStyle:'short'});
 const reserve = (id: string) => `liability:funding_reserved:${id}`;
 const hold = (id: string) => `liability:withdrawal_pending:${id}`;
+export const southAfricanBanks = [
+  { code: 'ABSA', name: 'Absa Bank Limited' },
+  { code: 'AFRICAN_BANK', name: 'African Bank Limited' },
+  { code: 'BIDVEST', name: 'Bidvest Bank Limited' },
+  { code: 'CAPITEC', name: 'Capitec Bank Limited' },
+  { code: 'DISCOVERY', name: 'Discovery Bank Limited' },
+  { code: 'FNB', name: 'FirstRand Bank Limited (FNB)' },
+  { code: 'INVESTEC', name: 'Investec Bank Limited' },
+  { code: 'OM_BANK', name: 'OM Bank Limited' },
+  { code: 'NEDBANK', name: 'Nedbank Limited' },
+  { code: 'STANDARD_BANK', name: 'The Standard Bank of South Africa Limited' },
+  { code: 'GOTYME', name: 'GoTyme Bank Limited' },
+  { code: 'BANK_ZERO', name: 'Bank Zero Mutual Bank' },
+  { code: 'FINBOND', name: 'Finbond Mutual Bank' },
+  { code: 'GBS', name: 'GBS Mutual Bank' },
+  { code: 'ENL', name: 'eNL Mutual Bank' },
+  { code: 'ACCESS', name: 'Access Bank (South Africa) Limited' },
+  { code: 'ALBARAKA', name: 'Albaraka Bank Limited' },
+  { code: 'HBZ', name: 'HBZ Bank Limited' },
+  { code: 'BANK_OF_CHINA', name: 'Bank of China Limited — Johannesburg Branch' },
+  { code: 'BANK_OF_COMMUNICATIONS', name: 'Bank of Communications — Johannesburg Branch' },
+  { code: 'BANK_OF_TAIWAN', name: 'Bank of Taiwan — South Africa Branch' },
+  { code: 'CHINA_CONSTRUCTION', name: 'China Construction Bank — Johannesburg Branch' },
+  { code: 'CITIBANK', name: 'Citibank N.A.' },
+  { code: 'DEUTSCHE_BANK', name: 'Deutsche Bank AG' },
+  { code: 'GOLDMAN_SACHS', name: 'Goldman Sachs International Bank — Johannesburg Branch' },
+  { code: 'JPMORGAN', name: 'JPMorgan Chase Bank — Johannesburg Branch' },
+  { code: 'STANDARD_CHARTERED', name: 'Standard Chartered Bank — Johannesburg Branch' },
+  { code: 'STATE_BANK_OF_INDIA', name: 'State Bank of India' },
+  { code: 'DITSOBOTLA_COOP', name: 'Ditsobotla Primary & Credit Co-operative Bank' },
+  { code: 'GIG_COOP', name: 'GIG Co-operative Bank Ltd' },
+  { code: 'KSK_COOP', name: 'KSK Koöperatiewe Bank Beperk' },
+  { code: 'OSK_COOP', name: 'OSK Koöperatiewe Bank Beperk' },
+  { code: 'ZIPHAKAMISE_COOP', name: 'Ziphakamise Savings & Credit Co-operative Bank' },
+] as const;
 const safeMovement = (m: typeof movements.$inferSelect) => {
   const { requestHash, clientKey, leaseUntil, ...safe } = m;
   return safe;
@@ -84,16 +119,7 @@ export class SettlementService {
     return this.connector.readiness();
   }
   async banks() {
-    if (!this.configuration().enabled) return [];
-    return z
-      .array(
-        z.object({
-          code: z.string().min(2).max(40),
-          name: z.string().min(1).max(100),
-        }),
-      )
-      .max(100)
-      .parse(await this.connector.call("/v1/banks", { country: "ZA" }));
+    return southAfricanBanks;
   }
   private async event(
     tx: DbOrTx,
@@ -767,6 +793,9 @@ export class SettlementService {
       })
       .from(beneficiaries)
       .where(eq(beneficiaries.userId, a.id));
+    const bankLinkRequests = await this.db.execute<{ id: string; bank_code: string; status: string; created_at: Date }>(sql`
+      SELECT id,bank_code,status,created_at FROM wallet_bank_link_requests
+      WHERE user_id=${a.id} AND status='PENDING' ORDER BY created_at DESC LIMIT 10`);
     const ms = await this.db
       .select()
       .from(movements)
@@ -787,9 +816,35 @@ export class SettlementService {
       ...u,
       heldCents: Number(held.total),
       beneficiaries: bs,
+      bankLinkRequests: bankLinkRequests.rows,
       movements: ms.map(safeMovement),
       configuration: this.configuration(),
     };
+  }
+  async requestBankLink(a: AuthUser, body: unknown) {
+    const input = z.object({ bankCode: z.string().trim().min(2).max(40) }).strict().parse(body);
+    const bank = southAfricanBanks.find(item => item.code === input.bankCode);
+    if (!bank) throw new NotFoundException('Choose a bank from the South African bank list.');
+    return this.db.transaction(async tx => {
+      await tx.execute(sql`SELECT id FROM users WHERE id=${a.id} FOR UPDATE`);
+      const existing = await tx.execute<{ id: string; bank_code: string; status: string; created_at: Date }>(sql`
+        SELECT id,bank_code,status,created_at FROM wallet_bank_link_requests
+        WHERE user_id=${a.id} AND bank_code=${bank.code} AND status='PENDING' FOR UPDATE`);
+      if (existing.rows[0]) return existing.rows[0];
+      const id = randomUUID();
+      const created = await tx.execute<{ id: string; bank_code: string; status: string; created_at: Date }>(sql`
+        INSERT INTO wallet_bank_link_requests(id,user_id,bank_code,status)
+        VALUES(${id},${a.id},${bank.code},'PENDING')
+        RETURNING id,bank_code,status,created_at`);
+      await this.audit.log(a, 'wallet.bank_link_requested', 'wallet_bank_link_request', id, { bankCode: bank.code }, tx);
+      await tx.execute(sql`
+        INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+        VALUES(${a.id},${'bank-link-request:' + id},'Finish linking your bank',
+          ${`Your request to link ${bank.name} is saved. Continue from your wallet when secure bank connection is available.`},
+          '/app/wallet?linkBankRequest='||${id},'Continue linking','Customer')
+        ON CONFLICT DO NOTHING`);
+      return created.rows[0];
+    });
   }
   async addBank(a: AuthUser, input: z.infer<typeof beneficiaryInput>) {
     this.connector.requireReady();

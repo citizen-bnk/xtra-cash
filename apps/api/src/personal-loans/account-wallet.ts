@@ -132,7 +132,7 @@ export class AccountWalletService {
       if (previous.rows.length) {
         const previousIds = previous.rows.map(row => row.id);
         await tx.execute(sql`UPDATE wallet_deposits SET status='SUPERSEDED',superseded_by=${id}
-          WHERE user_id=${actor.id} AND id=ANY(${previousIds}::text[]) AND status='PENDING'`);
+          WHERE user_id=${actor.id} AND id IN (${sql.join(previousIds.map(previousId => sql`${previousId}`), sql`, `)}) AND status='PENDING'`);
       }
       await this.audit.log(actor,'wallet.deposit_requested','wallet_deposit',id,{
         amountCents:totalCents, requestedAmountCents:input.amountCents, previousPendingCents:previousCents,

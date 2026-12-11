@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Banknote, Building2, ChevronDown, CreditCard, Landmark, Plus, ShieldCheck, Smartphone, X } from 'lucide-react';
+import { Banknote, Building2, ChevronDown, CreditCard, Landmark, Plus, Search, ShieldCheck, Smartphone, X } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
 import { useApi, useAuth } from './api';
 import { CelebrationEffects } from './celebration-effects';
-import { Alert, Button, Card, Field, Input, Modal, MoneyInput, Select, StatusBadge } from './components';
+import { Alert, Button, Card, Field, Input, Modal, MoneyInput, StatusBadge } from './components';
 
 type Deposit = { id: string; amount_cents: number; reference: string; status: string; note?: string; first_name?: string; last_name?: string };
 type Method = 'EFT' | 'CARD' | 'BANK' | 'DEBIT_CHECK' | 'PAYSHAP';
@@ -17,6 +17,7 @@ type WalletDetails = {
   deposits: Deposit[];
 };
 type BankOption = { code: string; name: string };
+type BankLinkRequest = { id: string; bank_code: string; status: string; created_at: string };
 type Beneficiary = { id: string; bankCode: string; last4: string; status: string; verifiedAt?: string | null };
 
 const presets = [5000, 10000, 20000];
@@ -26,10 +27,10 @@ const methods: { key: Method; label: string; icon: typeof Banknote }[] = [
   { key: 'PAYSHAP', label: 'PayShap', icon: Smartphone },
 ];
 
-export function WalletTopUp({ onComplete }: { onComplete?: () => void }) {
+export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { onComplete?: () => void; onlyBankLink?: boolean; requestId?: string | null }) {
   const { client } = useAuth();
   const data = useApi(c => c.request<WalletDetails>('GET', '/me/wallet/deposits'));
-  const wallet = useApi(c => c.request<{ beneficiaries: Beneficiary[] }>('GET', '/wallet'));
+  const wallet = useApi(c => c.request<{ beneficiaries: Beneficiary[]; bankLinkRequests: BankLinkRequest[] }>('GET', '/wallet'));
   const banks = useApi(c => c.request<BankOption[]>('GET', '/wallet/banks'));
   const [amount, setAmount] = useState<number | null>(null);
   const [addTenPercent, setAddTenPercent] = useState(true);
@@ -43,14 +44,20 @@ export function WalletTopUp({ onComplete }: { onComplete?: () => void }) {
   const [success, setSuccess] = useState(false);
   const [successAmount, setSuccessAmount] = useState(0);
   const [successReference, setSuccessReference] = useState('');
-  const [bankForm, setBankForm] = useState(false);
-  const [bankCode, setBankCode] = useState('');
-  const [accountNumber, setAccountNumber] = useState('');
-  const [accountType, setAccountType] = useState('CHEQUE');
-  const [password, setPassword] = useState('');
+  const [successTitle, setSuccessTitle] = useState('Request ready');
+  const [successMessage, setSuccessMessage] = useState('');
+  const [bankModal, setBankModal] = useState(false);
+  const [bankSearch, setBankSearch] = useState('');
+  const [selectedBankCode, setSelectedBankCode] = useState('');
+  const [bankBusy, setBankBusy] = useState(false);
   const key = useRef('');
   const onCompleteRef = useRef(onComplete);
   useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
+  useEffect(() => { if (onlyBankLink) setBankModal(true); }, [onlyBankLink]);
+  useEffect(() => {
+    const request = requestId ? wallet.data?.bankLinkRequests?.find(item => item.id === requestId) : null;
+    if (request) setSelectedBankCode(request.bank_code);
+  }, [requestId, wallet.data]);
   const requestedCents = amount ? Math.round(amount) : 0;
   const extraCents = addTenPercent ? Math.round(requestedCents * 0.1) : 0;
   const dueCents = requestedCents + extraCents;
@@ -62,13 +69,13 @@ export function WalletTopUp({ onComplete }: { onComplete?: () => void }) {
   const closeSuccess = useCallback(() => {
     setSuccess(false);
     if (onCompleteRef.current) onCompleteRef.current();
-    else { setStep(1); setAmount(null); setAddTenPercent(false); setTermsAccepted(false); }
+    else { setBankModal(false); setStep(1); setAmount(null); setAddTenPercent(true); setTermsAccepted(false); }
   }, []);
   useEffect(() => {
     if (!success) return;
     const timer = window.setTimeout(closeSuccess, 1900);
     return () => window.clearTimeout(timer);
-  }, [success, onComplete]);
+  }, [success, closeSuccess]);
 
   function addPreset(cents: number) {
     setAmount(current => (current ?? 0) + cents);
@@ -86,22 +93,31 @@ export function WalletTopUp({ onComplete }: { onComplete?: () => void }) {
       const created = await client.request<Deposit>('POST', '/me/wallet/deposits', { amountCents: dueCents, clientKey: key.current, termsAccepted: true, termsVersion: '1.0-2026-12-11' });
       setSuccessAmount(created.amount_cents);
       setSuccessReference(created.reference);
+      setSuccessTitle('EFT request created');
+      setSuccessMessage('Funds stay pending until XTRA-CASH confirms receipt.');
       setSuccess(true);
       void data.reload();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not create your deposit request.'); }
     finally { setBusy(false); }
   }
-  async function linkBank() {
-    setBusy(true); setError('');
+  async function requestBankLink() {
+    if (!selectedBankCode || bankBusy) return;
+    setBankBusy(true); setError('');
     try {
-      await client.request('POST', '/wallet/beneficiaries', { bankCode, accountNumber, accountType, password });
-      setBankForm(false); setAccountNumber(''); setPassword('');
+      const result = await client.request<BankLinkRequest>('POST', '/wallet/link-requests', { bankCode: selectedBankCode });
+      const bank = banks.data?.find(item => item.code === result.bank_code);
+      setSuccessAmount(0); setSuccessReference('');
+      setSuccessTitle('Bank link request saved');
+      setSuccessMessage(`${bank?.name ?? 'Your bank'} is on your pending list. We’ll notify you when you can securely continue linking it.`);
+      setBankModal(false); setSuccess(true);
       await wallet.reload();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not link this bank account.'); }
-    finally { setBusy(false); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save your bank link request.'); }
+    finally { setBankBusy(false); }
   }
 
   return <div className="space-y-2.5">
+    {onlyBankLink && error && <Alert tone="red">{error}</Alert>}
+    <div className={onlyBankLink ? 'hidden' : 'space-y-2.5'}>
     {(error || data.error) && <Alert tone="red">{error || data.error}</Alert>}
     {data.loading && !data.data && <p className="text-sm text-muted">Loading top-up options…</p>}
     {step === 1 && <>
@@ -147,17 +163,12 @@ export function WalletTopUp({ onComplete }: { onComplete?: () => void }) {
       {method === 'CARD' && <UnavailableMethod icon={<CreditCard className="h-4 w-4" />} label="Card payments are not active yet." />}
 
       {method === 'BANK' && <Card className="space-y-2.5 p-3">
-        <div className="flex items-center gap-2 text-sm font-bold"><Building2 className="h-4 w-4 text-brand-purple" /><span>Saved bank accounts</span></div>
-        {savedBanks.length ? savedBanks.map(item => <div key={item.id} className="flex items-center justify-between rounded-xl border border-line px-3 py-2 text-sm"><span>{item.bankCode} ···· {item.last4}</span><StatusBadge status={item.status} /></div>) : <p className="text-sm text-muted">No saved bank accounts.</p>}
-        {!bankForm ? <Button variant="secondary" className="w-full" onClick={() => setBankForm(true)}>+ Link bank account</Button> : <div className="space-y-3">
-          <Field label="Bank"><Select value={bankCode} onChange={event => setBankCode(event.target.value)}><option value="">Choose bank</option>{(banks.data ?? []).map(bank => <option key={bank.code} value={bank.code}>{bank.name}</option>)}</Select></Field>
-          <Field label="Account number"><Input inputMode="numeric" value={accountNumber} onChange={event => setAccountNumber(event.target.value.replace(/\D/g, '').slice(0, 20))} /></Field>
-          <Field label="Account type"><Select value={accountType} onChange={event => setAccountType(event.target.value)}><option value="CHEQUE">Cheque / Current</option><option value="SAVINGS">Savings</option><option value="TRANSMISSION">Transmission</option></Select></Field>
-          <Field label="Confirm your password"><Input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" /></Field>
-          <div className="flex gap-2"><Button loading={busy} disabled={!bankCode || accountNumber.length < 6 || !password} onClick={() => void linkBank()}>Save securely</Button><Button variant="secondary" disabled={busy} onClick={() => setBankForm(false)}>Cancel</Button></div>
-        </div>}
-        <button type="button" aria-expanded={detailsExpanded} onClick={() => setDetailsExpanded(value => !value)} className="flex w-full items-center justify-between border-t border-line pt-2 text-left text-xs text-muted">Bank account linking does not debit funds<ChevronDown className={`h-4 w-4 transition-transform ${detailsExpanded ? 'rotate-180' : ''}`} /></button>
-        {detailsExpanded && <p className="text-xs text-muted">Debit orders are not active yet. Your saved account is available for future connected payments.</p>}
+        <div className="flex items-center gap-2 text-sm font-bold"><Building2 className="h-4 w-4 text-brand-purple" /><span>Bank accounts</span></div>
+        {savedBanks.length ? savedBanks.map(item => <div key={item.id} className="flex items-center justify-between rounded-xl border border-line px-3 py-2 text-sm"><span>{item.bankCode} ···· {item.last4}</span><StatusBadge status={item.status} /></div>) : <p className="text-sm text-muted">No linked accounts.</p>}
+        {(wallet.data?.bankLinkRequests ?? []).map(request => <div key={request.id} className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs"><span className="min-w-0 flex-1 truncate">{banks.data?.find(item => item.code === request.bank_code)?.name ?? request.bank_code}</span><StatusBadge status="PENDING" /><button type="button" className="font-bold text-brand-purple" onClick={() => { setSelectedBankCode(request.bank_code); setBankModal(true); }}>Resume</button></div>)}
+        <Button variant="secondary" className="w-full" onClick={() => { setBankSearch(''); setSelectedBankCode(''); setBankModal(true); }}><Plus className="mr-1.5 h-4 w-4" /> Request bank link</Button>
+        <button type="button" aria-expanded={detailsExpanded} onClick={() => setDetailsExpanded(value => !value)} className="flex w-full items-center justify-between border-t border-line pt-2 text-left text-xs text-muted">Linking does not move money<ChevronDown className={`h-4 w-4 transition-transform ${detailsExpanded ? 'rotate-180' : ''}`} /></button>
+        {detailsExpanded && <p className="text-xs text-muted">Your request is saved securely. We’ll notify you when secure bank connection is ready. No account credentials are collected in this request.</p>}
       </Card>}
 
       {method === 'DEBIT_CHECK' && <UnavailableMethod icon={<ShieldCheck className="h-4 w-4" />} label="Debit checks are not active yet." />}
@@ -165,12 +176,26 @@ export function WalletTopUp({ onComplete }: { onComplete?: () => void }) {
       {method === 'PAYSHAP' && <UnavailableMethod icon={<Smartphone className="h-4 w-4" />} label="PayShap requests are not active yet." />}
       <Button variant="secondary" className="w-full" onClick={() => { setStep(1); setError(''); }}>Back</Button>
     </div>}
-    <Modal open={success} onClose={closeSuccess} title="EFT request created">
+    </div>
+    <Modal open={bankModal} onClose={() => { if (onlyBankLink) onCompleteRef.current?.(); else setBankModal(false); }} title="Request bank link">
+      <div className="space-y-3">
+        <p className="text-sm text-muted">Choose your bank. You can finish the secure connection later.</p>
+        <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" /><Input value={bankSearch} onChange={event => setBankSearch(event.target.value)} placeholder="Search South African banks" aria-label="Search South African banks" className="pl-9" /></div>
+        <div className="max-h-[42vh] space-y-1 overflow-y-auto rounded-xl border border-line p-1">
+          {(banks.data ?? []).filter(bank => bank.name.toLowerCase().includes(bankSearch.trim().toLowerCase())).map(bank => <button type="button" key={bank.code} aria-pressed={selectedBankCode === bank.code} onClick={() => setSelectedBankCode(bank.code)} className={`w-full rounded-lg px-3 py-2.5 text-left text-sm ${selectedBankCode === bank.code ? 'bg-brand-soft font-bold text-brand-dark' : 'hover:bg-surface'}`}>{bank.name}</button>)}
+          {!banks.loading && !(banks.data ?? []).some(bank => bank.name.toLowerCase().includes(bankSearch.trim().toLowerCase())) && <p className="p-3 text-sm text-muted">No matching bank. Try another name.</p>}
+        </div>
+        {banks.error && <Alert tone="amber">The bank list could not load. Please close and retry.</Alert>}
+        <Button className="w-full" loading={bankBusy} disabled={!selectedBankCode || bankBusy} onClick={() => void requestBankLink()}>Save request</Button>
+      </div>
+    </Modal>
+    <Modal open={success} onClose={closeSuccess} title={successTitle}>
       <div className="relative isolate overflow-hidden rounded-2xl bg-[linear-gradient(145deg,#faf5ff,#fff)] px-4 pb-4 pt-20 text-center">
         <CelebrationEffects success chime />
-        <p className="mt-2 text-lg font-black text-ink">Request ready</p>
-        <p className="mt-1 text-sm font-bold text-brand-purple">{formatZAR(successAmount)}</p>
-        <p className="mt-1 text-xs text-muted">Use reference {successReference}. Funds stay pending until confirmed.</p>
+        <p className="mt-2 text-lg font-black text-ink">Success</p>
+        {successAmount > 0 && <p className="mt-1 text-sm font-bold text-brand-purple">{formatZAR(successAmount)}</p>}
+        {successReference && <p className="mt-1 text-xs font-semibold text-ink">Reference {successReference}</p>}
+        <p className="mt-1 text-xs text-muted">{successMessage}</p>
       </div>
     </Modal>
   </div>;

@@ -10,7 +10,7 @@ import { SpendingPowerBreakdown } from '@/components/SpendingPowerBreakdown';
 
 type Deposit = { id: string; amount_cents: number; reference: string; status: string; created_at: string };
 type WalletTransfer = { id: string; reference: string; amount_cents: number; created_at: string; direction: 'SENT' | 'RECEIVED'; other_party: string };
-type Sheet = 'top-up' | 'transfer' | 'merchant' | 'more' | 'history' | null;
+type Sheet = 'top-up' | 'transfer' | 'merchant' | 'more' | 'history' | 'bank-link' | null;
 
 export default function WalletPage() {
   const { me } = useAuth();
@@ -19,7 +19,17 @@ export default function WalletPage() {
   const transfers = useApi(c => c.request<WalletTransfer[]>('GET', '/me/wallet/transfers'), [me?.id]);
   const launch = useLaunchStatus();
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [linkRequestId, setLinkRequestId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<'deposits' | 'payments' | null>('payments');
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const requestId = url.searchParams.get('linkBankRequest');
+    if (!requestId) return;
+    setLinkRequestId(requestId);
+    setSheet('bank-link');
+    url.searchParams.delete('linkBankRequest');
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  }, []);
   useEffect(() => {
     const refresh = () => { if (!document.hidden) { void wallet.reload(); void transfers.reload(); void spending.reload(); } };
     const timer = window.setInterval(refresh, 15000);
@@ -32,7 +42,7 @@ export default function WalletPage() {
   const pending = wallet.data?.pendingCents ?? 0;
   const deposits = wallet.data?.deposits ?? [];
   const payments = transfers.data ?? [];
-  const title = sheet === 'top-up' ? 'Add funds' : sheet === 'transfer' ? 'Bank transfer' : sheet === 'merchant' ? 'Pay merchant' : sheet === 'history' ? 'Wallet activity' : 'More wallet actions';
+  const title = sheet === 'top-up' ? 'Add funds' : sheet === 'bank-link' ? 'Link bank account' : sheet === 'transfer' ? 'Bank transfer' : sheet === 'merchant' ? 'Pay merchant' : sheet === 'history' ? 'Wallet activity' : 'More wallet actions';
   const actionTile = (icon: ReactNode, label: string, onClick: () => void, disabled = false) => <button type="button" disabled={disabled} onClick={onClick} className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#eadcf3] bg-white px-2 py-2 text-xs font-bold text-[#42145f] shadow-sm transition hover:border-[#a617d3] hover:bg-[#fbf6ff] disabled:opacity-45"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f4e7fb] text-[#8200c5]">{icon}</span>{label}</button>;
 
   return <section className="mx-auto w-full max-w-xl space-y-3 pb-4" aria-labelledby="wallet-title">
@@ -70,6 +80,7 @@ export default function WalletPage() {
 
     <BottomSheet open={sheet !== null} title={title} onClose={() => { setSheet(null); void wallet.reload(); }}>
       {sheet === 'top-up' && <WalletTopUp onComplete={() => { setSheet(null); void wallet.reload(); void spending.reload(); }} />}
+      {sheet === 'bank-link' && <WalletTopUp onlyBankLink requestId={linkRequestId} onComplete={() => { setSheet(null); void wallet.reload(); }} />}
       {sheet === 'transfer' && <WalletTransferView />}
       {sheet === 'merchant' && <MerchantPayments onChange={() => void wallet.reload()} />}
       {sheet === 'more' && <div className="grid gap-2 pb-2">

@@ -101,6 +101,9 @@ export class WalletController {
   @Get("banks") banks() {
     return this.service.banks();
   }
+  @Throttle({ default: { limit: 5, ttl: 60000 } }) @Post("link-requests") requestLink(@CurrentUser() a: AuthUser, @Body() body: unknown) {
+    return this.service.requestBankLink(a, body);
+  }
   @Throttle({ default: { limit: 5, ttl: 60000 } }) @Post("beneficiaries") bank(
     @CurrentUser() a: AuthUser,
     @Body() body: unknown,
