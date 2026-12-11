@@ -69,7 +69,7 @@ export default function WalletPage() {
     </Card>
 
     <BottomSheet open={sheet !== null} title={title} onClose={() => { setSheet(null); void wallet.reload(); }}>
-      {sheet === 'top-up' && <WalletTopUp />}
+      {sheet === 'top-up' && <WalletTopUp onComplete={() => { setSheet(null); void wallet.reload(); void spending.reload(); }} />}
       {sheet === 'transfer' && <WalletTransferView />}
       {sheet === 'merchant' && <MerchantPayments onChange={() => void wallet.reload()} />}
       {sheet === 'more' && <div className="grid gap-2 pb-2">

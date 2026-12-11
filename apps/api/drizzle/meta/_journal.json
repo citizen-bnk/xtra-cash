@@ -337,6 +337,13 @@
       "when": 1796959200000,
       "tag": "0047_wallet_deposit_profile_reference",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796966737730,
+      "tag": "0048_wallet_deposit_consolidation",
+      "breakpoints": true
     }
   ]
 }

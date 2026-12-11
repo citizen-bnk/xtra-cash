@@ -103,14 +103,18 @@ export class AccountWalletService {
     const bankDetails = await this.depositBankDetails();
     if (!bankDetails) throw new BadRequestException('XTRA-CASH is setting up its deposit account. Please try again later.');
     const result = await this.db.transaction(async tx => {
-      const existing = await tx.execute<{ amount_cents: number }>(sql`SELECT * FROM wallet_deposits WHERE user_id=${actor.id} AND client_key=${input.clientKey}`);
-      if (existing.rows[0]) {
-        if (existing.rows[0].amount_cents !== input.amountCents) throw new ConflictException('This request has a different amount. Start a new deposit.');
-        return existing.rows[0];
-      }
-      const owner = await tx.execute<{ phone: string | null; email: string | null; identity_type: string | null; identity_encrypted: string | null; wallet_account_number: string }>(sql`SELECT phone,email,identity_type,identity_encrypted,wallet_account_number FROM users WHERE id=${actor.id} AND status='ACTIVE'`);
+      const owner = await tx.execute<{ phone: string | null; email: string | null; identity_type: string | null; identity_encrypted: string | null; wallet_account_number: string }>(sql`SELECT phone,email,identity_type,identity_encrypted,wallet_account_number FROM users WHERE id=${actor.id} AND status='ACTIVE' FOR UPDATE`);
       const profile = owner.rows[0];
       if (!profile) throw new NotFoundException();
+      const existing = await tx.execute<{ amount_cents: number; requested_amount_cents: number | null; id: string; reference: string; status: string }>(sql`SELECT * FROM wallet_deposits WHERE user_id=${actor.id} AND client_key=${input.clientKey}`);
+      if (existing.rows[0]) {
+        if ((existing.rows[0].requested_amount_cents ?? existing.rows[0].amount_cents) !== input.amountCents) throw new ConflictException('This request has a different amount. Start a new deposit.');
+        return existing.rows[0];
+      }
+      const previous = await tx.execute<{ id: string; amount_cents: number }>(sql`SELECT id,amount_cents FROM wallet_deposits WHERE user_id=${actor.id} AND status='PENDING' ORDER BY created_at FOR UPDATE`);
+      const previousCents = previous.rows.reduce((sum, item) => sum + Number(item.amount_cents), 0);
+      const totalCents = previousCents + input.amountCents;
+      if (totalCents > 10000000) throw new BadRequestException('The combined deposit total exceeds the current wallet funding limit.');
       let reference = profile.phone?.trim() || '';
       if (!reference && profile.identity_encrypted) { try { reference = decryptIdentity(profile.identity_encrypted).trim(); } catch { reference = ''; } }
       reference ||= profile.email?.trim() || profile.wallet_account_number;
@@ -118,14 +122,22 @@ export class AccountWalletService {
       await this.audit.log(actor, 'policy.accepted', 'policy', 'wallet-funding-terms', {
         version: input.termsVersion, accepted: input.termsAccepted, depositRequestId: id,
       }, tx);
-      const result = await tx.execute(sql`INSERT INTO wallet_deposits(id,user_id,amount_cents,client_key,reference)
-        VALUES(${id},${actor.id},${input.amountCents},${input.clientKey},${reference})
+      const result = await tx.execute(sql`INSERT INTO wallet_deposits(id,user_id,amount_cents,requested_amount_cents,client_key,reference)
+        VALUES(${id},${actor.id},${totalCents},${input.amountCents},${input.clientKey},${reference})
         ON CONFLICT(user_id,client_key) DO UPDATE SET client_key=excluded.client_key
         RETURNING *`);
-      const deposit = result.rows[0] as { id: string; amount_cents: number };
-      if (deposit.amount_cents !== input.amountCents) throw new ConflictException('This request has a different amount. Start a new deposit.');
+      const deposit = result.rows[0] as { id: string; amount_cents: number; requested_amount_cents: number };
+      if (deposit.requested_amount_cents !== input.amountCents) throw new ConflictException('This request has a different amount. Start a new deposit.');
       if (deposit.id !== id) return deposit;
-      await this.audit.log(actor,'wallet.deposit_requested','wallet_deposit',id,{ amountCents:input.amountCents, reference },tx);
+      if (previous.rows.length) {
+        const previousIds = previous.rows.map(row => row.id);
+        await tx.execute(sql`UPDATE wallet_deposits SET status='SUPERSEDED',superseded_by=${id}
+          WHERE user_id=${actor.id} AND id=ANY(${previousIds}::text[]) AND status='PENDING'`);
+      }
+      await this.audit.log(actor,'wallet.deposit_requested','wallet_deposit',id,{
+        amountCents:totalCents, requestedAmountCents:input.amountCents, previousPendingCents:previousCents,
+        consolidatedRequestIds:previous.rows.map(row => row.id), reference,
+      },tx);
       await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
         VALUES(${actor.id},${'wallet-deposit-request:' + id},'Wallet deposit invoice ready',
           ${'Your deposit invoice is ready. EFT the requested amount using the unique reference. Funds stay pending until the bank transfer is confirmed.'},

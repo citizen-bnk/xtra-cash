@@ -107,7 +107,7 @@ export default function LiveBill({ token, onBack }: { token: string; onBack: () 
         </section>}
         {funding === 'wallet' && <section className="sq-card sq-schedule">
           <div className="sq-row"><strong>Top up wallet</strong><button className="sq-text-button" onClick={() => setFunding(null)}>Back to bill</button></div>
-          <WalletTopUp />
+          <WalletTopUp onComplete={() => { setFunding(null); void refresh().catch(cause => setError(cause instanceof Error ? cause.message : 'Could not refresh your bill.')); }} />
           <div className="sq-text-row">
             <button type="button" className="sq-secondary" disabled={busy || !online} onClick={() => void refresh().catch(cause => setError(cause instanceof Error ? cause.message : 'Could not check your wallet.'))}>Check wallet balance</button>
             <button type="button" className="sq-secondary" onClick={() => setFunding('loan')}>Use a personal loan</button>

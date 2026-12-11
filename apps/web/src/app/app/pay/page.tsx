@@ -35,6 +35,6 @@ export default function PayPage() {
       <Link href="/app/card" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><CreditCard className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">My card</strong><span className="block text-xs text-muted">View card and payment status</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
       <Link href="/app/receipts" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><ReceiptText className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">My receipts</strong><span className="block text-xs text-muted">Your restaurant shares and saved purchases</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
     </nav>
-    <Modal open={topUpOpen} onClose={() => { setTopUpOpen(false); void balance.reload(); }} title="Top up funds">{topUpOpen && <WalletTopUp />}</Modal>
+    <Modal open={topUpOpen} onClose={() => { setTopUpOpen(false); void balance.reload(); }} title="Top up funds">{topUpOpen && <WalletTopUp onComplete={() => { setTopUpOpen(false); void balance.reload(); }} />}</Modal>
   </section>;
 }

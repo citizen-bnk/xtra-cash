@@ -1,10 +1,12 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
+import { Banknote, Building2, ChevronDown, CreditCard, Landmark, Plus, ShieldCheck, Smartphone } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
 import { useApi, useAuth } from './api';
-import { Alert, Button, Card, Field, Input, MoneyInput, Select, StatusBadge } from './components';
+import { CelebrationEffects } from './celebration-effects';
+import { Alert, Button, Card, Field, Input, Modal, MoneyInput, Select, StatusBadge } from './components';
 
 type Deposit = { id: string; amount_cents: number; reference: string; status: string; note?: string; first_name?: string; last_name?: string };
 type Method = 'EFT' | 'CARD' | 'BANK' | 'DEBIT_CHECK' | 'PAYSHAP';
@@ -18,9 +20,13 @@ type BankOption = { code: string; name: string };
 type Beneficiary = { id: string; bankCode: string; last4: string; status: string; verifiedAt?: string | null };
 
 const presets = [10000, 20000, 50000, 100000, 200000];
-const methodLabels: Record<Method, string> = { EFT: 'EFT', CARD: 'Card', BANK: 'Bank account', DEBIT_CHECK: 'Debit check', PAYSHAP: 'PayShap' };
+const methods: { key: Method; label: string; icon: typeof Banknote }[] = [
+  { key: 'EFT', label: 'EFT', icon: Landmark }, { key: 'CARD', label: 'Card', icon: CreditCard },
+  { key: 'BANK', label: 'Bank', icon: Building2 }, { key: 'DEBIT_CHECK', label: 'Debit', icon: ShieldCheck },
+  { key: 'PAYSHAP', label: 'PayShap', icon: Smartphone },
+];
 
-export function WalletTopUp() {
+export function WalletTopUp({ onComplete }: { onComplete?: () => void }) {
   const { client } = useAuth();
   const data = useApi(c => c.request<WalletDetails>('GET', '/me/wallet/deposits'));
   const wallet = useApi(c => c.request<{ beneficiaries: Beneficiary[] }>('GET', '/wallet'));
@@ -28,42 +34,60 @@ export function WalletTopUp() {
   const [amount, setAmount] = useState<number | null>(null);
   const [addTenPercent, setAddTenPercent] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [pendingExpanded, setPendingExpanded] = useState(false);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const [method, setMethod] = useState<Method>('EFT');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [deposit, setDeposit] = useState<Deposit>();
+  const [success, setSuccess] = useState(false);
+  const [successAmount, setSuccessAmount] = useState(0);
+  const [successReference, setSuccessReference] = useState('');
   const [bankForm, setBankForm] = useState(false);
   const [bankCode, setBankCode] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [accountType, setAccountType] = useState('CHEQUE');
   const [password, setPassword] = useState('');
-  const [payShapPhone, setPayShapPhone] = useState('');
   const key = useRef('');
+  const onCompleteRef = useRef(onComplete);
+  useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
   const requestedCents = amount ? Math.round(amount) : 0;
   const extraCents = addTenPercent ? Math.round(requestedCents * 0.1) : 0;
   const dueCents = requestedCents + extraCents;
-  const pending = (data.data?.deposits ?? []).filter(item => item.status === 'PENDING' && item.id !== deposit?.id);
+  const pending = (data.data?.deposits ?? []).filter(item => item.status === 'PENDING');
   const pendingCents = pending.reduce((sum, item) => sum + Number(item.amount_cents), 0);
+  const totalToPayCents = pendingCents + dueCents;
   const savedBanks = wallet.data?.beneficiaries ?? [];
+
+  const closeSuccess = useCallback(() => {
+    setSuccess(false);
+    if (onCompleteRef.current) onCompleteRef.current();
+    else { setStep(1); setAmount(null); setAddTenPercent(false); setTermsAccepted(false); }
+  }, []);
+  useEffect(() => {
+    if (!success) return;
+    const timer = window.setTimeout(closeSuccess, 1900);
+    return () => window.clearTimeout(timer);
+  }, [success, onComplete]);
 
   function addPreset(cents: number) {
     setAmount(current => (current ?? 0) + cents);
     key.current = '';
-    setDeposit(undefined);
   }
   function next() {
-    if (dueCents < 100 || dueCents > 10000000) return;
-    setError(''); setStep(2);
+    if (dueCents < 100 || totalToPayCents > 10000000) return;
+    setError(''); setDetailsExpanded(false); setStep(2);
   }
   async function requestEft() {
-    if (dueCents < 100 || busy) return;
+    if (dueCents < 100 || totalToPayCents > 10000000 || !termsAccepted || busy) return;
     setBusy(true); setError('');
     try {
       key.current ||= crypto.randomUUID();
       const created = await client.request<Deposit>('POST', '/me/wallet/deposits', { amountCents: dueCents, clientKey: key.current, termsAccepted: true, termsVersion: '1.0-2026-12-11' });
-      setDeposit(created);
-      await data.reload();
+      setSuccessAmount(created.amount_cents);
+      setSuccessReference(created.reference);
+      setSuccess(true);
+      void data.reload();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not create your deposit request.'); }
     finally { setBusy(false); }
   }
@@ -77,72 +101,50 @@ export function WalletTopUp() {
     finally { setBusy(false); }
   }
 
-  return <div className="space-y-3">
+  return <div className="space-y-2.5">
     {(error || data.error) && <Alert tone="red">{error || data.error}</Alert>}
     {data.loading && !data.data && <p className="text-sm text-muted">Loading top-up options…</p>}
     {step === 1 && <>
-      <Card className="space-y-3 p-4">
-        <div><p className="text-sm font-semibold">How much to add?</p><p className="text-xs text-muted">Choose an amount or enter your own.</p></div>
-        <Field label="Top-up amount"><MoneyInput cents={amount} onCents={value => { setAmount(value); key.current = ''; setDeposit(undefined); }} aria-label="Top-up amount" /></Field>
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-          {presets.map(cents => <Button key={cents} type="button" variant="secondary" size="sm" className="min-h-10 px-2" onClick={() => addPreset(cents)}>
-            <span aria-hidden="true" className="font-bold text-brand-purple">+</span>{formatZAR(cents)}
-          </Button>)}
+      <Card className="space-y-2.5 p-3">
+        <div className="flex items-center gap-2"><Plus className="h-4 w-4 text-brand-purple" /><p className="text-sm font-bold">Add funds</p></div>
+        <Field label="Amount"><MoneyInput cents={amount} onCents={value => { setAmount(value); key.current = ''; }} aria-label="Amount to add" /></Field>
+        <div className="flex gap-2 overflow-x-auto pb-0.5">
+          {presets.map(cents => <button key={cents} type="button" className="flex min-h-9 shrink-0 items-center gap-1 rounded-xl border border-line bg-white px-2.5 text-xs font-semibold text-ink" onClick={() => addPreset(cents)}>
+            <Plus className="h-3.5 w-3.5 text-brand-purple" />{formatZAR(cents)}
+          </button>)}
         </div>
-        <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-brand-soft/60 px-3 py-2 text-sm">
+        <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-brand-soft/50 px-3 py-2 text-xs">
           <input type="checkbox" checked={addTenPercent} onChange={event => setAddTenPercent(event.target.checked)} className="h-4 w-4 accent-brand-purple" />
-          Add 10% to wallet <span className="ml-auto font-semibold">{formatZAR(extraCents)}</span>
+          <span>Add 10%</span><strong className="ml-auto">{formatZAR(extraCents)}</strong>
         </label>
-        <div className="flex items-center justify-between border-t border-line pt-3 text-sm"><span>Pay in next step</span><strong>{formatZAR(dueCents)}</strong></div>
-        <Button className="w-full" disabled={dueCents < 100 || dueCents > 10000000} onClick={next}>Review · Pay {formatZAR(dueCents)}</Button>
+        {pendingCents > 0 && <PendingSummary pending={pending} amountCents={pendingCents} expanded={pendingExpanded} onToggle={() => setPendingExpanded(value => !value)} />}
+        <Button className="w-full" disabled={dueCents < 100 || totalToPayCents > 10000000} onClick={next}>Continue · {formatZAR(totalToPayCents)}</Button>
       </Card>
-      {data.data?.deposits.filter(item => item.status === 'PENDING').length ? <div className="space-y-2">
-        <p className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">Already requested</p>
-        {data.data.deposits.filter(item => item.status === 'PENDING').slice(0, 4).map(item => <div key={item.id} className="flex items-center justify-between rounded-xl border border-line bg-white px-3 py-2 text-sm"><span>{item.reference}</span><strong>{formatZAR(item.amount_cents)}</strong></div>)}
-      </div> : null}
     </>}
 
-    {step === 2 && <div className="space-y-3">
-      <Card className="space-y-2 p-4">
-        <div className="flex items-center justify-between text-sm"><span>This top-up</span><strong>{formatZAR(dueCents)}</strong></div>
-        {extraCents > 0 && <div className="flex justify-between text-xs text-muted"><span>Includes 10% extra</span><span>{formatZAR(extraCents)}</span></div>}
-        {pending.length > 0 && <>
-          <div className="my-1 border-t border-line" />
-          <div className="flex justify-between text-xs"><span>{pending.length} other deposit{pending.length === 1 ? '' : 's'} pending</span><strong>{formatZAR(pendingCents)}</strong></div>
-          <details className="rounded-lg bg-surface px-2 py-1.5">
-            <summary className="cursor-pointer text-xs font-semibold text-brand-dark">View previous requests</summary>
-            <div className="max-h-36 space-y-1 overflow-y-auto py-2">{pending.map(item => <div key={item.id} className="flex justify-between gap-3 text-xs"><span className="truncate">{item.reference}</span><span className="shrink-0">{formatZAR(item.amount_cents)}</span></div>)}</div>
-          </details>
-          <div className="flex justify-between border-t border-line pt-2 text-sm"><span>Pending total, including this</span><strong>{formatZAR(pendingCents + dueCents)}</strong></div>
-        </>}
-      </Card>
+    {step === 2 && <div className="space-y-2.5">
+      {pendingCents > 0 && <PendingSummary pending={pending} amountCents={pendingCents} expanded={pendingExpanded} onToggle={() => setPendingExpanded(value => !value)} />}
       <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-ink">
         <input type="checkbox" checked={termsAccepted} onChange={event => setTermsAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-violet-700" />
         <span>I’ve read and agree to the <Link href="/terms#section-3" target="_blank" className="font-bold text-violet-800 underline">wallet funding terms</Link>.</span>
       </label>
-      <div className="grid grid-cols-3 gap-1 rounded-xl bg-brand-soft/60 p-1 sm:grid-cols-5">
-        {(['EFT', 'CARD', 'BANK', 'DEBIT_CHECK', 'PAYSHAP'] as Method[]).map(item => <button type="button" key={item} onClick={() => { setMethod(item); setError(''); }} className={`rounded-lg px-2 py-2 text-xs font-semibold ${method === item ? 'bg-white text-brand-dark shadow-sm' : 'text-muted'}`}>{methodLabels[item]}</button>)}
+      <div className="grid grid-cols-5 gap-1 rounded-2xl bg-brand-soft/50 p-1">
+        {methods.map(({ key: item, label, icon: Icon }) => <button type="button" key={item} aria-pressed={method === item} onClick={() => { setMethod(item); setDetailsExpanded(false); setError(''); }} className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-bold ${method === item ? 'bg-white text-brand-dark shadow-sm' : 'text-muted'}`}><Icon className="h-4 w-4" />{label}</button>)}
       </div>
 
-      {method === 'EFT' && <Card className="space-y-3 p-4">
-        {deposit ? <>
-          <div className="flex items-center justify-between"><p className="text-sm font-semibold">Deposit request ready</p><StatusBadge status={deposit.status} /></div>
-          <div className="rounded-xl bg-brand-soft/50 p-3 text-sm"><div className="flex justify-between"><span>Deposit</span><strong>{formatZAR(deposit.amount_cents)}</strong></div><p className="mt-2 text-xs text-muted">Use your reference exactly as shown</p><strong className="font-mono">{deposit.reference}</strong></div>
-          <p className="whitespace-pre-wrap text-sm">{data.data?.bankDetails}</p>
-          <p className="text-xs text-muted">Funds appear as pending until XTRA-CASH confirms the transfer. A deposit invoice is sent to your registered email.</p>
-        </> : <>
-          <p className="text-sm font-semibold">Pay by EFT</p>
-          <div className="rounded-xl bg-brand-soft/50 p-3 text-sm"><div className="flex justify-between"><span>Amount to deposit</span><strong>{formatZAR(dueCents)}</strong></div><p className="mt-2 text-xs text-muted">Your payment reference · {data.data?.referenceSource || 'Account reference'}</p><strong className="font-mono">{data.data?.depositReference || 'Create a request to generate reference'}</strong></div>
-          {data.data?.bankDetails ? <p className="whitespace-pre-wrap text-sm">{data.data.bankDetails}</p> : <p className="text-sm text-muted">Deposit account details are being set up.</p>}
-          <Button className="w-full" loading={busy} disabled={!termsAccepted || !data.data?.bankDetails} onClick={() => void requestEft()}>Create EFT request · {formatZAR(dueCents)}</Button>
-          <p className="text-xs text-muted">Previous pending requests stay separate above; each is reconciled individually.</p>
-        </>}
+      {method === 'EFT' && <Card className="space-y-2.5 p-3">
+        <button type="button" aria-expanded={detailsExpanded} onClick={() => setDetailsExpanded(value => !value)} className="flex w-full items-center gap-2 text-left text-sm font-bold"><Landmark className="h-4 w-4 text-brand-purple" /><span className="flex-1">EFT instructions</span><ChevronDown className={`h-4 w-4 transition-transform ${detailsExpanded ? 'rotate-180' : ''}`} /></button>
+        {detailsExpanded && <div className="space-y-2 rounded-xl bg-brand-soft/50 p-3 text-xs">
+          <p className="whitespace-pre-wrap">{data.data?.bankDetails || 'Deposit details are being set up.'}</p>
+          <div className="flex items-center justify-between gap-2 border-t border-line pt-2"><span>Reference · {data.data?.referenceSource || 'Account'}</span><strong className="truncate font-mono">{data.data?.depositReference || '—'}</strong></div>
+        </div>}
+        <Button className="w-full" loading={busy} disabled={!termsAccepted || !data.data?.bankDetails || totalToPayCents > 10000000} onClick={() => void requestEft()}>Request EFT · {formatZAR(totalToPayCents)}</Button>
       </Card>}
 
-      {method === 'CARD' && <Card className="space-y-2 p-4"><p className="text-sm font-semibold">Pay by card</p><p className="text-sm text-muted">Secure card top-ups will be available when the payment provider is connected. Card details are not collected or stored here.</p><Button className="w-full" disabled>Card top-up unavailable</Button></Card>}
+      {method === 'CARD' && <UnavailableMethod icon={<CreditCard className="h-4 w-4" />} label="Card payments are not active yet." />}
 
-      {method === 'BANK' && <Card className="space-y-3 p-4">
-        <div><p className="text-sm font-semibold">Linked bank accounts</p><p className="text-xs text-muted">Your saved account details are encrypted. Linking does not initiate a debit.</p></div>
+      {method === 'BANK' && <Card className="space-y-2.5 p-3">
+        <div className="flex items-center gap-2 text-sm font-bold"><Building2 className="h-4 w-4 text-brand-purple" /><span>Saved bank accounts</span></div>
         {savedBanks.length ? savedBanks.map(item => <div key={item.id} className="flex items-center justify-between rounded-xl border border-line px-3 py-2 text-sm"><span>{item.bankCode} ···· {item.last4}</span><StatusBadge status={item.status} /></div>) : <p className="text-sm text-muted">No saved bank accounts.</p>}
         {!bankForm ? <Button variant="secondary" className="w-full" onClick={() => setBankForm(true)}>+ Link bank account</Button> : <div className="space-y-3">
           <Field label="Bank"><Select value={bankCode} onChange={event => setBankCode(event.target.value)}><option value="">Choose bank</option>{(banks.data ?? []).map(bank => <option key={bank.code} value={bank.code}>{bank.name}</option>)}</Select></Field>
@@ -151,15 +153,35 @@ export function WalletTopUp() {
           <Field label="Confirm your password"><Input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" /></Field>
           <div className="flex gap-2"><Button loading={busy} disabled={!bankCode || accountNumber.length < 6 || !password} onClick={() => void linkBank()}>Save securely</Button><Button variant="secondary" disabled={busy} onClick={() => setBankForm(false)}>Cancel</Button></div>
         </div>}
-        <p className="text-xs text-muted">For now, use EFT to add funds. Automatic bank debit requires a connected debit-order provider.</p>
+        <button type="button" aria-expanded={detailsExpanded} onClick={() => setDetailsExpanded(value => !value)} className="flex w-full items-center justify-between border-t border-line pt-2 text-left text-xs text-muted">Bank account linking does not debit funds<ChevronDown className={`h-4 w-4 transition-transform ${detailsExpanded ? 'rotate-180' : ''}`} /></button>
+        {detailsExpanded && <p className="text-xs text-muted">Debit orders are not active yet. Your saved account is available for future connected payments.</p>}
       </Card>}
 
-      {method === 'DEBIT_CHECK' && <Card className="space-y-3 p-4"><p className="text-sm font-semibold">Debit check</p><p className="text-sm text-muted">A debit check verifies account details and requests authority for an immediate debit order. The debit-order connection is not active yet, so no money will be collected here.</p><Button variant="secondary" className="w-full" disabled>Debit check unavailable</Button><Button variant="secondary" className="w-full" onClick={() => setMethod('BANK')}>Link bank details</Button></Card>}
+      {method === 'DEBIT_CHECK' && <UnavailableMethod icon={<ShieldCheck className="h-4 w-4" />} label="Debit checks are not active yet." />}
 
-      {method === 'PAYSHAP' && <Card className="space-y-3 p-4"><p className="text-sm font-semibold">PayShap request</p><Field label="Mobile number"><Input inputMode="tel" placeholder="e.g. 072 123 4567" value={payShapPhone} onChange={event => setPayShapPhone(event.target.value)} /></Field><p className="text-xs text-muted">A PayShap payment request will be sent when the bank connection is enabled. EFT is available meanwhile.</p><Button className="w-full" disabled>PayShap request unavailable</Button></Card>}
-      <Button variant="secondary" className="w-full" onClick={() => { setStep(1); setError(''); }}>← Back to amount</Button>
+      {method === 'PAYSHAP' && <UnavailableMethod icon={<Smartphone className="h-4 w-4" />} label="PayShap requests are not active yet." />}
+      <Button variant="secondary" className="w-full" onClick={() => { setStep(1); setError(''); }}>Back</Button>
     </div>}
+    <Modal open={success} onClose={closeSuccess} title="EFT request created">
+      <div className="relative isolate overflow-hidden rounded-2xl bg-[linear-gradient(145deg,#faf5ff,#fff)] px-4 pb-4 pt-20 text-center">
+        <CelebrationEffects success chime />
+        <p className="mt-2 text-lg font-black text-ink">Request ready</p>
+        <p className="mt-1 text-sm font-bold text-brand-purple">{formatZAR(successAmount)}</p>
+        <p className="mt-1 text-xs text-muted">Use reference {successReference}. Funds stay pending until confirmed.</p>
+      </div>
+    </Modal>
   </div>;
+}
+
+function PendingSummary({ pending, amountCents, expanded, onToggle }: { pending: Deposit[]; amountCents: number; expanded: boolean; onToggle: () => void }) {
+  return <div className="rounded-xl border border-line bg-white px-3 py-2">
+    <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex w-full items-center gap-2 text-left text-xs"><Banknote className="h-4 w-4 text-amber-600" /><span className="flex-1 font-semibold">Previous pending</span><strong>{formatZAR(amountCents)}</strong><ChevronDown className={`h-4 w-4 text-muted transition-transform ${expanded ? 'rotate-180' : ''}`} /></button>
+    {expanded && <div className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-line pt-2">{pending.map(item => <div key={item.id} className="flex justify-between gap-3 text-[11px] text-muted"><span className="truncate">{item.reference}</span><span className="shrink-0">{formatZAR(item.amount_cents)}</span></div>)}</div>}
+  </div>;
+}
+
+function UnavailableMethod({ icon, label }: { icon: ReactNode; label: string }) {
+  return <div className="flex items-center gap-2 rounded-xl border border-line bg-white px-3 py-2.5 text-xs text-muted"><span className="text-brand-purple">{icon}</span><span className="flex-1">{label}</span><span className="rounded-full bg-slate-100 px-2 py-1 font-semibold">Soon</span></div>;
 }
 
 export function WalletDepositQueue() {
