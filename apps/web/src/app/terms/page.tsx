@@ -21,6 +21,7 @@ export default function TermsPage() {
     ] },
     { title: '4. Loans secured by cash collateral', body: [
       'If a product is specifically presented as a secured or collateral-backed loan, the separate offer and agreement must identify the collateral amount, who holds or controls it, permitted use, fees, repayment, default treatment and release conditions before you consent or transfer funds. Collateral is not the same as spendable wallet cash unless the agreement expressly says so.',
+      'Any reduced or zero fee linked to confirmed collateral applies only if the specific lender offer states which fee is reduced, the amount and the conditions. Collateral does not automatically remove interest, fees or other repayment obligations.',
       'Under the selected XTRA-CASH product design, collateral is intended to be released after the secured loan is fully repaid, subject to the signed agreement and any lawful outstanding amount. A normal wallet deposit request does not by itself create a loan, turn a deposit into collateral, or create a collateral hold. If the app has not shown a separate secured-loan agreement, this collateral arrangement has not been activated for that transaction.',
     ] },
     { title: '5. Repayments, collections and receipts', body: [
