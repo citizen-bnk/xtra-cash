@@ -9,6 +9,7 @@ import { CelebrationEffects } from './celebration-effects';
 import { Alert, Button, Card, Field, Input, Modal, MoneyInput, StatusBadge } from './components';
 
 type Deposit = { id: string; amount_cents: number; reference: string; status: string; note?: string; first_name?: string; last_name?: string };
+export type WalletTopUpSuccess = { title: string; amountCents: number; reference: string; message: string };
 type Method = 'EFT' | 'CARD' | 'BANK' | 'DEBIT_CHECK' | 'PAYSHAP';
 type WalletDetails = {
   bankDetails: string | null;
@@ -27,7 +28,7 @@ const methods: { key: Method; label: string; icon: typeof Banknote }[] = [
   { key: 'PAYSHAP', label: 'PayShap', icon: Smartphone },
 ];
 
-export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { onComplete?: () => void; onlyBankLink?: boolean; requestId?: string | null }) {
+export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { onComplete?: (success?: WalletTopUpSuccess) => void; onlyBankLink?: boolean; requestId?: string | null }) {
   const { client } = useAuth();
   const data = useApi(c => c.request<WalletDetails>('GET', '/me/wallet/deposits'));
   const wallet = useApi(c => c.request<{ beneficiaries: Beneficiary[]; bankLinkRequests: BankLinkRequest[] }>('GET', '/wallet'));
@@ -95,7 +96,8 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
       setSuccessReference(created.reference);
       setSuccessTitle('EFT request created');
       setSuccessMessage('Funds stay pending until XTRA-CASH confirms receipt.');
-      setSuccess(true);
+      if (onCompleteRef.current) onCompleteRef.current({ title: 'EFT request created', amountCents: created.amount_cents, reference: created.reference, message: 'Funds stay pending until XTRA-CASH confirms receipt.' });
+      else setSuccess(true);
       void data.reload();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not create your deposit request.'); }
     finally { setBusy(false); }
@@ -109,7 +111,11 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
       setSuccessAmount(0); setSuccessReference('');
       setSuccessTitle('Bank link request saved');
       setSuccessMessage(`${bank?.name ?? 'Your bank'} is on your pending list. We’ll notify you when you can securely continue linking it.`);
-      setBankModal(false); setSuccess(true);
+      setBankModal(false);
+      const message = `${bank?.name ?? 'Your bank'} is on your pending list. We’ll notify you when you can securely continue linking it.`;
+      setSuccessMessage(message);
+      if (onCompleteRef.current) onCompleteRef.current({ title: 'Bank link request saved', amountCents: 0, reference: '', message });
+      else setSuccess(true);
       await wallet.reload();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save your bank link request.'); }
     finally { setBankBusy(false); }
@@ -199,6 +205,23 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
       </div>
     </Modal>
   </div>;
+}
+
+export function WalletTopUpCelebration({ success, onClose }: { success: WalletTopUpSuccess | null; onClose: () => void }) {
+  useEffect(() => {
+    if (!success) return;
+    const timer = window.setTimeout(onClose, 1900);
+    return () => window.clearTimeout(timer);
+  }, [success, onClose]);
+  return <Modal open={!!success} onClose={onClose} title={success?.title ?? 'Success'}>
+    {success && <div className="relative isolate overflow-hidden rounded-2xl bg-[linear-gradient(145deg,#faf5ff,#fff)] px-4 pb-4 pt-20 text-center">
+      <CelebrationEffects success chime />
+      <p className="mt-2 text-lg font-black text-ink">Success</p>
+      {success.amountCents > 0 && <p className="mt-1 text-sm font-bold text-brand-purple">{formatZAR(success.amountCents)}</p>}
+      {success.reference && <p className="mt-1 text-xs font-semibold text-ink">Reference {success.reference}</p>}
+      <p className="mt-1 text-xs text-muted">{success.message}</p>
+    </div>}
+  </Modal>;
 }
 
 function PendingSummary({ pending, amountCents, expanded, onToggle }: { pending: Deposit[]; amountCents: number; expanded: boolean; onToggle: () => void }) {

@@ -2,7 +2,7 @@
 
 import PersonalLoanCheckout from './PersonalLoanCheckout';
 import { useCallback, useEffect, useState } from 'react';
-import { WalletTopUp, useAuth } from '@xtra/ui';
+import { WalletTopUp, WalletTopUpCelebration, useAuth, type WalletTopUpSuccess } from '@xtra/ui';
 import { ArrowLeft, CircleCheck, Clock3, LockKeyhole, Share2, Wallet } from 'lucide-react';
 
 type LiveItem = { id: string; label: string; amount_cents: number; tax_cents: number; bill_tip_cents: number; status: 'UNCLAIMED' | 'CLAIMED' | 'PAYMENT_PENDING' | 'PAID'; claimed_by: string | null; claimed_name: string | null };
@@ -12,6 +12,7 @@ const money = (cents: number) => `R${(cents / 100).toFixed(2)}`;
 export default function LiveBill({ token, onBack }: { token: string; onBack: () => void }) {
   const { client, me, loading } = useAuth();
   const [funding, setFunding] = useState<'wallet' | 'loan' | null>(null);
+  const [topUpSuccess, setTopUpSuccess] = useState<WalletTopUpSuccess | null>(null);
   useEffect(() => {
     if (!me?.id) return;
     const key = 'xc.checkout.' + me.id + '.' + token;
@@ -107,7 +108,7 @@ export default function LiveBill({ token, onBack }: { token: string; onBack: () 
         </section>}
         {funding === 'wallet' && <section className="sq-card sq-schedule">
           <div className="sq-row"><strong>Top up wallet</strong><button className="sq-text-button" onClick={() => setFunding(null)}>Back to bill</button></div>
-          <WalletTopUp onComplete={() => { setFunding(null); void refresh().catch(cause => setError(cause instanceof Error ? cause.message : 'Could not refresh your bill.')); }} />
+          <WalletTopUp onComplete={success => { setFunding(null); void refresh().catch(cause => setError(cause instanceof Error ? cause.message : 'Could not refresh your bill.')); if (success) setTopUpSuccess(success); }} />
           <div className="sq-text-row">
             <button type="button" className="sq-secondary" disabled={busy || !online} onClick={() => void refresh().catch(cause => setError(cause instanceof Error ? cause.message : 'Could not check your wallet.'))}>Check wallet balance</button>
             <button type="button" className="sq-secondary" onClick={() => setFunding('loan')}>Use a personal loan</button>
@@ -120,5 +121,5 @@ export default function LiveBill({ token, onBack }: { token: string; onBack: () 
         <p className="sq-note">The green tick follows a successful wallet debit. Merchant payout and emailed receipts require their own activated services.</p>
       </>}
     </div>
-  </div></main>;
+  </div><WalletTopUpCelebration success={topUpSuccess} onClose={() => setTopUpSuccess(null)} /></main>;
 }

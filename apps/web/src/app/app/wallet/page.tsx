@@ -3,12 +3,12 @@
 import { MerchantPayments } from '../../../components/merchant-payments';
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowDownLeft, ArrowUpRight, Banknote, ChevronDown, Clock3, MoreHorizontal, Plus, QrCode, ReceiptText, RefreshCw, Wallet } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Banknote, ChevronDown, ChevronRight, Clock3, MoreHorizontal, Plus, QrCode, ReceiptText, RefreshCw, Wallet } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
-import { Alert, BottomSheet, Button, Card, StatusBadge, WalletTopUp, WalletTransferView, useApi, useAuth, useLaunchStatus } from '@xtra/ui';
+import { Alert, BottomSheet, Button, Card, Modal, StatusBadge, WalletTopUp, WalletTopUpCelebration, WalletTransferView, useApi, useAuth, useLaunchStatus, type WalletTopUpSuccess } from '@xtra/ui';
 import { SpendingPowerBreakdown } from '@/components/SpendingPowerBreakdown';
 
-type Deposit = { id: string; amount_cents: number; reference: string; status: string; created_at: string };
+type Deposit = { id: string; amount_cents: number; reference: string; status: string; created_at: string; note?: string; decided_at?: string | null };
 type WalletTransfer = { id: string; reference: string; amount_cents: number; created_at: string; direction: 'SENT' | 'RECEIVED'; other_party: string };
 type Sheet = 'top-up' | 'transfer' | 'merchant' | 'more' | 'history' | 'bank-link' | null;
 
@@ -21,6 +21,8 @@ export default function WalletPage() {
   const [sheet, setSheet] = useState<Sheet>(null);
   const [linkRequestId, setLinkRequestId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<'deposits' | 'payments' | null>('payments');
+  const [topUpSuccess, setTopUpSuccess] = useState<WalletTopUpSuccess | null>(null);
+  const [selectedDeposit, setSelectedDeposit] = useState<Deposit | null>(null);
   useEffect(() => {
     const url = new URL(window.location.href);
     const requestId = url.searchParams.get('linkBankRequest');
@@ -74,13 +76,13 @@ export default function WalletPage() {
     <Card className="space-y-1.5 p-3">
       <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-extrabold text-[#32144e]">Recent activity</h2><button type="button" onClick={() => setSheet('history')} className="text-xs font-bold text-[#7100ad]">View all <ArrowUpRight size={13} className="inline" /></button></div>
       {payments.slice(0, 2).map(t => <div key={`p-${t.id}`} className="flex min-h-10 items-center justify-between gap-2 border-t border-line py-1.5 text-xs"><span className="flex min-w-0 items-center gap-2"><span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${t.direction === 'RECEIVED' ? 'bg-emerald-50 text-emerald-700' : 'bg-[#f4e7fb] text-[#7100ad]'}`}>{t.direction === 'RECEIVED' ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}</span><span className="min-w-0"><b className="block truncate">{t.direction === 'RECEIVED' ? 'From' : 'To'} {t.other_party}</b><span className="text-[10px] text-muted">{new Date(t.created_at).toLocaleDateString('en-ZA')}</span></span></span><strong className={t.direction === 'RECEIVED' ? 'shrink-0 text-emerald-700' : 'shrink-0'}>{t.direction === 'RECEIVED' ? '+' : '−'}{formatZAR(t.amount_cents)}</strong></div>)}
-      {deposits.slice(0, Math.max(0, 2 - payments.slice(0, 2).length)).map(d => <div key={`d-${d.id}`} className="flex min-h-10 items-center justify-between gap-2 border-t border-line py-1.5 text-xs"><span className="flex min-w-0 items-center gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-amber-50 text-amber-700"><Clock3 size={15} /></span><span className="min-w-0"><b className="block truncate">Wallet top-up</b><span className="text-[10px] text-muted">{d.reference}</span></span></span><span className="flex shrink-0 items-center gap-1.5"><strong>{formatZAR(d.amount_cents)}</strong><StatusBadge status={d.status} /></span></div>)}
+      {deposits.slice(0, Math.max(0, 2 - payments.slice(0, 2).length)).map(d => <button type="button" key={`d-${d.id}`} onClick={() => setSelectedDeposit(d)} className="flex min-h-10 w-full items-center justify-between gap-2 border-t border-line py-1.5 text-left text-xs"><span className="flex min-w-0 items-center gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-amber-50 text-amber-700"><Clock3 size={15} /></span><span className="min-w-0"><b className="block truncate">Wallet top-up</b><span className="text-[10px] text-muted">{d.reference}</span></span></span><span className="flex shrink-0 items-center gap-1.5"><strong>{formatZAR(d.amount_cents)}</strong><StatusBadge status={d.status} /><ChevronRight size={15} className="text-muted" /></span></button>)}
       {!payments.length && !deposits.length && <p className="border-t border-line py-2 text-xs text-muted">No transactions yet.</p>}
     </Card>
 
     <BottomSheet open={sheet !== null} title={title} onClose={() => { setSheet(null); void wallet.reload(); }}>
-      {sheet === 'top-up' && <WalletTopUp onComplete={() => { setSheet(null); void wallet.reload(); void spending.reload(); }} />}
-      {sheet === 'bank-link' && <WalletTopUp onlyBankLink requestId={linkRequestId} onComplete={() => { setSheet(null); void wallet.reload(); }} />}
+      {sheet === 'top-up' && <WalletTopUp onComplete={success => { setSheet(null); void wallet.reload(); void spending.reload(); if (success) setTopUpSuccess(success); }} />}
+      {sheet === 'bank-link' && <WalletTopUp onlyBankLink requestId={linkRequestId} onComplete={success => { setSheet(null); void wallet.reload(); if (success) setTopUpSuccess(success); }} />}
       {sheet === 'transfer' && <WalletTransferView />}
       {sheet === 'merchant' && <MerchantPayments onChange={() => void wallet.reload()} />}
       {sheet === 'more' && <div className="grid gap-2 pb-2">
@@ -93,8 +95,14 @@ export default function WalletPage() {
         <button type="button" onClick={() => setExpanded(expanded === 'payments' ? null : 'payments')} className="flex w-full items-center justify-between rounded-xl bg-[#f8f2fc] px-3 py-3 text-left"><span className="flex items-center gap-2 text-sm font-bold"><ArrowUpRight size={16} className="text-[#7100ad]" />Payments <span className="text-xs font-medium text-muted">{payments.length}</span></span><ChevronDown size={17} className={`transition-transform ${expanded === 'payments' ? 'rotate-180' : ''}`} /></button>
         {expanded === 'payments' && <div className="divide-y divide-line rounded-xl border border-line px-3">{payments.length ? payments.map(t => <div key={t.id} className="flex items-center justify-between gap-3 py-2.5 text-sm"><span className="min-w-0"><b className="block truncate">{t.direction === 'RECEIVED' ? 'From' : 'To'} {t.other_party}</b><span className="text-[10px] text-muted">{t.reference} · {new Date(t.created_at).toLocaleDateString('en-ZA')}</span></span><b className={t.direction === 'RECEIVED' ? 'shrink-0 text-emerald-700' : 'shrink-0'}>{t.direction === 'RECEIVED' ? '+' : '−'}{formatZAR(t.amount_cents)}</b></div>) : <p className="py-3 text-xs text-muted">No payments yet.</p>}</div>}
         <button type="button" onClick={() => setExpanded(expanded === 'deposits' ? null : 'deposits')} className="flex w-full items-center justify-between rounded-xl bg-[#f8f2fc] px-3 py-3 text-left"><span className="flex items-center gap-2 text-sm font-bold"><Plus size={16} className="text-[#7100ad]" />Deposits <span className="text-xs font-medium text-muted">{deposits.length}</span></span><ChevronDown size={17} className={`transition-transform ${expanded === 'deposits' ? 'rotate-180' : ''}`} /></button>
-        {expanded === 'deposits' && <div className="divide-y divide-line rounded-xl border border-line px-3">{deposits.length ? deposits.map(d => <div key={d.id} className="flex items-center justify-between gap-3 py-2.5 text-sm"><span className="min-w-0"><b className="block truncate">{d.reference}</b><span className="text-[10px] text-muted">{new Date(d.created_at).toLocaleDateString('en-ZA')}</span></span><span className="flex shrink-0 items-center gap-2"><b>{formatZAR(d.amount_cents)}</b><StatusBadge status={d.status} /></span></div>) : <p className="py-3 text-xs text-muted">No deposits yet.</p>}</div>}
+        {expanded === 'deposits' && <div className="divide-y divide-line rounded-xl border border-line px-3">{deposits.length ? deposits.map(d => <button type="button" key={d.id} onClick={() => setSelectedDeposit(d)} className="flex w-full items-center justify-between gap-3 py-2.5 text-left text-sm"><span className="min-w-0"><b className="block truncate">{d.reference}</b><span className="text-[10px] text-muted">{new Date(d.created_at).toLocaleDateString('en-ZA')}</span></span><span className="flex shrink-0 items-center gap-2"><b>{formatZAR(d.amount_cents)}</b><StatusBadge status={d.status} /><ChevronRight size={15} className="text-muted" /></span></button>) : <p className="py-3 text-xs text-muted">No deposits yet.</p>}</div>}
       </div>}
     </BottomSheet>
+    <WalletTopUpCelebration success={topUpSuccess} onClose={() => setTopUpSuccess(null)} />
+    <Modal open={!!selectedDeposit} onClose={() => setSelectedDeposit(null)} title="Top-up details">
+      {selectedDeposit && <div className="space-y-3 text-sm"><div className="flex items-center justify-between rounded-xl bg-[#f8f2fc] p-3"><span className="text-muted">Amount</span><strong className="text-lg">{formatZAR(selectedDeposit.amount_cents)}</strong></div><Detail label="Status"><StatusBadge status={selectedDeposit.status} /></Detail><Detail label="Reference">{selectedDeposit.reference}</Detail><Detail label="Requested">{new Date(selectedDeposit.created_at).toLocaleString('en-ZA')}</Detail>{selectedDeposit.decided_at && <Detail label="Updated">{new Date(selectedDeposit.decided_at).toLocaleString('en-ZA')}</Detail>}{selectedDeposit.note && <Detail label="Note">{selectedDeposit.note}</Detail>}</div>}
+    </Modal>
   </section>;
 }
+
+function Detail({ label, children }: { label: string; children: ReactNode }) { return <div className="flex items-start justify-between gap-3 border-b border-line pb-2"><span className="text-muted">{label}</span><span className="text-right font-semibold">{children}</span></div>; }

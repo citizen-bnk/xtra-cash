@@ -1,10 +1,10 @@
 'use client';
 import Image from 'next/image';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ArrowRight, Banknote, CreditCard, QrCode, ReceiptText, ScanLine, Wallet } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
-import { Alert, Loading, Modal, WalletTopUp, useApi, useLaunchStatus } from '@xtra/ui';
+import { Alert, Loading, Modal, WalletTopUp, WalletTopUpCelebration, useApi, useLaunchStatus, type WalletTopUpSuccess } from '@xtra/ui';
 import { SpendingPowerBreakdown } from '@/components/SpendingPowerBreakdown';
 
 const action = 'flex min-h-20 items-center gap-3 rounded-2xl border border-[#e8d9f3] bg-white p-4 text-left shadow-sm';
@@ -13,6 +13,8 @@ export default function PayPage() {
   const balance = useApi(c => c.consumer.balance());
   const launch = useLaunchStatus();
   const [topUpOpen, setTopUpOpen] = useState(false);
+  const [topUpSuccess, setTopUpSuccess] = useState<WalletTopUpSuccess | null>(null);
+  const closeSuccess = useCallback(() => setTopUpSuccess(null), []);
   const spending = balance.data?.xtraBalanceCents;
   const wallet = balance.data?.walletCents;
   return <section className="mx-auto w-full max-w-xl space-y-4 pb-6">
@@ -35,6 +37,7 @@ export default function PayPage() {
       <Link href="/app/card" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><CreditCard className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">My card</strong><span className="block text-xs text-muted">View card and payment status</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
       <Link href="/app/receipts" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><ReceiptText className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">My receipts</strong><span className="block text-xs text-muted">Your restaurant shares and saved purchases</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
     </nav>
-    <Modal open={topUpOpen} onClose={() => { setTopUpOpen(false); void balance.reload(); }} title="Top up funds">{topUpOpen && <WalletTopUp onComplete={() => { setTopUpOpen(false); void balance.reload(); }} />}</Modal>
+    <Modal open={topUpOpen} onClose={() => { setTopUpOpen(false); void balance.reload(); }} title="Top up funds">{topUpOpen && <WalletTopUp onComplete={success => { setTopUpOpen(false); void balance.reload(); if (success) setTopUpSuccess(success); }} />}</Modal>
+    <WalletTopUpCelebration success={topUpSuccess} onClose={closeSuccess} />
   </section>;
 }
