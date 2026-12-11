@@ -74,7 +74,7 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
   }, []);
   useEffect(() => {
     if (!success) return;
-    const timer = window.setTimeout(closeSuccess, 1900);
+    const timer = window.setTimeout(closeSuccess, 4200);
     return () => window.clearTimeout(timer);
   }, [success, closeSuccess]);
 
@@ -210,12 +210,12 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
 export function WalletTopUpCelebration({ success, onClose }: { success: WalletTopUpSuccess | null; onClose: () => void }) {
   useEffect(() => {
     if (!success) return;
-    const timer = window.setTimeout(onClose, 1900);
+    const timer = window.setTimeout(onClose, 4200);
     return () => window.clearTimeout(timer);
   }, [success, onClose]);
   return <Modal open={!!success} onClose={onClose} title={success?.title ?? 'Success'}>
     {success && <div className="relative isolate overflow-hidden rounded-2xl bg-[linear-gradient(145deg,#faf5ff,#fff)] px-4 pb-4 pt-20 text-center">
-      <CelebrationEffects success chime />
+      <CelebrationEffects success chime fullScreen />
       <p className="mt-2 text-lg font-black text-ink">Success</p>
       {success.amountCents > 0 && <p className="mt-1 text-sm font-bold text-brand-purple">{formatZAR(success.amountCents)}</p>}
       {success.reference && <p className="mt-1 text-xs font-semibold text-ink">Reference {success.reference}</p>}

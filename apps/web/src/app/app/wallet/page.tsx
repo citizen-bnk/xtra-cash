@@ -81,8 +81,8 @@ export default function WalletPage() {
     </Card>
 
     <BottomSheet open={sheet !== null} title={title} onClose={() => { setSheet(null); void wallet.reload(); }}>
-      {sheet === 'top-up' && <WalletTopUp onComplete={success => { setSheet(null); void wallet.reload(); void spending.reload(); if (success) setTopUpSuccess(success); }} />}
-      {sheet === 'bank-link' && <WalletTopUp onlyBankLink requestId={linkRequestId} onComplete={success => { setSheet(null); void wallet.reload(); if (success) setTopUpSuccess(success); }} />}
+      {sheet === 'top-up' && <WalletTopUp onComplete={success => { setSheet(null); void wallet.reload(); void spending.reload(); if (success) window.setTimeout(() => setTopUpSuccess(success), 350); }} />}
+      {sheet === 'bank-link' && <WalletTopUp onlyBankLink requestId={linkRequestId} onComplete={success => { setSheet(null); void wallet.reload(); if (success) window.setTimeout(() => setTopUpSuccess(success), 350); }} />}
       {sheet === 'transfer' && <WalletTransferView />}
       {sheet === 'merchant' && <MerchantPayments onChange={() => void wallet.reload()} />}
       {sheet === 'more' && <div className="grid gap-2 pb-2">
