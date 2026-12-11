@@ -322,7 +322,7 @@ export class LenderAiService {
     const p = products.find((x) => x.id === c.draft.offerId);
     return {
       ...view,
-      quote: p ? quoteLoan(app.amountCents, p) : null,
+      quote: p ? quoteLoan(app.amountCents, p, app.repaymentDays) : null,
       applicationStatus: app.status,
     };
   }
@@ -1067,7 +1067,7 @@ export class LenderAiService {
                 (!app.offerId || app.offerId === product.id) &&
                 (!product.applicationId || product.applicationId === app.id) &&
                 product.termMonths === app.termMonths &&
-                !!match &&
+                !!match && (product.repaymentDays ?? null) === (app.repaymentDays ?? null) &&
                 app.amountCents >= product.minAmountCents &&
                 app.amountCents <= offerCapacity(match, context.affordableCents)
               );
@@ -1075,8 +1075,8 @@ export class LenderAiService {
             if (!valid.length) return "AWAITING_VERIFIED_LENDER_DECISION";
             const goal = p.policy.goal ?? "COMPETITIVE_PRICE";
             valid.sort((a, b) => {
-              const aq = quoteLoan(app.amountCents, a.product),
-                bq = quoteLoan(app.amountCents, b.product);
+              const aq = quoteLoan(app.amountCents, a.product, app.repaymentDays),
+                bq = quoteLoan(app.amountCents, b.product, app.repaymentDays);
               const score =
                 goal === "MAXIMISE_RETURN"
                   ? bq.costOfCreditCents - aq.costOfCreditCents

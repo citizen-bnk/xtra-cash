@@ -6,6 +6,8 @@
 export interface LoanTerms {
   monthlyInterestRateBps: number;
   termMonths: number;
+  /** Optional single repayment due this many days after funds are received. */
+  repaymentDays?: number | null;
   initiationFeeCents: number;
   monthlyServiceFeeCents: number;
 }
@@ -35,8 +37,31 @@ export function amortisedPaymentCents(financedCents: number, rateBps: number, n:
   return Math.ceil((financedCents * r) / (1 - Math.pow(1 + r, -n)));
 }
 
-export function quoteLoan(principalCents: number, terms: LoanTerms): LoanQuote {
+export function quoteLoan(principalCents: number, terms: LoanTerms, repaymentDays?: number | null): LoanQuote {
   if (!Number.isInteger(principalCents) || principalCents <= 0) throw new Error('principal must be a positive integer (cents)');
+  repaymentDays ??= terms.repaymentDays;
+  if (repaymentDays) {
+    if (![1, 7, 30].includes(repaymentDays)) throw new Error('repaymentDays must be 1, 7 or 30');
+    const financed = principalCents + terms.initiationFeeCents;
+    const interest = Math.round(financed * (terms.monthlyInterestRateBps / 10_000) * (repaymentDays / 30));
+    const serviceFee = terms.monthlyServiceFeeCents;
+    const totalDue = financed + interest + serviceFee;
+    const schedule: ScheduledInstallment[] = [{
+      seq: 1,
+      principalCents: financed,
+      interestCents: interest,
+      serviceFeeCents: serviceFee,
+      amountCents: totalDue,
+    }];
+    return {
+      principalCents,
+      financedCents: financed,
+      monthlyInstallmentCents: totalDue,
+      totalRepayableCents: totalDue,
+      costOfCreditCents: totalDue - principalCents,
+      schedule,
+    };
+  }
   const n = terms.termMonths;
   const r = terms.monthlyInterestRateBps / 10_000;
   const financed = principalCents + terms.initiationFeeCents;
@@ -74,6 +99,12 @@ export function quoteLoan(principalCents: number, terms: LoanTerms): LoanQuote {
 export function maxPrincipalForInstallment(maxInstallmentCents: number, terms: LoanTerms): number {
   const available = maxInstallmentCents - terms.monthlyServiceFeeCents;
   if (available <= 0) return 0;
+  if (terms.repaymentDays) {
+    const multiplier = 1 + (terms.monthlyInterestRateBps / 10_000) * (terms.repaymentDays / 30);
+    let principal = Math.floor(available / multiplier) - terms.initiationFeeCents;
+    while (principal > 0 && quoteLoan(principal, terms).monthlyInstallmentCents > maxInstallmentCents) principal--;
+    return Math.max(0, principal);
+  }
   const r = terms.monthlyInterestRateBps / 10_000;
   const n = terms.termMonths;
   const pv = r === 0 ? available * n : (available * (1 - Math.pow(1 + r, -n))) / r;
@@ -94,4 +125,11 @@ export function addMonths(date: Date, months: number): Date {
   const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
   d.setUTCDate(Math.min(day, lastDay));
   return d;
+}
+
+/** Add whole calendar days while preserving the funding time and UTC day boundary. */
+export function addDays(date: Date, days: number): Date {
+  const result = new Date(date.getTime());
+  result.setUTCDate(result.getUTCDate() + days);
+  return result;
 }

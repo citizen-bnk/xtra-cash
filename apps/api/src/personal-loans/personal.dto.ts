@@ -3,16 +3,18 @@ import { EmploymentStatus, PROVINCES } from '@xtra/shared';
 export class PrecheckDto {
   @IsIn(['ID', 'PASSPORT']) identityType: 'ID' | 'PASSPORT';
   @IsString() @MinLength(6) @MaxLength(20) identityNumber: string;
-  @IsOptional() @IsInt() @Min(50000) @Max(10000000) amountCents?: number;
+  @IsOptional() @IsInt() @Min(10000) @Max(10000000) amountCents?: number;
   @IsOptional() @IsInt() @Min(1) @Max(24) termMonths?: number;
+  @IsOptional() @IsIn([1, 7, 30]) repaymentDays?: 1 | 7 | 30;
   @IsBoolean() @Equals(true) consent: boolean;
 }
 export class PersonalApplicationDto {
   @IsOptional() @IsBoolean() @Equals(true) routingConsent?:boolean;
   @IsOptional() @IsNumber() @Min(-90) @Max(90) latitude?:number;
   @IsOptional() @IsNumber() @Min(-180) @Max(180) longitude?:number;
-  @IsInt() @Min(50000) @Max(10000000) amountCents: number;
+  @IsInt() @Min(10000) @Max(10000000) amountCents: number;
   @IsInt() @Min(1) @Max(24) termMonths: number;
+  @IsOptional() @IsIn([1, 7, 30]) repaymentDays?: 1 | 7 | 30;
   @IsOptional() @IsIn(['Home & repairs', 'Education', 'Medical', 'Transport', 'Debt consolidation', 'Other']) purpose?: string;
   @IsOptional() @IsInt() @Min(0) @Max(100000000) monthlyIncomeCents?: number;
   @IsOptional() @IsInt() @Min(0) @Max(100000000) monthlyExpensesCents?: number;
@@ -22,8 +24,9 @@ export class PersonalApplicationDto {
   @IsOptional() @IsString() @MaxLength(80) vaultValidationId?: string;
 }
 export class AmendPersonalApplicationDto {
-  @IsOptional() @IsInt() @Min(50000) @Max(10000000) amountCents?: number;
+  @IsOptional() @IsInt() @Min(10000) @Max(10000000) amountCents?: number;
   @IsOptional() @IsInt() @Min(1) @Max(24) termMonths?: number;
+  @IsOptional() @IsIn([1, 7, 30]) repaymentDays?: 1 | 7 | 30 | null;
   @IsOptional() @IsIn(['Home & repairs', 'Education', 'Medical', 'Transport', 'Debt consolidation', 'Other']) purpose?: string;
   @IsOptional() @IsInt() @Min(0) @Max(100000000) monthlyIncomeCents?: number;
   @IsOptional() @IsInt() @Min(0) @Max(100000000) monthlyExpensesCents?: number;

@@ -5,7 +5,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
-import { LAUNCH_FEATURES, LAUNCH_MODES, type LaunchFeature, type LaunchMode, type LaunchRecord } from '@xtra/shared';
+import { LAUNCH_CATEGORIES, LAUNCH_FEATURES, LAUNCH_MODES, type LaunchCategory, type LaunchCategoryRecord, type LaunchFeature, type LaunchMode, type LaunchRecord } from '@xtra/shared';
 import { Db } from '../db/client';
 import { platformSettings } from '../db/schema';
 import { AuditService } from './audit.service';
@@ -17,6 +17,8 @@ const FEATURE = Symbol('launch-feature');
 export const RequiresLiveFeature = (feature: LaunchFeature) => SetMetadata(FEATURE, feature);
 const features = Object.keys(LAUNCH_FEATURES) as LaunchFeature[];
 const keyFor = (feature: LaunchFeature) => 'launch.' + feature;
+const categoryKeyFor = (category: LaunchCategory) => 'launch.category.' + category;
+const categories = Object.keys(LAUNCH_CATEGORIES) as LaunchCategory[];
 const modeSchema = z.enum(LAUNCH_MODES);
 const reasonCodeSchema = z.enum(['LAUNCH_READY', 'MAINTENANCE', 'PARTNER_DEPENDENCY', 'COMPLIANCE_REVIEW', 'NOT_LAUNCHED', 'RETIRED']);
 const reasonLabels = {
@@ -29,6 +31,11 @@ const changeSchema = z.object({
   expectedMode: modeSchema,
   expectedChangedAt: z.string().datetime().nullable(),
   reasonCode: reasonCodeSchema,
+}).strict();
+const categoryChangeSchema = z.object({
+  visible: z.boolean(),
+  expectedVisible: z.boolean(),
+  expectedChangedAt: z.string().datetime().nullable(),
 }).strict();
 
 function readMode(feature: LaunchFeature, value: unknown, walletTopupsConfigured = false): LaunchMode {
@@ -54,7 +61,44 @@ export class LaunchControlsService {
     });
   }
 
-  async assertLive(feature: LaunchFeature) {
+  async listCategories(): Promise<LaunchCategoryRecord[]> {
+    const rows = await this.db.select().from(platformSettings).where(inArray(platformSettings.key, categories.map(categoryKeyFor)));
+    const byKey = new Map(rows.map(row => [row.key, row]));
+    return categories.map(category => {
+      const row = byKey.get(categoryKeyFor(category));
+      if (row && row.value !== 'VISIBLE' && row.value !== 'HIDDEN') throw new ServiceUnavailableException('Feature category availability could not be verified.');
+      return { category, visible: row?.value !== 'HIDDEN', changedAt: row?.updatedAt.toISOString() ?? null };
+    });
+  }
+
+  async changeCategory(actor: AuthUser, category: LaunchCategory, input: z.infer<typeof categoryChangeSchema>): Promise<LaunchCategoryRecord> {
+    if (!actor.roles.includes('SUPER_ADMIN') || actor.supportSessionId) throw new ForbiddenException();
+    const key = categoryKeyFor(category);
+    return this.db.transaction(async tx => {
+      const [initial] = await tx.insert(platformSettings).values({ key, value: 'VISIBLE' })
+        .onConflictDoNothing({ target: platformSettings.key }).returning({ key: platformSettings.key });
+      const [current] = await tx.select().from(platformSettings).where(eq(platformSettings.key, key)).for('update');
+      const visible = current.value === 'VISIBLE';
+      const changedAt = initial ? null : current.updatedAt.toISOString();
+      if (visible !== input.expectedVisible || changedAt !== input.expectedChangedAt) throw new ConflictException('Another administrator changed this category. Refresh and try again.');
+      if (visible === input.visible) throw new BadRequestException('Choose a different visibility setting.');
+      const [saved] = await tx.update(platformSettings).set({ value: input.visible ? 'VISIBLE' : 'HIDDEN', updatedAt: new Date() })
+        .where(eq(platformSettings.key, key)).returning();
+      await this.audit.log(actor, 'launch_category.visibility_changed', 'launch_category', category, { visible, nextVisible: input.visible }, tx);
+      return { category, visible: input.visible, changedAt: saved.updatedAt.toISOString() };
+    });
+  }
+
+  private async categoryVisible(feature: LaunchFeature) {
+    const category = LAUNCH_FEATURES[feature].category;
+    const [row] = await this.db.select({ value: platformSettings.value }).from(platformSettings).where(eq(platformSettings.key, categoryKeyFor(category)));
+    if (row && row.value !== 'VISIBLE' && row.value !== 'HIDDEN') throw new ServiceUnavailableException('Feature category availability could not be verified.');
+    return row?.value !== 'HIDDEN';
+  }
+
+  async assertLive(feature: LaunchFeature, actorRoles?: string[]) {
+    if (actorRoles?.includes('SUPER_ADMIN')) return;
+    if (!await this.categoryVisible(feature)) throw new ServiceUnavailableException(LAUNCH_CATEGORIES[LAUNCH_FEATURES[feature].category].label + ' is not available.');
     const [row] = await this.db.select({ value: platformSettings.value })
       .from(platformSettings).where(eq(platformSettings.key, keyFor(feature)));
     const [depositSettings] = feature === 'walletTopups'
@@ -106,7 +150,8 @@ export class LaunchFeatureGuard implements CanActivate {
   constructor(private readonly reflector: Reflector, private readonly controls: LaunchControlsService) {}
   async canActivate(context: ExecutionContext) {
     const feature = this.reflector.getAllAndOverride<LaunchFeature>(FEATURE, [context.getHandler(), context.getClass()]);
-    if (feature) await this.controls.assertLive(feature);
+    const actor = context.switchToHttp().getRequest<{ user?: AuthUser }>().user;
+    if (feature) await this.controls.assertLive(feature, actor?.roles);
     return true;
   }
 }
@@ -117,11 +162,16 @@ export class LaunchControlsController {
 
   @Public() @Get('launch-status') @Header('Cache-Control', 'no-store')
   async publicStatus() {
-    return Object.fromEntries((await this.controls.list()).map(({ feature, mode }) => [feature, mode]));
+    const [features, categories] = await Promise.all([this.controls.list(), this.controls.listCategories()]);
+    const visibility = new Map(categories.map(row => [row.category, row.visible]));
+    return Object.fromEntries(features.map(({ feature, mode }) => [feature, visibility.get(LAUNCH_FEATURES[feature].category) === false ? 'HIDDEN' : mode]));
   }
 
   @Roles('SUPER_ADMIN') @Get('admin/launch-controls') @Header('Cache-Control', 'no-store')
   list() { return this.controls.list(); }
+
+  @Roles('SUPER_ADMIN') @Get('admin/launch-control-categories') @Header('Cache-Control', 'no-store')
+  listCategories() { return this.controls.listCategories(); }
 
   @Roles('SUPER_ADMIN') @Put('admin/launch-controls/:feature')
   change(@CurrentUser() actor: AuthUser, @Param('feature') feature: string, @Body() body: unknown) {
@@ -130,5 +180,12 @@ export class LaunchControlsController {
       throw new BadRequestException('Select a valid feature, status and audit reason.');
     }
     return this.controls.change(actor, feature as LaunchFeature, input.data);
+  }
+
+  @Roles('SUPER_ADMIN') @Put('admin/launch-control-categories/:category')
+  changeCategory(@CurrentUser() actor: AuthUser, @Param('category') category: string, @Body() body: unknown) {
+    const input = categoryChangeSchema.safeParse(body);
+    if (!categories.includes(category as LaunchCategory) || !input.success) throw new BadRequestException('Choose a valid category visibility.');
+    return this.controls.changeCategory(actor, category as LaunchCategory, input.data);
   }
 }

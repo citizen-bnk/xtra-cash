@@ -4,6 +4,8 @@ import { ChevronDown, Ellipsis, LogOut, X } from 'lucide-react';
 import { cx, Logo } from './components';
 import { WorkFormAssistant } from './work-assistant';
 import {LoanActionCentre} from './loan-actions';
+import { useLaunchStatus } from './launch-status';
+import type { LaunchFeature, LaunchMode } from '@xtra/shared';
 
 export interface NavItem {
   href: string;
@@ -14,6 +16,7 @@ export interface NavItem {
   badge?: number;
   exact?: boolean;
   group?: string;
+  feature?: LaunchFeature;
 }
 
 type LinkLike = React.ComponentType<{ href: string; className?: string; children: React.ReactNode; onClick?: () => void }>;
@@ -56,14 +59,19 @@ export function AppShell({
   const [open, setOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [expanded, setExpanded] = useState<{ pathname: string; group: string }>();
+  const launch = useLaunchStatus();
+  const modeFor = (item: NavItem): LaunchMode => item.feature ? launch?.[item.feature] ?? 'LIVE' : 'LIVE';
+  const visibleNav = nav.filter(item => modeFor(item) !== 'HIDDEN');
   const isActive = (n: NavItem) => (n.exact ? pathname === n.href : pathname === n.href || pathname.startsWith(n.href + '/'));
   // Phone tab bar: up to five sections fit; beyond that, four tabs plus "More".
-  const grouped = nav.some(item => item.group);
-  const groups = [...new Set(nav.flatMap(item => item.group ? [item.group] : []))];
-  const activeGroup = expanded?.pathname === pathname ? expanded.group : nav.find(isActive)?.group;
-  const tabs = grouped ? nav.filter(item => !item.group) : nav.length <= 5 ? nav : nav.slice(0, 4);
-  const more = grouped ? nav.filter(item => item.group) : nav.length <= 5 ? [] : nav.slice(4);
+  const grouped = visibleNav.some(item => item.group);
+  const groups = [...new Set(visibleNav.flatMap(item => item.group ? [item.group] : []))];
+  const activeRoute = nav.find(isActive);
+  const activeGroup = expanded?.pathname === pathname ? expanded.group : visibleNav.find(isActive)?.group;
+  const tabs = grouped ? visibleNav.filter(item => !item.group) : visibleNav.length <= 5 ? visibleNav : visibleNav.slice(0, 4);
+  const more = grouped ? visibleNav.filter(item => item.group) : visibleNav.length <= 5 ? [] : visibleNav.slice(4);
   const moreBadge = more.reduce((sum, n) => sum + (n.badge ?? 0), 0);
+  const blockedMode = activeRoute ? modeFor(activeRoute) : 'LIVE';
   const initials =
     userName
       .split(/\s+/)
@@ -72,25 +80,19 @@ export function AppShell({
       .map((w) => w[0]?.toUpperCase())
       .join('') || '•';
 
-  const renderLinks = (items: NavItem[], mobile: boolean) =>
-      items.map((n) => (
-        <Link
-          key={n.href}
-          href={n.href}
-          onClick={() => setOpen(false)}
-          className={cx(
-            'flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition',
-            mobile ? (isActive(n) ? 'bg-brand-soft text-brand-purple' : 'text-ink hover:bg-surface')
-              : (isActive(n) ? 'bg-brand-orange text-[#1b1030] shadow-sm' : 'text-white/90 hover:bg-white/10'),
-          )}
-        >
-          <n.icon className="h-4 w-4 shrink-0" />
-          <span className="flex-1">{n.label}</span>
-          {n.badge ? <span className="rounded-full bg-brand px-1.5 text-xs font-bold text-white">{n.badge}</span> : null}
-        </Link>
-      ));
+  const renderLinks = (items: NavItem[], mobile: boolean) => items.map((n) => {
+    const mode = modeFor(n);
+    const className = cx(
+      'flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition',
+      mobile ? (isActive(n) ? 'bg-brand-soft text-brand-purple' : 'text-ink hover:bg-surface')
+        : (isActive(n) ? 'bg-brand-orange text-[#1b1030] shadow-sm' : 'text-white/90 hover:bg-white/10'),
+      mode !== 'LIVE' && 'opacity-70',
+    );
+    const content = <><n.icon className="h-4 w-4 shrink-0" /><span className="flex-1">{n.label}</span>{mode !== 'LIVE' && <span className={cx('rounded-full px-1.5 py-0.5 text-[9px] font-bold', mobile ? 'bg-amber-100 text-amber-900' : 'bg-white/15 text-white')}>{mode === 'MAINTENANCE' ? 'Paused' : 'Soon'}</span>}{n.badge ? <span className="rounded-full bg-brand px-1.5 text-xs font-bold text-white">{n.badge}</span> : null}</>;
+    return mode === 'LIVE' ? <Link key={n.href} href={n.href} onClick={() => setOpen(false)} className={className}>{content}</Link> : <div key={n.href} aria-disabled="true" title={mode === 'MAINTENANCE' ? 'Temporarily unavailable' : 'Coming soon'} className={className}>{content}</div>;
+  });
   const renderGroups = (mobile: boolean) => groups.map(group => {
-    const items = nav.filter(item => item.group === group);
+    const items = visibleNav.filter(item => item.group === group);
     const badge = items.reduce((sum, item) => sum + (item.badge ?? 0), 0);
     const expandedGroup = activeGroup === group;
     return <div key={group}>
@@ -106,8 +108,8 @@ export function AppShell({
     </div>;
   });
   const links = (
-    <nav aria-label="Workspace navigation" className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain pb-2">
-      {renderLinks(grouped ? tabs : nav, false)}
+      <nav aria-label="Workspace navigation" className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain pb-2">
+      {renderLinks(grouped ? tabs : visibleNav, false)}
       {grouped && renderGroups(false)}
     </nav>
   );
@@ -153,15 +155,12 @@ export function AppShell({
       {(tabs.length > 1 || more.length > 0) && (
         <nav aria-label={section} className="safe-pb fixed inset-x-0 bottom-0 z-30 border-t border-line/70 bg-white/95 backdrop-blur-md lg:hidden">
           <div className="mx-auto grid max-w-lg" style={{ gridTemplateColumns: `repeat(${tabs.length + (more.length ? 1 : 0)}, minmax(0, 1fr))` }}>
-            {tabs.map((n) => (
-              <Link key={n.href} href={n.href} className={cx('pressable relative flex flex-col items-center gap-1 pt-2 pb-1.5 text-[11px] font-semibold', isActive(n) ? 'text-ink' : 'text-muted')}>
-                <span className={cx('grid h-7 w-12 place-items-center rounded-full', isActive(n) && 'bg-brand-soft')}>
-                  <n.icon className={cx('h-5 w-5', isActive(n) && 'text-brand')} />
-                </span>
-                <span className="max-w-full truncate px-1">{n.short ?? n.label.split(' ')[0]}</span>
-                {n.badge ? <span className="absolute right-[18%] top-1 min-w-4 rounded-full bg-brand px-1 text-center text-[10px] font-bold leading-4 text-white">{n.badge}</span> : null}
-              </Link>
-            ))}
+            {tabs.map((n) => {
+              const disabled = modeFor(n) !== 'LIVE';
+              const item = <><span className={cx('grid h-7 w-12 place-items-center rounded-full', isActive(n) && 'bg-brand-soft')}><n.icon className={cx('h-5 w-5', isActive(n) && 'text-brand')} /></span><span className="max-w-full truncate px-1">{disabled ? 'Soon' : n.short ?? n.label.split(' ')[0]}</span>{n.badge ? <span className="absolute right-[18%] top-1 min-w-4 rounded-full bg-brand px-1 text-center text-[10px] font-bold leading-4 text-white">{n.badge}</span> : null}</>;
+              const className = cx('pressable relative flex flex-col items-center gap-1 pt-2 pb-1.5 text-[11px] font-semibold', isActive(n) ? 'text-ink' : 'text-muted', disabled && 'opacity-60');
+              return disabled ? <span key={n.href} aria-disabled="true" title={modeFor(n) === 'MAINTENANCE' ? 'Temporarily unavailable' : 'Coming soon'} className={className}>{item}</span> : <Link key={n.href} href={n.href} className={className}>{item}</Link>;
+            })}
             {more.length > 0 && (
               <button onClick={() => setOpen(true)} className={cx('pressable relative flex flex-col items-center gap-1 pt-2 pb-1.5 text-[11px] font-semibold', more.some(isActive) ? 'text-ink' : 'text-muted')}>
                 <span className={cx('grid h-7 w-12 place-items-center rounded-full', more.some(isActive) && 'bg-brand-soft')}>
@@ -189,13 +188,7 @@ export function AppShell({
               </button>
             </div>
             <nav className="grid gap-1 p-3">
-              {grouped ? renderGroups(true) : (tabs.length > 1 ? more : nav).map((n) => (
-                <Link key={n.href} href={n.href} onClick={() => setOpen(false)} className={cx('pressable flex min-h-12 items-center gap-3 rounded-2xl px-3 text-sm font-semibold', isActive(n) ? 'bg-brand-soft text-ink' : 'text-ink')}>
-                  <span className="grid h-9 w-9 place-items-center rounded-xl bg-surface"><n.icon className={cx('h-5 w-5', isActive(n) ? 'text-brand' : 'text-muted')} /></span>
-                  <span className="flex-1">{n.label}</span>
-                  {n.badge ? <span className="rounded-full bg-brand px-2 text-xs font-bold text-white">{n.badge}</span> : null}
-                </Link>
-              ))}
+              {grouped ? renderGroups(true) : renderLinks(tabs.length > 1 ? more : visibleNav, true)}
             </nav>
             {footer && <div className="px-5 pb-2 text-sm">{footer}</div>}
             {switchApps.length > 0 && <div className="border-t border-line px-3 py-3"><div className="mb-2 px-2 text-[10px] font-bold uppercase tracking-[.16em] text-muted">Switch workspace</div><div className="grid gap-1">{switchApps.map(app => <Link key={app.href} href={app.href} onClick={() => setOpen(false)} className={cx('pressable flex min-h-11 items-center justify-between rounded-xl px-3 text-sm font-semibold', app.current ? 'bg-brand-soft text-brand-purple' : 'text-ink hover:bg-surface')}>{app.label}{app.current && <span className="text-[10px] uppercase tracking-wider">Current</span>}</Link>)}</div></div>}
@@ -210,7 +203,7 @@ export function AppShell({
       <main className={cx('lg:pl-60', nav.length > 1 && 'pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] lg:pb-0')}>
         <header className={cx('sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-white/10 bg-gradient-to-r from-[#1b1030] via-[#5c2394] to-[#a617d3] px-4 py-2 text-white [&_button]:border-white/20 [&_button]:bg-white/10 [&_button]:text-white', topBarClassName)}>{topBarContent ?? <div className="hidden text-sm font-bold text-white/90 lg:block">{section}</div>}<div className="ml-auto flex items-center gap-2">{switchApps.length > 0 && <div className="hidden items-center gap-1.5 sm:flex">{switchApps.filter(x => !x.current).map(app => <Link key={app.href} href={app.href} className="rounded-full border border-white/30 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20">{app.label}</Link>)}</div>}<WorkFormAssistant pathname={pathname}/><LoanActionCentre/>{accountMenu.length > 0 && <button type="button" aria-label="Open account menu" aria-expanded={accountOpen} onClick={() => setAccountOpen(value => !value)} className="hidden items-center gap-1 rounded-full border border-white/30 px-1.5 py-1 lg:flex"><span className="grid h-8 w-8 place-items-center rounded-full bg-white text-xs font-bold text-[#5c2394]">{initials}</span><ChevronDown className="h-4 w-4" /></button>}</div></header>
         {accountOpen && accountMenu.length > 0 && <><button type="button" aria-label="Close account menu" className="fixed inset-0 z-30 cursor-default bg-transparent" onClick={() => setAccountOpen(false)} /><div role="menu" aria-label="Account" className="fixed right-3 top-[calc(env(safe-area-inset-top,0px)+3.6rem)] z-40 w-64 rounded-2xl border border-line bg-white p-2 text-ink shadow-xl lg:right-5 lg:top-14"><div className="border-b border-line px-3 py-2"><strong className="block truncate text-sm">{userName}</strong>{userEmail && <span className="block truncate text-xs text-muted">{userEmail}</span>}</div>{accountMenu.map(item => <Link key={item.href} href={item.href} onClick={() => setAccountOpen(false)} className="block rounded-xl px-3 py-2.5 text-sm font-medium hover:bg-surface">{item.label}</Link>)}{switchApps.filter(item => !item.current).map(item => <Link key={item.href} href={item.href} onClick={() => setAccountOpen(false)} className="block rounded-xl px-3 py-2.5 text-sm font-medium hover:bg-surface">Open {item.label}</Link>)}<button type="button" onClick={() => { setAccountOpen(false); onLogout(); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-red-600 hover:bg-red-50"><LogOut size={16} /> Log out</button></div></>}
-        <div className={cx('mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8', contentClassName)}>{children}</div>
+        <div className={cx('mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8', contentClassName)}>{blockedMode !== 'LIVE' ? <div className="mx-auto max-w-lg rounded-2xl border border-amber-200 bg-white p-6 text-center shadow-sm"><div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-amber-50 text-amber-700"><Ellipsis className="h-6 w-6" /></div><h1 className="mt-3 text-lg font-black text-ink">{blockedMode === 'MAINTENANCE' ? 'Temporarily unavailable' : blockedMode === 'HIDDEN' ? 'Not available' : 'Coming soon'}</h1><p className="mt-1 text-sm text-muted">{activeRoute?.label} is not available right now.</p></div> : children}</div>
       </main>
     </div>
   );

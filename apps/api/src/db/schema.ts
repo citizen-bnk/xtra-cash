@@ -224,6 +224,7 @@ export const loanOffers = pgTable(
     active: boolean('active').notNull().default(true),
     monthlyInterestRateBps: integer('monthly_interest_rate_bps').notNull(),
     termMonths: integer('term_months').notNull(),
+    repaymentDays: integer('repayment_days'),
     initiationFeeCents: integer('initiation_fee_cents').notNull().default(0),
     monthlyServiceFeeCents: integer('monthly_service_fee_cents').notNull().default(0),
     minAmountCents: integer('min_amount_cents').notNull().default(10000),
@@ -266,7 +267,7 @@ export const authChallenges = pgTable('auth_challenges', {
 
 export const personalLoanApplications = pgTable('personal_loan_applications', {
   id: id(), userId: text('user_id').notNull().references(() => users.id),
-  amountCents: integer('amount_cents').notNull(), termMonths: integer('term_months').notNull(),
+  amountCents: integer('amount_cents').notNull(), termMonths: integer('term_months').notNull(), repaymentDays: integer('repayment_days'),
   purpose: text('purpose').notNull(), monthlyIncomeCents: integer('monthly_income_cents').notNull(),
   monthlyExpensesCents: integer('monthly_expenses_cents').notNull(),
   status: text('status').$type<'SUBMITTED' | 'REFERRED' | 'UNDER_REVIEW' | 'ACTION_REQUIRED' | 'OFFERS_AVAILABLE' | 'OFFERED' | 'ACCEPTED' | 'FUNDING_PENDING' | 'DISBURSED' | 'FUNDING_FAILED' | 'DECLINED' | 'CANCELLED'>().notNull().default('SUBMITTED'),
@@ -337,6 +338,7 @@ export const loans = pgTable(
     termMonths: integer('term_months').notNull(),
     initiationFeeCents: integer('initiation_fee_cents').notNull(),
     monthlyServiceFeeCents: integer('monthly_service_fee_cents').notNull(),
+    repaymentDays: integer('repayment_days'),
     totalRepayableCents: integer('total_repayable_cents').notNull(),
     outstandingCents: integer('outstanding_cents').notNull(),
     status: loanStatusEnum('status').notNull().default('ACTIVE'),

@@ -45,7 +45,7 @@ export default function WalletPage() {
   const deposits = wallet.data?.deposits ?? [];
   const payments = transfers.data ?? [];
   const title = sheet === 'top-up' ? 'Add funds' : sheet === 'bank-link' ? 'Link bank account' : sheet === 'transfer' ? 'Bank transfer' : sheet === 'merchant' ? 'Pay merchant' : sheet === 'history' ? 'Wallet activity' : 'More wallet actions';
-  const actionTile = (icon: ReactNode, label: string, onClick: () => void, disabled = false) => <button type="button" disabled={disabled} onClick={onClick} className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#eadcf3] bg-white px-2 py-2 text-xs font-bold text-[#42145f] shadow-sm transition hover:border-[#a617d3] hover:bg-[#fbf6ff] disabled:opacity-45"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f4e7fb] text-[#8200c5]">{icon}</span>{label}</button>;
+  const actionTile = (icon: ReactNode, label: string, onClick: () => void, disabled = false) => <button type="button" disabled={disabled} onClick={onClick} className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#eadcf3] bg-white px-2 py-2 text-xs font-bold text-[#42145f] shadow-sm transition hover:border-[#a617d3] hover:bg-[#fbf6ff] disabled:opacity-55"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f4e7fb] text-[#8200c5]">{icon}</span>{label}{disabled && <span className="text-[9px] font-semibold text-amber-800">Coming soon</span>}</button>;
 
   return <section className="mx-auto w-full max-w-xl space-y-3 pb-4" aria-labelledby="wallet-title">
     <div className="flex items-center justify-between gap-2">
@@ -55,7 +55,7 @@ export default function WalletPage() {
 
     <Card className="overflow-hidden border-0 bg-gradient-to-br from-[#32144e] via-[#5c2394] to-[#8500bb] p-0 text-white shadow-lg">
       <div className="flex items-start justify-between gap-3 px-4 pb-3 pt-4">
-        <div className="min-w-0"><p className="text-xs font-semibold text-white/75">Wallet balance</p><p className="mt-0.5 truncate text-3xl font-black tabular-nums">{wallet.loading && !wallet.data ? '…' : formatZAR(total)}</p><p className="mt-1 text-xs text-white/85">Available <strong className="text-white">{formatZAR(available)}</strong>{pending > 0 && <span className="ml-2 text-amber-200">· {formatZAR(pending)} pending</span>}</p></div>
+        <div className="min-w-0"><p className="text-xs font-semibold text-white/75">Wallet balance</p><p className="mt-0.5 truncate text-[clamp(1.5rem,8vw,1.875rem)] font-black tabular-nums">{wallet.loading && !wallet.data ? '…' : formatZAR(total)}</p><p className="mt-1 text-[clamp(.65rem,3vw,.75rem)] text-white/85">Available <strong className="text-white">{formatZAR(available)}</strong>{pending > 0 && <span className="ml-2 text-amber-200">· {formatZAR(pending)} pending</span>}</p></div>
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-white/15"><Wallet size={22} /></span>
       </div>
       <div className="mx-4 mb-3 rounded-xl border border-white/15 bg-white/10 p-2.5">
@@ -67,9 +67,9 @@ export default function WalletPage() {
     {wallet.error && <Alert tone="amber">Wallet could not refresh. Tap refresh to retry.</Alert>}
 
     <div className="grid grid-cols-4 gap-2">
-      {actionTile(<Plus size={19} />, 'Add funds', () => setSheet('top-up'))}
+      {actionTile(<Plus size={19} />, 'Add funds', () => setSheet('top-up'), launch?.walletTopups !== 'LIVE')}
       {launch?.walletTransfers === 'LIVE' ? <Link href="/app/wallet/scan" className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#eadcf3] bg-white px-2 py-2 text-xs font-bold text-[#42145f] shadow-sm"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f4e7fb] text-[#8200c5]"><QrCode size={19} /></span>Pay</Link> : actionTile(<QrCode size={19} />, 'Pay', () => {}, true)}
-      <Link href="/app/wallet/receive" className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#eadcf3] bg-white px-2 py-2 text-xs font-bold text-[#42145f] shadow-sm"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f4e7fb] text-[#8200c5]"><ArrowDownLeft size={19} /></span>Receive</Link>
+      {launch?.walletTransfers === 'LIVE' ? <Link href="/app/wallet/receive" className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#eadcf3] bg-white px-2 py-2 text-xs font-bold text-[#42145f] shadow-sm"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f4e7fb] text-[#8200c5]"><ArrowDownLeft size={19} /></span>Receive</Link> : actionTile(<ArrowDownLeft size={19} />, 'Receive', () => {}, true)}
       {actionTile(<MoreHorizontal size={20} />, 'More', () => setSheet('more'))}
     </div>
 

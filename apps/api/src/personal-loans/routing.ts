@@ -177,7 +177,7 @@ export class RoutingService {
     const result = [];
     for (const o of ctx.eligible) {
       if (
-        o.termMonths !== app.termMonths ||
+        o.termMonths !== app.termMonths || (o.repaymentDays ?? null) !== (app.repaymentDays ?? null) ||
         app.amountCents < o.minAmountCents ||
         app.amountCents > offerCapacity(o, ctx.affordableCents)
       )
@@ -202,12 +202,13 @@ export class RoutingService {
         )
           continue;
       }
-      const q = quoteLoan(app.amountCents, o);
+      const q = quoteLoan(app.amountCents, o, app.repaymentDays);
       result.push({
         offerId: o.offerId,
         lenderId: o.lenderId,
         lenderName: o.lenderName,
         offerName: o.offerName,
+        repaymentDays: o.repaymentDays,
         totalRepayableCents: q.totalRepayableCents,
         distanceKm: distance,
         province: ctx.profile?.province,

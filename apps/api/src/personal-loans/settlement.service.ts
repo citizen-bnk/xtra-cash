@@ -10,7 +10,7 @@ import {
 import { and, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import { createHash, randomUUID } from "crypto";
 import { compare } from "bcryptjs";
-import { addMonths, quoteLoan, formatZAR } from "@xtra/shared";
+import { addDays, addMonths, quoteLoan, formatZAR } from "@xtra/shared";
 import { z } from "zod";
 import { InjectDb } from "../common/db.module";
 import { Db, DbOrTx } from "../db/client";
@@ -375,7 +375,8 @@ export class SettlementService {
         throw new BadRequestException(
           "Product exceeds configured pricing limits.",
         );
-      const quote = quoteLoan(app.amountCents, offer);
+      if ((offer.repaymentDays ?? null) !== (app.repaymentDays ?? null)) throw new BadRequestException('This offer does not support the applicant’s selected repayment date.');
+      const quote = quoteLoan(app.amountCents, offer, app.repaymentDays);
       if (
         quote.monthlyInstallmentCents >
         app.monthlyIncomeCents - app.monthlyExpensesCents
@@ -388,13 +389,18 @@ export class SettlementService {
         offerId: offer.id,
         principalCents: app.amountCents,
         termMonths: offer.termMonths,
+        repaymentDays: app.repaymentDays,
         monthlyInterestRateBps: offer.monthlyInterestRateBps,
         initiationFeeCents: offer.initiationFeeCents,
         monthlyServiceFeeCents: offer.monthlyServiceFeeCents,
         totalRepayableCents: quote.totalRepayableCents,
         monthlyInstallmentCents: quote.monthlyInstallmentCents,
       };
-      const content = `XTRA-CASH PERSONAL LOAN — PRE-AGREEMENT QUOTATION AND CREDIT AGREEMENT\nApplication: ${app.id}\nBorrower: ${u.firstName} ${u.lastName}\nLender: ${lender.name}\nNCR reference: ${lender.ncrNumber}\nLoan payment amount: ${formatZAR(app.amountCents)}\nMonthly interest: ${(offer.monthlyInterestRateBps / 100).toFixed(2)}%\nInitiation fee financed: ${formatZAR(offer.initiationFeeCents)}\nMonthly service fee: ${formatZAR(offer.monthlyServiceFeeCents)}\nTerm: ${offer.termMonths} months\nFirst monthly instalment: ${formatZAR(quote.monthlyInstallmentCents)}\nTotal repayable: ${formatZAR(quote.totalRepayableCents)}\nTotal credit cost: ${formatZAR(quote.costOfCreditCents)}\nCredit cost multiple: ${(quote.totalRepayableCents / app.amountCents).toFixed(4)}\nInstalment amounts: ${quote.schedule.map((i) => `${i.seq}: ${formatZAR(i.amountCents)}`).join("; ")}\nInstalment dates: monthly from one month after payment confirmation. Exact dates are issued on your funding receipt.\nOffer expires: ${expires.toISOString()}\nAcceptance alone does not confirm payment has been sent. A bank withdrawal is a separate transfer of your available cash and does not create another loan.\n\nLENDER-APPROVED TERMS\n${input.agreementTerms?.trim() || "Approved lender terms are recorded in the selected personal-loan product and will be shown to the applicant before acceptance."}`;
+      const scheduleTerms = app.repaymentDays
+        ? `Single repayment: ${formatZAR(quote.totalRepayableCents)}, due ${app.repaymentDays} day${app.repaymentDays === 1 ? '' : 's'} after funds are received.`
+        : `Term: ${offer.termMonths} months\nMonthly instalment: ${formatZAR(quote.monthlyInstallmentCents)}\nInstalment dates: monthly from one month after payment confirmation. Exact dates are issued on your funding receipt.`;
+      const serviceFeeLabel = app.repaymentDays ? 'Service fee' : 'Monthly service fee';
+      const content = `XTRA-CASH PERSONAL LOAN — PRE-AGREEMENT QUOTATION AND CREDIT AGREEMENT\nApplication: ${app.id}\nBorrower: ${u.firstName} ${u.lastName}\nLender: ${lender.name}\nNCR reference: ${lender.ncrNumber}\nLoan payment amount: ${formatZAR(app.amountCents)}\nInterest rate: ${(offer.monthlyInterestRateBps / 100).toFixed(2)}% per month\nInitiation fee financed: ${formatZAR(offer.initiationFeeCents)}\n${serviceFeeLabel}: ${formatZAR(offer.monthlyServiceFeeCents)}\n${scheduleTerms}\nTotal repayable: ${formatZAR(quote.totalRepayableCents)}\nTotal credit cost: ${formatZAR(quote.costOfCreditCents)}\nCredit cost multiple: ${(quote.totalRepayableCents / app.amountCents).toFixed(4)}\nInstalment amounts: ${quote.schedule.map((i) => `${i.seq}: ${formatZAR(i.amountCents)}`).join("; ")}\nOffer expires: ${expires.toISOString()}\nAcceptance alone does not confirm payment has been sent. A bank withdrawal is a separate transfer of your available cash and does not create another loan.\n\nLENDER-APPROVED TERMS\n${input.agreementTerms?.trim() || "Approved lender terms are recorded in the selected personal-loan product and will be shown to the applicant before acceptance."}`;
       const guaranteeNotice = signedGuarantee ? `\n\nSigned guarantee reference: ${signedGuarantee.id}` : '';
       const fullContent = content + guaranteeNotice +
         `\n\nBANK DEPOSIT REFERENCE: ${terms.depositReference}\nThe lender pays the loan principal to the XTRA-CASH settlement account using this reference. After receipt is confirmed, the funds are credited to the applicant's XTRA-CASH wallet.`;
@@ -573,7 +579,7 @@ export class SettlementService {
         const evidence = await tx.execute(sql`SELECT 1 FROM disbursement_proofs WHERE application_id=${id} LIMIT 1`);
         if (!evidence.rows.length) throw new BadRequestException('Upload proof of payment before recording this disbursement.');
       }
-      const t = ag.terms, q = quoteLoan(t.principalCents,t);
+      const t = ag.terms, q = quoteLoan(t.principalCents,t,t.repaymentDays);
       const details = 'route' in input ? input : null;
       const route = details?.route ?? 'WALLET_DEPOSIT';
       const paidAt = details ? new Date(details.paidOn + 'T00:00:00+02:00') : new Date();
@@ -586,8 +592,8 @@ export class SettlementService {
         const [used] = await tx.select({id:externalLoanPayments.id}).from(externalLoanPayments).where(eq(externalLoanPayments.bankReference,details.bankReference));
         if (used) throw new ConflictException('This bank payment reference is already recorded.');
       }
-      const [loan] = await tx.insert(loans).values({userId:app.userId, offerId:t.offerId, lenderId:ag.lenderId, principalCents:t.principalCents, termMonths:t.termMonths, monthlyInterestRateBps:t.monthlyInterestRateBps, initiationFeeCents:t.initiationFeeCents, monthlyServiceFeeCents:t.monthlyServiceFeeCents, totalRepayableCents:q.totalRepayableCents, outstandingCents:q.totalRepayableCents}).returning();
-      await tx.insert(installments).values(q.schedule.map(i=>({loanId:loan.id,seq:i.seq,dueDate:addMonths(paidAt,i.seq),amountCents:i.amountCents})));
+      const [loan] = await tx.insert(loans).values({userId:app.userId, offerId:t.offerId, lenderId:ag.lenderId, principalCents:t.principalCents, termMonths:t.termMonths, monthlyInterestRateBps:t.monthlyInterestRateBps, initiationFeeCents:t.initiationFeeCents, monthlyServiceFeeCents:t.monthlyServiceFeeCents, repaymentDays:t.repaymentDays ?? null, totalRepayableCents:q.totalRepayableCents, outstandingCents:q.totalRepayableCents}).returning();
+      await tx.insert(installments).values(q.schedule.map(i=>({loanId:loan.id,seq:i.seq,dueDate:t.repaymentDays ? addDays(paidAt,t.repaymentDays) : addMonths(paidAt,i.seq),amountCents:i.amountCents})));
       const reference = t.depositReference ?? loanDepositReference(id);
       const [payment] = await tx.insert(externalLoanPayments).values({applicationId:id,agreementId:ag.id,depositReference:reference,amountCents:t.principalCents,note:input.note,confirmedBy:a.id,route,bankReference:details?.bankReference,paidAt}).returning();
       if (route==='WALLET_DEPOSIT') {
@@ -1179,7 +1185,7 @@ export class SettlementService {
           if (ag.loanId)
             throw new ConflictException("Agreement already funded.");
           const t = ag.terms,
-            q = quoteLoan(t.principalCents, t),
+            q = quoteLoan(t.principalCents, t, t.repaymentDays),
             now = new Date();
           const [loan] = await tx
             .insert(loans)
@@ -1192,6 +1198,7 @@ export class SettlementService {
               monthlyInterestRateBps: t.monthlyInterestRateBps,
               initiationFeeCents: t.initiationFeeCents,
               monthlyServiceFeeCents: t.monthlyServiceFeeCents,
+              repaymentDays: t.repaymentDays ?? null,
               totalRepayableCents: q.totalRepayableCents,
               outstandingCents: q.totalRepayableCents,
             })
@@ -1202,7 +1209,7 @@ export class SettlementService {
               q.schedule.map((i) => ({
                 loanId: loan.id,
                 seq: i.seq,
-                dueDate: addMonths(now, i.seq),
+                dueDate: t.repaymentDays ? addDays(now, t.repaymentDays) : addMonths(now, i.seq),
                 amountCents: i.amountCents,
               })),
             );

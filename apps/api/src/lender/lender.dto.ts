@@ -60,6 +60,7 @@ export class OfferDto extends CriteriaDto {
   @IsOptional() @IsBoolean() active?: boolean;
   @IsInt() @Min(0) @Max(2_000) monthlyInterestRateBps: number;
   @IsInt() @Min(1) @Max(24) termMonths: number;
+  @IsOptional() @IsIn([1, 7, 30]) repaymentDays?: 1 | 7 | 30 | null;
   @IsInt() @Min(0) @Max(200_000) initiationFeeCents: number;
   @IsInt() @Min(0) @Max(100_000) monthlyServiceFeeCents: number;
   @IsInt() @Min(5_000) minAmountCents: number;

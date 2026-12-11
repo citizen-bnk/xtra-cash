@@ -22,7 +22,7 @@ export class VaultLocationDto {
 }
 
 export class StartVaultValidationDto {
-  @IsInt() @Min(50000) @Max(10000000) amountCents: number;
+  @IsInt() @Min(10000) @Max(10000000) amountCents: number;
   @IsInt() @Min(1) @Max(24) termMonths: number;
 }
 class VaultValidationResponseDto {

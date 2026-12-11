@@ -44,6 +44,7 @@ export class PersonalLoanService {
     const filters = [eq(loanOffers.productType, 'PERSONAL'), eq(loanOffers.active, true), eq(lenderOrgs.accreditationStatus, 'ACCREDITED')];
     if (dto.amountCents) filters.push(lte(loanOffers.minAmountCents, dto.amountCents), gte(loanOffers.maxAmountPerUserCents, dto.amountCents));
     if (dto.termMonths) filters.push(eq(loanOffers.termMonths, dto.termMonths));
+    if (dto.repaymentDays) filters.push(eq(loanOffers.repaymentDays, dto.repaymentDays));
     const [option] = await this.db.select({ id: loanOffers.id }).from(loanOffers).innerJoin(lenderOrgs, eq(loanOffers.lenderId, lenderOrgs.id)).where(and(...filters, isNull(loanOffers.applicationId))).limit(1);
     // No identity lookup, credit decision, named lenders or raw identity logging on this public endpoint.
     return { potentialOptions: !!option, verificationRequired: true, message: option ? 'Personal loan products may fit your request. Complete KYC and FICA to check your match and see lenders.' : 'No personal loan products fit this request right now. You can still submit an application for platform review.', basis: 'Product availability only. Identity, affordability and lender approval are still required.' };
@@ -113,12 +114,12 @@ export class PersonalLoanService {
       const existing = await tx.query.personalLoanApplications.findFirst({ where: and(eq(personalLoanApplications.userId, u.id), eq(personalLoanApplications.idempotencyKey, dto.idempotencyKey)) });
       if (existing) {
         if (['SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED', 'OFFERS_AVAILABLE'].includes(existing.status) && existing.lenderId === null) {
-          const [synced] = await tx.update(personalLoanApplications).set({ monthlyIncomeCents, monthlyExpensesCents, vaultSnapshot, vaultValidationId: dto.vaultValidationId ?? existing.vaultValidationId }).where(eq(personalLoanApplications.id, existing.id)).returning();
+          const [synced] = await tx.update(personalLoanApplications).set({ monthlyIncomeCents, monthlyExpensesCents, repaymentDays: dto.repaymentDays ?? existing.repaymentDays, vaultSnapshot, vaultValidationId: dto.vaultValidationId ?? existing.vaultValidationId }).where(eq(personalLoanApplications.id, existing.id)).returning();
           return synced;
         }
         return existing;
       }
-      const payload = { amountCents: dto.amountCents, termMonths: dto.termMonths, purpose: dto.purpose ?? 'Other', monthlyIncomeCents, monthlyExpensesCents, offerId: dto.offerId ?? null, lenderId, status: lenderId ? 'REFERRED' as const : 'SUBMITTED' as const, consentAt: new Date(), vaultSnapshot, vaultValidationId: dto.vaultValidationId ?? null };
+      const payload = { amountCents: dto.amountCents, termMonths: dto.termMonths, repaymentDays: dto.repaymentDays ?? null, purpose: dto.purpose ?? 'Other', monthlyIncomeCents, monthlyExpensesCents, offerId: dto.offerId ?? null, lenderId, status: lenderId ? 'REFERRED' as const : 'SUBMITTED' as const, consentAt: new Date(), vaultSnapshot, vaultValidationId: dto.vaultValidationId ?? null };
       const [app] = await tx.insert(personalLoanApplications).values({ ...payload, userId: u.id, idempotencyKey: dto.idempotencyKey }).onConflictDoUpdate({ target: [personalLoanApplications.userId, personalLoanApplications.idempotencyKey], set: payload }).returning();
       await this.audit.log(u, 'personal_loan.submitted', 'personal_loan_application', app.id, { referred: !!lenderId }, tx);
       await this.routing.record(app.id,policy.mode,routingConsent,dto.latitude!==undefined?{latitude:dto.latitude,longitude:dto.longitude!}:undefined,tx);
@@ -148,7 +149,7 @@ export class PersonalLoanService {
       const monthlyIncomeCents = isAdmin ? dto.monthlyIncomeCents ?? profile?.monthlyIncomeCents ?? app.monthlyIncomeCents : app.monthlyIncomeCents;
       const monthlyExpensesCents = isAdmin ? dto.monthlyExpensesCents ?? profile?.monthlyExpensesCents ?? app.monthlyExpensesCents : app.monthlyExpensesCents;
       if (monthlyIncomeCents <= 0 || monthlyExpensesCents < 0) throw new BadRequestException('Income and expenses must remain valid profile values.');
-      const values = { amountCents: dto.amountCents ?? app.amountCents, termMonths: dto.termMonths ?? app.termMonths, purpose: dto.purpose ?? app.purpose, monthlyIncomeCents, monthlyExpensesCents };
+      const values = { amountCents: dto.amountCents ?? app.amountCents, termMonths: dto.termMonths ?? app.termMonths, repaymentDays: dto.repaymentDays !== undefined ? dto.repaymentDays : app.repaymentDays, purpose: dto.purpose ?? app.purpose, monthlyIncomeCents, monthlyExpensesCents };
       const [updated] = await tx.update(personalLoanApplications).set({ ...values, offerId: null, vaultValidationId: null }).where(eq(personalLoanApplications.id, id)).returning();
       const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== (app as any)[key]).map(([key, value]) => [key, { from: (app as any)[key], to: value }]));
       await tx.insert(applicationEvents).values({ applicationId: id, actorId: actor.id, status: app.status, message: `${isAdmin ? 'XTRA-CASH admin' : 'Applicant'} amended the application${Object.keys(changes).length ? `: ${Object.keys(changes).join(', ')}` : ''}.` });
@@ -207,7 +208,7 @@ export class PersonalLoanService {
 }
 const applicationFields = {
   id: personalLoanApplications.id, userId: personalLoanApplications.userId, amountCents: personalLoanApplications.amountCents,
-  termMonths: personalLoanApplications.termMonths, purpose: personalLoanApplications.purpose, monthlyIncomeCents: personalLoanApplications.monthlyIncomeCents,
+  termMonths: personalLoanApplications.termMonths, repaymentDays: personalLoanApplications.repaymentDays, purpose: personalLoanApplications.purpose, monthlyIncomeCents: personalLoanApplications.monthlyIncomeCents,
   monthlyExpensesCents: personalLoanApplications.monthlyExpensesCents, status: personalLoanApplications.status,
   lenderId: personalLoanApplications.lenderId, createdAt: personalLoanApplications.createdAt, reviewNotes: personalLoanApplications.reviewNotes,
 };

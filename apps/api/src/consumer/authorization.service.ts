@@ -99,7 +99,7 @@ export class AuthorizationService {
     if (shortfall > 0) {
       if (!isSimulationEnabled()) {
         try {
-          await this.controls.assertLive('bnplPurchases');
+          await this.controls.assertLive('bnplPurchases', user.roles);
         } catch (error) {
           if (error instanceof ServiceUnavailableException) throw new Decline(error.message);
           throw error;

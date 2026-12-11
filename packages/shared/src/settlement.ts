@@ -47,6 +47,7 @@ export interface PersonalSettlement {
       monthlyInstallmentCents: number;
       totalRepayableCents: number;
       termMonths: number;
+      repaymentDays?: number | null;
     };
   };
   timeline: {

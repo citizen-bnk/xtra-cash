@@ -22,6 +22,7 @@ type BankLinkRequest = { id: string; bank_code: string; status: string; created_
 type Beneficiary = { id: string; bankCode: string; last4: string; status: string; verifiedAt?: string | null };
 
 const presets = [5000, 10000, 20000];
+const formatWholeZAR = (cents: number) => formatZAR(cents).replace(/[,.]00$/, '');
 const methods: { key: Method; label: string; icon: typeof Banknote }[] = [
   { key: 'EFT', label: 'EFT', icon: Landmark }, { key: 'CARD', label: 'Card', icon: CreditCard },
   { key: 'BANK', label: 'Bank', icon: Building2 }, { key: 'DEBIT_CHECK', label: 'Debit', icon: ShieldCheck },
@@ -130,12 +131,12 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
       <Card className="space-y-4 p-4 pb-8">
         <h2 className="text-base font-extrabold">How much do you need?</h2>
         <div className="relative">
-          <MoneyInput cents={amount} onCents={value => { setAmount(value); key.current = ''; }} aria-label="How much do you need?" placeholder="Enter amount" className="pr-11" />
+          <MoneyInput wholeRand cents={amount} onCents={value => { setAmount(value); key.current = ''; }} aria-label="How much do you need?" placeholder="Enter amount" className="pr-11" />
           {amount !== null && <button type="button" aria-label="Clear amount" onClick={() => { setAmount(null); key.current = ''; }} className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full text-muted hover:bg-brand-soft hover:text-brand-dark"><X className="h-4 w-4" /></button>}
         </div>
         <div className="ml-auto grid w-full grid-cols-3 gap-2 sm:w-3/4">
           {presets.map(cents => <button key={cents} type="button" className="flex min-h-10 items-center justify-center gap-1 rounded-full border border-violet-200 bg-white px-2 text-xs font-bold text-ink shadow-sm" onClick={() => addPreset(cents)}>
-            <Plus className="h-3.5 w-3.5 text-brand-purple" />{formatZAR(cents)}
+            <Plus className="h-3.5 w-3.5 shrink-0 text-brand-purple" />{formatWholeZAR(cents)}
           </button>)}
         </div>
         <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
@@ -143,16 +144,12 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
           <span>Add 10% to your request</span>
         </label>
         {pendingCents > 0 && <PendingSummary pending={pending} amountCents={pendingCents} expanded={pendingExpanded} onToggle={() => setPendingExpanded(value => !value)} />}
-        <Button className="w-full" disabled={dueCents < 100 || totalToPayCents > 10000000} onClick={next}>Continue · {formatZAR(totalToPayCents)}</Button>
+        <Button className="w-full whitespace-nowrap text-[clamp(.75rem,3.2vw,.95rem)]" disabled={dueCents < 100 || totalToPayCents > 10000000} onClick={next}>Continue · {formatWholeZAR(totalToPayCents)}</Button>
       </Card>
     </>}
 
     {step === 2 && <div className="space-y-2.5">
       {pendingCents > 0 && <PendingSummary pending={pending} amountCents={pendingCents} expanded={pendingExpanded} onToggle={() => setPendingExpanded(value => !value)} />}
-      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-violet-200 bg-violet-50 p-3 text-sm text-ink">
-        <input type="checkbox" checked={termsAccepted} onChange={event => setTermsAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-violet-700" />
-        <span>I’ve read and agree to the <Link href="/terms#section-3" target="_blank" className="font-bold text-violet-800 underline">wallet funding terms</Link>.</span>
-      </label>
       <div className="grid grid-cols-5 gap-1 rounded-2xl bg-brand-soft/50 p-1">
         {methods.map(({ key: item, label, icon: Icon }) => <button type="button" key={item} aria-pressed={method === item} onClick={() => { setMethod(item); setDetailsExpanded(false); setError(''); }} className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-bold ${method === item ? 'bg-white text-brand-dark shadow-sm' : 'text-muted'}`}><Icon className="h-4 w-4" />{label}</button>)}
       </div>
@@ -163,7 +160,13 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
           <p className="whitespace-pre-wrap">{data.data?.bankDetails || 'Deposit details are being set up.'}</p>
           <div className="flex items-center justify-between gap-2 border-t border-line pt-2"><span>Reference · {data.data?.referenceSource || 'Account'}</span><strong className="truncate font-mono">{data.data?.depositReference || '—'}</strong></div>
         </div>}
-        <Button className="w-full" loading={busy} disabled={!termsAccepted || !data.data?.bankDetails || totalToPayCents > 10000000} onClick={() => void requestEft()}>Request EFT · {formatZAR(totalToPayCents)}</Button>
+        <div className="flex min-w-0 items-center gap-2 border-t border-line pt-2">
+          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-[clamp(.62rem,2.7vw,.75rem)] leading-tight text-ink">
+            <input type="checkbox" checked={termsAccepted} onChange={event => setTermsAccepted(event.target.checked)} className="h-4 w-4 shrink-0 accent-violet-700" />
+            <span>I agree to <Link href="/terms#section-3" target="_blank" className="font-bold text-violet-800 underline">funding terms</Link></span>
+          </label>
+          <Button className="shrink-0 whitespace-nowrap px-3 text-[clamp(.68rem,2.9vw,.85rem)]" loading={busy} disabled={!termsAccepted || !data.data?.bankDetails || totalToPayCents > 10000000} onClick={() => void requestEft()}>Pay {formatWholeZAR(totalToPayCents)}</Button>
+        </div>
       </Card>}
 
       {method === 'CARD' && <UnavailableMethod icon={<CreditCard className="h-4 w-4" />} label="Card payments are not active yet." />}
@@ -199,7 +202,7 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
       <div className="relative isolate overflow-hidden rounded-2xl bg-[linear-gradient(145deg,#faf5ff,#fff)] px-4 pb-4 pt-20 text-center">
         <CelebrationEffects success chime />
         <p className="mt-2 text-lg font-black text-ink">Success</p>
-        {successAmount > 0 && <p className="mt-1 text-sm font-bold text-brand-purple">{formatZAR(successAmount)}</p>}
+      {successAmount > 0 && <p className="mt-1 text-sm font-bold text-brand-purple">{formatWholeZAR(successAmount)}</p>}
         {successReference && <p className="mt-1 text-xs font-semibold text-ink">Reference {successReference}</p>}
         <p className="mt-1 text-xs text-muted">{successMessage}</p>
       </div>
@@ -217,7 +220,7 @@ export function WalletTopUpCelebration({ success, onClose }: { success: WalletTo
     {success && <div className="relative isolate overflow-hidden rounded-2xl bg-[linear-gradient(145deg,#faf5ff,#fff)] px-4 pb-4 pt-20 text-center">
       <CelebrationEffects success chime fullScreen />
       <p className="mt-2 text-lg font-black text-ink">Success</p>
-      {success.amountCents > 0 && <p className="mt-1 text-sm font-bold text-brand-purple">{formatZAR(success.amountCents)}</p>}
+      {success.amountCents > 0 && <p className="mt-1 text-sm font-bold text-brand-purple">{formatWholeZAR(success.amountCents)}</p>}
       {success.reference && <p className="mt-1 text-xs font-semibold text-ink">Reference {success.reference}</p>}
       <p className="mt-1 text-xs text-muted">{success.message}</p>
     </div>}
@@ -226,8 +229,8 @@ export function WalletTopUpCelebration({ success, onClose }: { success: WalletTo
 
 function PendingSummary({ pending, amountCents, expanded, onToggle }: { pending: Deposit[]; amountCents: number; expanded: boolean; onToggle: () => void }) {
   return <div className="rounded-xl border border-line bg-white px-3 py-2">
-    <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex w-full items-center gap-2 text-left text-xs"><Banknote className="h-4 w-4 text-amber-600" /><span className="flex-1 font-semibold">Previous pending</span><strong>{formatZAR(amountCents)}</strong><ChevronDown className={`h-4 w-4 text-muted transition-transform ${expanded ? 'rotate-180' : ''}`} /></button>
-    {expanded && <div className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-line pt-2">{pending.map(item => <div key={item.id} className="flex justify-between gap-3 text-[11px] text-muted"><span className="truncate">{item.reference}</span><span className="shrink-0">{formatZAR(item.amount_cents)}</span></div>)}</div>}
+    <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex w-full min-w-0 items-center gap-2 text-left text-xs"><Banknote className="h-4 w-4 shrink-0 text-amber-600" /><span className="min-w-0 flex-1 truncate font-semibold">Previous pending</span><strong className="shrink-0 tabular-nums">{formatWholeZAR(amountCents)}</strong><ChevronDown className={`h-4 w-4 shrink-0 text-muted transition-transform ${expanded ? 'rotate-180' : ''}`} /></button>
+    {expanded && <div className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-line pt-2">{pending.map(item => <div key={item.id} className="flex min-w-0 justify-between gap-3 text-[11px] text-muted"><span className="truncate">{item.reference}</span><span className="shrink-0 tabular-nums">{formatWholeZAR(item.amount_cents)}</span></div>)}</div>}
   </div>;
 }
 

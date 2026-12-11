@@ -94,6 +94,7 @@ export interface LoanOffer extends OfferCriteria {
   active: boolean;
   monthlyInterestRateBps: number;
   termMonths: number;
+  repaymentDays?: number | null;
   initiationFeeCents: number;
   monthlyServiceFeeCents: number;
   minAmountCents: number;
@@ -108,6 +109,8 @@ export interface NearbyCampaign { id: string; title: string; message: string; pl
 export interface PersonalLoanInput {
   amountCents: number;
   termMonths: number;
+  /** One-off short-term repayment due 1, 7 or 30 days after funding. */
+  repaymentDays?: number | null;
   purpose: string;
   monthlyIncomeCents: number;
   monthlyExpensesCents: number;
@@ -121,7 +124,7 @@ export interface PersonalLoanInput {
 }
 
 export interface PersonalLoanMatch {
-  offerId: string; lenderName: string; offerName: string; termMonths: number;
+  offerId: string; lenderName: string; offerName: string; termMonths: number; repaymentDays?: number | null;
   monthlyInstallmentCents: number; totalRepayableCents: number; costOfCreditCents: number;
 }
 export interface PersonalLoanApplication extends PersonalLoanInput {

@@ -2,10 +2,11 @@
 
 import { useEffect } from 'react';
 import type { LaunchStatus } from '@xtra/shared';
-import { useApi } from './api';
+import { useApi, useAuth } from './api';
 
 export function useLaunchStatus() {
   const status = useApi(client => client.request<LaunchStatus>('GET', '/launch-status'));
+  const { me } = useAuth();
   const { reload } = status;
   useEffect(() => {
     const refresh = () => { if (!document.hidden) void reload(); };
@@ -16,5 +17,8 @@ export function useLaunchStatus() {
       window.clearInterval(timer);
     };
   }, [reload]);
+  if (me?.roles.includes('SUPER_ADMIN') && status.data) {
+    return Object.fromEntries(Object.keys(status.data).map(key => [key, 'LIVE'])) as LaunchStatus;
+  }
   return status.data;
 }

@@ -358,6 +358,7 @@ export class LoanOperationsService {
         fundingMode: 'LENDER_DEPOSIT',
         productType: 'PERSONAL',
         termMonths: app.termMonths,
+        repaymentDays: app.repaymentDays,
         minAmountCents: app.amountCents,
         maxAmountPerUserCents: app.amountCents,
         monthlyInterestRateBps: input.monthlyInterestRateBps,
@@ -450,7 +451,8 @@ export class LoanOperationsService {
     decisionPayload: z.infer<typeof approveInput>,
   ) {
     if (!openStates.includes(app.status)) throw new ConflictException("This application is no longer accepting offers.");
-    const quote = quoteLoan(app.amountCents, product);
+    if ((product.repaymentDays ?? null) !== (app.repaymentDays ?? null)) throw new BadRequestException('This offer does not support the applicant’s selected repayment date.');
+    const quote = quoteLoan(app.amountCents, product, app.repaymentDays);
     const [previous] = await tx.select().from(applicationCandidateOffers).where(and(
       eq(applicationCandidateOffers.applicationId, app.id),
       eq(applicationCandidateOffers.lenderId, product.lenderId),
@@ -494,8 +496,8 @@ export class LoanOperationsService {
       if (product.suspended || (app.lenderId && app.lenderId !== product.lenderId)) return false;
       const decision = approveInput.safeParse(candidate.decisionPayload);
       if (!decision.success || (decision.data.expiresAt && Date.parse(decision.data.expiresAt) <= Date.now())) return false;
-      if (app.termMonths !== product.termMonths || app.amountCents < product.minAmountCents || app.amountCents > product.maxAmountPerUserCents) return false;
-      const quote = quoteLoan(app.amountCents, product);
+      if (app.termMonths !== product.termMonths || (product.repaymentDays ?? null) !== (app.repaymentDays ?? null) || app.amountCents < product.minAmountCents || app.amountCents > product.maxAmountPerUserCents) return false;
+      const quote = quoteLoan(app.amountCents, product, app.repaymentDays);
       return quote.totalRepayableCents === candidate.totalRepayableCents
         && quote.monthlyInstallmentCents === candidate.monthlyInstallmentCents;
     });
@@ -536,6 +538,7 @@ export class LoanOperationsService {
       monthlyInterestRateBps: product.monthlyInterestRateBps, initiationFeeCents: product.initiationFeeCents,
       monthlyServiceFeeCents: product.monthlyServiceFeeCents, monthlyInstallmentCents: candidate.monthlyInstallmentCents,
       amountCents: app.amountCents, termMonths: app.termMonths,
+      repaymentDays: product.repaymentDays as 1 | 7 | 30 | null,
       selectionIssue: this.selectionIssue(app, row, credit),
       totalRepayableCents: candidate.totalRepayableCents, costOfCreditCents: candidate.costOfCreditCents, createdAt: candidate.createdAt,
       };

@@ -22,7 +22,7 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import { AppShell, Loading, useApi, useAuth } from '@xtra/ui';
+import { AppShell, Loading, useApi, useAuth, type NavItem } from '@xtra/ui';
 
 export default function OfficeLayout({ children }: { children: React.ReactNode }) {
   const { me, loading, logout } = useAuth();
@@ -41,28 +41,28 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
   if (me?.roles.includes('LENDER')) apps.push({ label: 'Lender portal', href: customerOrigin + '/lender', current: false });
   if (me?.roles.includes('AFFILIATE')) apps.push({ label: 'Affiliate portal', href: customerOrigin + '/affiliate', current: false });
   if (me?.roles.includes('SALES_REP')) apps.push({ label: 'XTRA Payday', href: customerOrigin + '/team', current: false });
-  const nav = [
+  const nav: NavItem[] = [
     { href: '/', label: 'Dashboard', icon: LayoutDashboard, exact: true },
     { href: '/security', group: 'People & access', label: 'Sign-in & security', icon: UserCheck },
     { href: '/users', group: 'People & access', label: 'Users', icon: Users },
-    { href: '/payday', group: 'Partners & payroll', label: 'XTRA Payday staff & leads', icon: Users },
+    { href: '/payday', group: 'Partners & payroll', label: 'XTRA Payday staff & leads', icon: Users, feature: 'payday' },
     { href: '/developers', group: 'Partners & payroll', label: 'XTRA-API developers', icon: CodeXml },
     { href: '/kyc', group: 'People & access', label: 'KYC review', icon: UserCheck, badge: s?.kycPending },
-    { href: '/lenders', group: 'Lending', label: 'Credit Mall lenders', icon: Store, badge: s?.lendersPendingReview },
-    { href: '/marketplace', group: 'Lending', label: 'Loan marketplace', icon: Tags },
-    { href: '/money', group: 'Money & payments', label: 'Wallet funding & EFT', icon: Banknote },
-    { href: '/funding', group: 'Money & payments', label: 'Lender funding', icon: Banknote, badge: s?.fundingPending },
-    { href: '/offers', group: 'Lending', label: 'Loan offers', icon: Tags },
-    { href: '/loans', group: 'Lending', label: 'Loan book', icon: FileStack },
-    { href: '/applications', group: 'Lending', label: 'Loan applications', icon: FileStack },
-    { href: '/guarantees', group: 'Lending', label: 'Guarantee requests', icon: FileStack },
+    { href: '/lenders', group: 'Lending', label: 'Credit Mall lenders', icon: Store, badge: s?.lendersPendingReview, feature: 'personalLoans' },
+    { href: '/marketplace', group: 'Lending', label: 'Loan marketplace', icon: Tags, feature: 'personalLoans' },
+    { href: '/money', group: 'Money & payments', label: 'Wallet funding & EFT', icon: Banknote, feature: 'walletTopups' },
+    { href: '/funding', group: 'Money & payments', label: 'Lender funding', icon: Banknote, badge: s?.fundingPending, feature: 'personalLoans' },
+    { href: '/offers', group: 'Lending', label: 'Loan offers', icon: Tags, feature: 'personalLoans' },
+    { href: '/loans', group: 'Lending', label: 'Loan book', icon: FileStack, feature: 'personalLoans' },
+    { href: '/applications', group: 'Lending', label: 'Loan applications', icon: FileStack, feature: 'personalLoans' },
+    { href: '/guarantees', group: 'Lending', label: 'Guarantee requests', icon: FileStack, feature: 'guarantees' },
     { href: '/billing', group: 'Money & payments', label: 'Billing prices', icon: ScrollText },
     { href: '/reports', group: 'Money & payments', label: 'Revenue & ledger', icon: ScrollText },
-    { href: '/transactions', group: 'Money & payments', label: 'Card transactions', icon: Activity },
-    { href: '/billers', group: 'Money & payments', label: 'Biller network', icon: FileStack },
-    { href: '/payroll', group: 'Partners & payroll', label: 'Payroll integrations', icon: Landmark },
-    { href: '/collections', group: 'Lending', label: 'Collections & recovery', icon: Activity },
-    { href: '/merchants', group: 'Partners & payroll', label: 'Merchants & vouchers', icon: ShoppingCart },
+    { href: '/transactions', group: 'Money & payments', label: 'Card transactions', icon: Activity, feature: 'accountActivity' },
+    { href: '/billers', group: 'Money & payments', label: 'Biller network', icon: FileStack, feature: 'billPayments' },
+    { href: '/payroll', group: 'Partners & payroll', label: 'Payroll integrations', icon: Landmark, feature: 'payday' },
+    { href: '/collections', group: 'Lending', label: 'Collections & recovery', icon: Activity, feature: 'personalLoans' },
+    { href: '/merchants', group: 'Partners & payroll', label: 'Merchants & vouchers', icon: ShoppingCart, feature: 'merchantOnboarding' },
     { href: '/integrations', group: 'Platform', label: 'Integrations & compliance', icon: Zap },
     { href: '/affiliates', group: 'Partners & payroll', label: 'Affiliates', icon: HandCoins, badge: (s?.commissionsPending ?? 0) + (s?.payoutsPending ?? 0) },
     { href: '/audit', group: 'Platform', label: 'Audit log', icon: ScrollText },

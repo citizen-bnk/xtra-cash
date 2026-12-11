@@ -83,7 +83,7 @@ export function Textarea({ className, ...rest }: React.TextareaHTMLAttributes<HT
 }
 
 /** Rand amount input that reports integer cents. */
-export function MoneyInput({ cents, onCents, ...rest }: { cents: number | null; onCents: (c: number | null) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+export function MoneyInput({ cents, onCents, wholeRand = false, ...rest }: { cents: number | null; onCents: (c: number | null) => void; wholeRand?: boolean } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
   const [text, setText] = React.useState(cents == null ? '' : String(cents / 100));
   useEffect(() => {
     const current = text === '' ? null : Math.round(Number(text) * 100);
@@ -94,11 +94,11 @@ export function MoneyInput({ cents, onCents, ...rest }: { cents: number | null; 
     <div className="relative">
       <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">R</span>
       <input
-        inputMode="decimal"
+        inputMode={wholeRand ? 'numeric' : 'decimal'}
         {...rest}
         value={text}
         onChange={(e) => {
-          const v = e.target.value.replace(/[^0-9.]/g, '');
+          const v = e.target.value.replace(wholeRand ? /\D/g : /[^0-9.]/g, '');
           setText(v);
           onCents(v === '' || isNaN(Number(v)) ? null : Math.round(Number(v) * 100));
         }}

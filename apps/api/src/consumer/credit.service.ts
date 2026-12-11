@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { addMonths, quoteLoan, type MatchedOffer, type QuoteResponse, type XtraBalance } from '@xtra/shared';
+import { addDays, addMonths, quoteLoan, type MatchedOffer, type QuoteResponse, type XtraBalance } from '@xtra/shared';
 import { InjectDb } from '../common/db.module';
 import { Db, DbOrTx } from '../db/client';
 import { kycProfiles, lenderOrgs, loanOffers, loans, users } from '../db/schema';
@@ -31,7 +31,7 @@ export class CreditService {
   constructor(@InjectDb() private db: Db, private settings: SettingsService) {}
 
   /** Loads everything needed for a credit decision. Call inside the authorisation transaction. */
-  async context(userId: string, conn: DbOrTx = this.db, productType: 'BNPL' | 'PERSONAL' = 'BNPL', declared?: { monthlyIncomeCents: number; monthlyExpensesCents: number; id?: string; userId?: string }): Promise<CreditContext> {
+  async context(userId: string, conn: DbOrTx = this.db, productType: 'BNPL' | 'PERSONAL' = 'BNPL', declared?: { monthlyIncomeCents: number; monthlyExpensesCents: number; repaymentDays?: number | null; id?: string; userId?: string }): Promise<CreditContext> {
     const user = await conn.query.users.findFirst({ where: eq(users.id, userId) });
     if (!user) throw new NotFoundException('User not found');
     const kyc = await conn.query.kycProfiles.findFirst({ where: eq(kycProfiles.userId, userId) });
@@ -100,6 +100,7 @@ export class CreditService {
         lenderName,
         monthlyInterestRateBps: offer.monthlyInterestRateBps,
         termMonths: offer.termMonths,
+        repaymentDays: offer.repaymentDays,
         initiationFeeCents: offer.initiationFeeCents,
         monthlyServiceFeeCents: offer.monthlyServiceFeeCents,
         minAmountCents: offer.minAmountCents,
@@ -113,7 +114,8 @@ export class CreditService {
         lenderAvailableCents: lenderAvailable,
         userOpenPrincipalCents: openByOffer.get(offer.id) ?? 0,
       }))
-      .filter((o) => ineligibilityReason(profile, o) === null);
+      .filter((o) => ineligibilityReason(profile, o) === null
+        && (productType !== 'PERSONAL' || !declared || (o.repaymentDays ?? null) === (declared.repaymentDays ?? null)));
     const hasWelcome = matches.some(offer => offer.welcomeOnly && !offer.welcomeFallback && offerCapacity(offer, affordable) > 0);
     const eligible = matches.filter(offer => !offer.welcomeFallback || !hasWelcome);
 
@@ -195,7 +197,7 @@ export class CreditService {
       monthlyInstallmentCents: q.monthlyInstallmentCents,
       totalRepayableCents: q.totalRepayableCents,
       costOfCreditCents: q.costOfCreditCents,
-      schedule: q.schedule.map((i) => ({ seq: i.seq, amountCents: i.amountCents, dueDate: addMonths(now, i.seq).toISOString() })),
+      schedule: q.schedule.map((i) => ({ seq: i.seq, amountCents: i.amountCents, dueDate: (offer.repaymentDays ? addDays(now, offer.repaymentDays) : addMonths(now, i.seq)).toISOString() })),
     };
   }
 }

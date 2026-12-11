@@ -1,43 +1,74 @@
 'use client';
-import Image from 'next/image';
+
 import Link from 'next/link';
-import { useCallback, useState } from 'react';
-import { ArrowRight, Banknote, CreditCard, QrCode, ReceiptText, ScanLine, Wallet } from 'lucide-react';
+import { useCallback, useState, type ReactNode } from 'react';
+import { ArrowDownLeft, ArrowUpRight, Banknote, CreditCard, Ellipsis, Plus, ReceiptText, ScanLine, Wallet } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
-import { Alert, Loading, Modal, WalletTopUp, WalletTopUpCelebration, useApi, useLaunchStatus, type WalletTopUpSuccess } from '@xtra/ui';
+import type { LaunchFeature } from '@xtra/shared';
+import { Alert, BottomSheet, Button, Card, Loading, WalletTopUp, WalletTopUpCelebration, useApi, useLaunchStatus, type WalletTopUpSuccess } from '@xtra/ui';
 import { SpendingPowerBreakdown } from '@/components/SpendingPowerBreakdown';
 
-const action = 'flex min-h-20 items-center gap-3 rounded-2xl border border-[#e8d9f3] bg-white p-4 text-left shadow-sm';
+type Sheet = 'top-up' | 'more' | null;
 
 export default function PayPage() {
   const balance = useApi(c => c.consumer.balance());
   const launch = useLaunchStatus();
-  const [topUpOpen, setTopUpOpen] = useState(false);
+  const [sheet, setSheet] = useState<Sheet>(null);
   const [topUpSuccess, setTopUpSuccess] = useState<WalletTopUpSuccess | null>(null);
   const closeSuccess = useCallback(() => setTopUpSuccess(null), []);
-  const spending = balance.data?.xtraBalanceCents;
   const wallet = balance.data?.walletCents;
-  return <section className="mx-auto w-full max-w-xl space-y-4 pb-6">
-    <header className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[.17em] text-[#7d32a3]">XTRA-CASH</p><h1 className="text-2xl font-black text-[#1b1030]">Pay</h1></div><Image src="/brand/photo/customer-phone.png" alt="" aria-hidden width={76} height={76} className="h-16 w-16 rounded-full bg-gradient-to-br from-[#f9dfff] to-[#f9a444] object-cover object-top" /></header>
-    <SpendingPowerBreakdown balance={balance.data} className="block w-full text-left">
-    <div className="relative aspect-[1.586] w-full overflow-hidden rounded-[24px] border border-white/50 bg-[#4c146e] bg-[url('/brand/card.jpg')] bg-cover bg-center p-5 text-white shadow-[0_16px_34px_rgba(37,0,65,.26)]" aria-label={`XTRA-CASH spending card. Available to spend: ${spending === undefined ? 'loading' : formatZAR(spending)}`}>
-      <div className="absolute inset-0 bg-gradient-to-t from-[#24013d]/85 via-[#24013d]/15 to-transparent" />
-      <div className="relative flex h-full flex-col justify-end"><p className="text-xs font-semibold uppercase tracking-[.14em] text-white/85">Available to spend</p><strong className="mt-1 text-3xl font-black tabular-nums sm:text-4xl">{spending === undefined ? '—' : formatZAR(spending)}</strong><p className="mt-2 text-xs text-white/85">Wallet and eligible credit</p></div>
-    </div>
-    </SpendingPowerBreakdown>
-    <div className="flex min-h-16 items-center gap-3 rounded-2xl border border-[#e8d9f3] bg-white px-4 py-3 shadow-sm"><Wallet className="h-6 w-6 shrink-0 text-[#8c00cf]" /><div className="min-w-0 flex-1"><p className="text-xs text-muted">Wallet balance</p><strong className="text-lg font-black tabular-nums text-[#1b1030]">{wallet === undefined ? '—' : formatZAR(wallet)}</strong></div><button type="button" onClick={() => setTopUpOpen(true)} className="shrink-0 rounded-full bg-[#5c2394] px-3 py-2 text-xs font-bold text-white">Top up funds</button></div>
-    {balance.loading && <Loading />}
-    {balance.error && <Alert tone="red">{balance.error}</Alert>}
-    <nav aria-label="Payment actions" className="grid gap-3">
-      <Link href="/scanqr/" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><ScanLine className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Scan to Pay</strong><span className="block text-xs text-muted">Scan the restaurant QR</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
-      {launch?.walletTransfers === 'LIVE' ? <Link href="/app/wallet/scan" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><QrCode className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Pay a person</strong><span className="block text-xs text-muted">Scan a wallet QR or use their mobile or email</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link> : <div aria-disabled="true" className={`${action} opacity-70`}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><QrCode className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Pay a person · Coming soon</strong><span className="block text-xs text-muted">Wallet QR and contact payments</span></span></div>}
-      <Link href="/app/wallet/receive" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><Wallet className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Receive money</strong><span className="block text-xs text-muted">Show your wallet QR and account number</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
-      <Link href="/app/loans" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><Banknote className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Get a loan</strong><span className="block text-xs text-muted">Request a personal loan and review lender offers</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
-      <Link href="/app/bills" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><ReceiptText className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">Loan repayments</strong><span className="block text-xs text-muted">View and pay scheduled loan instalments</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
-      <Link href="/app/card" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><CreditCard className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">My card</strong><span className="block text-xs text-muted">View card and payment status</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
-      <Link href="/app/receipts" className={action}><span className="grid h-11 w-11 place-items-center rounded-xl bg-[#f3e7f8] text-[#8c00cf]"><ReceiptText className="h-6 w-6" /></span><span className="min-w-0 flex-1"><strong className="block text-sm">My receipts</strong><span className="block text-xs text-muted">Your restaurant shares and saved purchases</span></span><ArrowRight className="h-5 w-5 text-[#8c00cf]" /></Link>
+  const available = balance.data?.xtraBalanceCents;
+  const actionTile = (icon: ReactNode, label: string, href?: string, onClick?: () => void, disabled = false) => {
+    const content = <><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f4e7fb] text-[#8200c5]">{icon}</span>{label}</>;
+    const style = 'flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#eadcf3] bg-white px-2 py-2 text-xs font-bold text-[#42145f] shadow-sm transition hover:border-[#a617d3] hover:bg-[#fbf6ff]';
+    if (disabled) return <div aria-disabled="true" className={`${style} opacity-50`}>{content}<span className="text-[9px] font-semibold text-muted">Coming soon</span></div>;
+    if (href) return <Link href={href} className={style}>{content}</Link>;
+    return <button type="button" onClick={onClick} className={style}>{content}</button>;
+  };
+  const extraAction = (icon: ReactNode, label: string, href: string, feature: LaunchFeature) => {
+    const mode = launch?.[feature] ?? 'LIVE';
+    if (mode === 'HIDDEN') return null;
+    const content = <><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#f4e7fb] text-[#7100ad]">{icon}</span><span className="flex-1 text-sm font-bold">{label}</span>{mode === 'LIVE' ? <ArrowUpRight size={16} className="text-muted" /> : <span className="text-[10px] font-bold text-amber-800">{mode === 'MAINTENANCE' ? 'Paused' : 'Soon'}</span>}</>;
+    const className = `flex min-h-12 items-center gap-3 rounded-xl border border-line p-3 ${mode === 'LIVE' ? '' : 'opacity-60'}`;
+    return mode === 'LIVE' ? <Link key={href} href={href} onClick={() => setSheet(null)} className={className}>{content}</Link> : <div key={href} aria-disabled="true" className={className}>{content}</div>;
+  };
+
+  return <section className="mx-auto w-full max-w-xl space-y-3 pb-4" aria-labelledby="pay-title">
+    <header className="flex items-center justify-between gap-2">
+      <div><h1 id="pay-title" className="text-xl font-black text-[#32144e]">Pay</h1><p className="text-xs text-muted">Scan, send or receive</p></div>
+      <Link href="/app/wallet" className="grid h-10 w-10 place-items-center rounded-full bg-white text-[#7100ad] shadow-sm" aria-label="Open wallet"><Wallet size={18} /></Link>
+    </header>
+
+    <Card className="overflow-hidden border-0 bg-gradient-to-br from-[#32144e] via-[#5c2394] to-[#8500bb] p-0 text-white shadow-lg">
+      <div className="flex items-start justify-between gap-3 px-4 pb-3 pt-4">
+        <div className="min-w-0"><p className="text-xs font-semibold text-white/75">Wallet balance</p><p className="mt-0.5 truncate text-3xl font-black tabular-nums">{balance.loading && !balance.data ? '…' : formatZAR(wallet ?? 0)}</p><p className="mt-1 text-xs text-white/85">Available <strong className="text-white">{available === undefined ? '…' : formatZAR(available)}</strong></p></div>
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-white/15"><Wallet size={22} /></span>
+      </div>
+      <div className="mx-4 mb-3 rounded-xl border border-white/15 bg-white/10 p-2.5">
+        <SpendingPowerBreakdown balance={balance.data} className="w-full text-white" children={<span className="flex items-center justify-between gap-2"><span><span className="block text-[10px] font-semibold text-white/75">Spending power</span><strong className="text-sm font-extrabold">{balance.data ? formatZAR(balance.data.balanceCents ?? balance.data.xtraBalanceCents + (balance.data.pendingWalletCents ?? 0)) : '…'}</strong><span className="ml-2 text-[10px] text-white/75">Available: <b className="text-white">{balance.data ? formatZAR(balance.data.xtraBalanceCents) : '…'}</b></span></span>{((balance.data?.pendingWalletCents ?? 0) > 0 || (balance.data?.offers.some(o => (o.spendableCents ?? 0) > 0) ?? false)) && <span aria-hidden className="text-base">›</span>}</span>} />
+      </div>
+    </Card>
+
+    {balance.loading && !balance.data && <Loading />}
+    {balance.error && <Alert tone="amber">Payment options could not refresh. Try again.</Alert>}
+
+    <nav aria-label="Pay actions" className="grid grid-cols-4 gap-2">
+      {actionTile(<Plus size={19} />, 'Add funds', undefined, () => setSheet('top-up'), launch?.walletTopups !== 'LIVE')}
+      {actionTile(<ScanLine size={19} />, 'Scan to pay', '/scanqr/', undefined, launch?.restaurantBills !== 'LIVE')}
+      {actionTile(<ArrowDownLeft size={19} />, 'Receive', launch?.walletTransfers === 'LIVE' ? '/app/wallet/receive' : undefined, undefined, launch?.walletTransfers !== 'LIVE')}
+      {actionTile(<Ellipsis size={20} />, 'More', undefined, () => setSheet('more'))}
     </nav>
-    <Modal open={topUpOpen} onClose={() => { setTopUpOpen(false); void balance.reload(); }} title="Top up funds">{topUpOpen && <WalletTopUp onComplete={success => { setTopUpOpen(false); void balance.reload(); if (success) window.setTimeout(() => setTopUpSuccess(success), 350); }} />}</Modal>
+
+    <BottomSheet open={sheet !== null} title={sheet === 'top-up' ? 'Add funds' : 'More payment options'} onClose={() => { setSheet(null); void balance.reload(); }}>
+      {sheet === 'top-up' && <WalletTopUp onComplete={success => { setSheet(null); void balance.reload(); if (success) window.setTimeout(() => setTopUpSuccess(success), 350); }} />}
+      {sheet === 'more' && <nav aria-label="More payment options" className="grid gap-2 pb-2">
+        {extraAction(<ArrowUpRight size={18} />, 'Send to a person', '/app/wallet/send', 'walletTransfers')}
+        {extraAction(<Banknote size={18} />, 'Loans & repayments', '/app/loans', 'personalLoans')}
+        {extraAction(<CreditCard size={18} />, 'My card', '/app/card', 'cardPayments')}
+        {extraAction(<ReceiptText size={18} />, 'Receipts', '/app/receipts', 'restaurantBills')}
+        <Button variant="secondary" onClick={() => { setSheet(null); void balance.reload(); }}>Done</Button>
+      </nav>}
+    </BottomSheet>
     <WalletTopUpCelebration success={topUpSuccess} onClose={closeSuccess} />
   </section>;
 }
