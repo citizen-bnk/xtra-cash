@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundEx
 import { and, desc, eq, gte, isNull, lte, ne, or, inArray } from 'drizzle-orm';
 import { applicationLenderAccess, competitionConsents, loanCompetitions } from './lender-ai.schema';
 import {RoutingService} from './routing';
-import { ageOn, parseSaId, quoteLoan } from '@xtra/shared';
+import { ageOn, parseSaId, quoteLoan, type LoanRequestTab } from '@xtra/shared';
 import { InjectDb } from '../common/db.module';
 import { Db } from '../db/client';
 import { applicationVaultDocuments, kycProfiles, lenderOrgs, loanOffers, personalLoanApplications, personalVerifications, users, vaultDocuments } from '../db/schema';
@@ -17,6 +17,7 @@ import { AmendPersonalApplicationDto, ApplicationReviewDto, PersonalApplicationD
 import { decryptIdentity } from '../auth/identity-crypto';
 import { applicationEvents } from './settlement.schema';
 import { VaultService } from './vault.service';
+import { listLoanRequestPage } from './loan-request-list';
 
 export function validateIdentity(type: 'ID' | 'PASSPORT', value: string, dob?: string) {
   const number = value.trim().toUpperCase();
@@ -132,6 +133,10 @@ export class PersonalLoanService {
   }
 
   list(userId: string) { return this.db.query.personalLoanApplications.findMany({ where: eq(personalLoanApplications.userId, userId), orderBy: desc(personalLoanApplications.createdAt), limit: 30 }); }
+  listPage(userId: string, tab: LoanRequestTab, page: number) {
+    return listLoanRequestPage(this.db, userId, tab, page);
+  }
+
   async amendApplication(actor: AuthUser, id: string, dto: AmendPersonalApplicationDto) {
     const isAdmin = actor.roles.some(r => r === 'ADMIN' || r === 'SUPER_ADMIN');
     return this.db.transaction(async tx => {

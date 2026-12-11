@@ -1,5 +1,6 @@
 import { RequiresLiveFeature } from '../common/launch-controls';
-import { Body, Controller, Get, HttpCode, Param, Post, Put, Res, UploadedFile, UploadedFiles, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, Res, UploadedFile, UploadedFiles, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { LOAN_REQUEST_TABS } from '@xtra/shared';
 import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
@@ -20,7 +21,16 @@ export class PersonalLoanController {
   @UseInterceptors(FileFieldsInterceptor([{ name: 'identity', maxCount: 1 }, { name: 'address', maxCount: 1 }], { limits: { fileSize: 1900000, files: 2, fieldSize: 2000 } }))
   submitVerification(@CurrentUser() u: AuthUser, @Body() dto: VerificationDto, @UploadedFiles() files: { identity?: Express.Multer.File[]; address?: Express.Multer.File[] }) { return this.personal.submitVerification(u, dto, files); }
   @RequiresLiveFeature('personalLoans') @Post('matches') @HttpCode(200) matches(@CurrentUser() u: AuthUser, @Body() dto: PersonalApplicationDto) { return this.personal.matches(u.id, dto); }
-  @Get('applications') applications(@CurrentUser() u: AuthUser) { return this.personal.list(u.id); }
+  @Get('applications') applications(@CurrentUser() u: AuthUser, @Query('tab') tab?: string, @Query('page') page?: string) {
+    if (tab === undefined && page === undefined) return this.personal.list(u.id);
+    const selected = LOAN_REQUEST_TABS.find(item => item.id === tab);
+    const index = page === undefined ? 0 : Number(page);
+    if (!selected || (page !== undefined && (typeof page !== 'string' || !/^[0-9]{1,6}$/.test(page))) ||
+        (selected.id === 'recent' && index !== 0)) {
+      throw new BadRequestException('Choose a valid loan request tab and page.');
+    }
+    return this.personal.listPage(u.id, selected.id, index);
+  }
   @RequiresLiveFeature('personalLoans') @Post('applications') apply(@CurrentUser() u: AuthUser, @Body() dto: PersonalApplicationDto) { return this.personal.apply(u, dto); }
   @Get('vault') vault(@CurrentUser() u: AuthUser) { return this.vaults.status(u.id); }
   @Roles('LENDER', 'ADMIN', 'SUPER_ADMIN') @Get('applications/:id/lender-review-pack') lenderReviewPack(@CurrentUser() u: AuthUser, @Param('id') id: string) { return this.vaults.lenderReviewPack(u, id); }
