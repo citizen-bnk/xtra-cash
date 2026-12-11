@@ -1,20 +1,24 @@
+import { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { formatZAR } from '@xtra/shared';
+import { formatZAR, LOAN_REQUEST_TABS, type LoanRequestTab } from '@xtra/shared';
 import { useApi, useAuth } from '../../src/auth';
-import { Button, Card, H1, Loading, Muted, Screen, Status } from '../../src/ui';
+import { Button, Card, ErrorText, H1, Loading, Muted, Screen, Status } from '../../src/ui';
 import { colors } from '../../src/theme';
 
 export default function Loans() {
   const { me } = useAuth();
   const loans = useApi((c) => c.consumer.loans());
-  const applications = useApi((c) => c.consumer.personalApplications(), [me?.id]);
-  useFocusEffect(() => {
-    loans.reload();
-    applications.reload();
-  });
-  if (!loans.data || !applications.data) return <Loading />;
-  const owed = loans.data.filter((l) => l.status !== 'SETTLED').reduce((s, l) => s + l.outstandingCents, 0);
+  const [tab, setTab] = useState<LoanRequestTab>('recent');
+  const [page, setPage] = useState(0);
+  const applications = useApi(async c => ({ tab, page, ...(await c.consumer.personalApplicationPage(tab, page)) }), [me?.id, tab, page]);
+  const requestPage = applications.data?.tab === tab && applications.data.page === page ? applications.data : undefined;
+  const tabInfo = LOAN_REQUEST_TABS.find(item => item.id === tab)!;
+  useFocusEffect(useCallback(() => {
+    void loans.reload();
+    void applications.reload();
+  }, [loans.reload, applications.reload]));
+  const owed = loans.data?.filter((l) => l.status !== 'SETTLED').reduce((s, l) => s + l.outstandingCents, 0);
   return (
     <Screen refreshing={loans.loading || applications.loading} onRefresh={() => { void loans.reload(); void applications.reload(); }}>
       <View style={{ gap: 4 }}>
@@ -28,13 +32,27 @@ export default function Loans() {
           <Text style={{ color: colors.brandDark, fontWeight: '800' }}>Get a new loan +</Text>
         </Pressable>
       </View>
-      {applications.data.length === 0 ? (
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {LOAN_REQUEST_TABS.map(item => {
+          const selected = item.id === tab;
+          return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected }}
+            onPress={() => { setTab(item.id); setPage(0); }}
+            style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 22, borderWidth: 1, borderColor: selected ? colors.purple : colors.line, backgroundColor: selected ? colors.purple : colors.white }}>
+            <Text style={{ color: selected ? colors.white : colors.brandDark, fontWeight: '700' }}>{item.label}</Text>
+          </Pressable>;
+        })}
+      </View>
+      <Muted style={{ fontSize: 12 }}>{tabInfo.description}</Muted>
+      {applications.error ? <><ErrorText>{applications.error}</ErrorText><Button title="Try again" variant="secondary" onPress={() => { void applications.reload(); }} /></> : null}
+      {!requestPage ? (applications.loading || !applications.error ? <Loading /> : null) :
+        requestPage.items.length === 0 && page === 0 && (tab === 'recent' || tab === 'all') ? (
         <Card style={{ alignItems: 'center', paddingVertical: 22 }}>
           <Text style={{ color: colors.ink, fontWeight: '800', fontSize: 17 }}>Your first loan starts here</Text>
           <Muted style={{ textAlign: 'center' }}>Choose an amount and term. Your applications will appear here.</Muted>
           <Button title="Take your first loan" onPress={() => router.push('/personal-loan')} />
         </Card>
-      ) : applications.data.map((application) => (
+      ) : !requestPage.items.length ? <Card><Muted>{page === 0 ? `No requests in ${tabInfo.label.toLowerCase()}.` : 'No requests on this page.'}</Muted></Card> :
+        requestPage.items.map((application) => (
         <Pressable key={application.id} accessibilityRole="button" onPress={() => router.push({ pathname: '/personal-loan', params: { applicationId: application.id } })}>
           <Card>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -50,13 +68,20 @@ export default function Loans() {
         </Pressable>
       ))}
 
+      {tab !== 'recent' && requestPage && (page > 0 || requestPage.hasNextPage) ?
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <Button title="Previous" variant="secondary" disabled={page === 0} onPress={() => setPage(page - 1)} />
+          <Muted>Page {page + 1}</Muted>
+          <Button title="Next" variant="secondary" disabled={!requestPage.hasNextPage} onPress={() => setPage(page + 1)} />
+        </View> : null}
       <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 4 }} />
       <View style={{ gap: 4 }}>
         <Text style={{ color: colors.ink, fontSize: 18, fontWeight: '800' }}>Active repayments</Text>
-        <Muted>You owe {formatZAR(owed)} in total.</Muted>
+        {owed !== undefined ? <Muted>You owe {formatZAR(owed)} in total.</Muted> : null}
       </View>
-      {loans.data.length === 0 ? <Card><Muted>No active repayments.</Muted></Card> : null}
-      {loans.data.map((l) => (
+      {loans.error ? <ErrorText>{loans.error}</ErrorText> : null}
+      {loans.data?.length === 0 ? <Card><Muted>No active repayments.</Muted></Card> : null}
+      {loans.data?.map((l) => (
         <Pressable key={l.id} onPress={() => router.push(`/loan/${l.id}`)}>
           <Card>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>

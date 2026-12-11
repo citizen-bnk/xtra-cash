@@ -1,3 +1,4 @@
+import type { LoanRequestPage, LoanRequestTab } from './loan-request-tabs';
 import type {
   AdminStats,
   AffiliateSummary,
@@ -237,6 +238,8 @@ export class XtraClient {
     submitPersonalVerification: (body: FormData) => this.request<PersonalVerification>('POST', '/personal-loans/verification', body),
     personalMatches: (input: PersonalLoanInput) => this.request<{ locked: boolean; reason: string | null; matches: PersonalLoanMatch[] }>('POST', '/personal-loans/matches', input),
     personalApplications: () => this.request<PersonalLoanApplication[]>('GET', '/personal-loans/applications'),
+    personalApplicationPage: (tab: LoanRequestTab, page: number) =>
+      this.request<LoanRequestPage>('GET', `/personal-loans/applications?tab=${encodeURIComponent(tab)}&page=${page}`),
     applyPersonalLoan: (input: PersonalLoanInput) => this.request<PersonalLoanApplication>('POST', '/personal-loans/applications', input),
     submitKyc: (input: KycInput) => this.request<KycProfile>('PUT', '/me/kyc', input),
     balance: () => this.request<XtraBalance>('GET', '/me/balance'),

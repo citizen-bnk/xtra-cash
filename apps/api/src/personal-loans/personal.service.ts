@@ -1,11 +1,11 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, desc, eq, gte, isNull, lte, ne, or, inArray } from 'drizzle-orm';
+import { and, desc, eq, exists, gte, isNull, lte, ne, or, inArray } from 'drizzle-orm';
 import { applicationLenderAccess, competitionConsents, loanCompetitions } from './lender-ai.schema';
 import {RoutingService} from './routing';
-import { ageOn, parseSaId, quoteLoan } from '@xtra/shared';
+import { ageOn, LOAN_REQUEST_PAGE_SIZE, LOAN_REQUEST_STATUS_FILTERS, parseSaId, quoteLoan, RECENT_LOAN_REQUEST_LIMIT, type LoanRequestTab } from '@xtra/shared';
 import { InjectDb } from '../common/db.module';
 import { Db } from '../db/client';
-import { applicationVaultDocuments, kycProfiles, lenderOrgs, loanOffers, personalLoanApplications, personalVerifications, users, vaultDocuments } from '../db/schema';
+import { applicationVaultDocuments, kycProfiles, lenderOrgs, loanOffers, loans, personalLoanApplications, personalVerifications, users, vaultDocuments } from '../db/schema';
 import { CreditService } from '../consumer/credit.service';
 import { offerCapacity } from '../consumer/credit-engine';
 import { AuditService } from '../common/audit.service';
@@ -15,7 +15,7 @@ import type { CreditBureau } from '../integrations/credit-bureau';
 import type { FileStorage } from '../integrations/storage';
 import { AmendPersonalApplicationDto, ApplicationReviewDto, PersonalApplicationDto, PrecheckDto, VerificationDecisionDto, VerificationDto } from './personal.dto';
 import { decryptIdentity } from '../auth/identity-crypto';
-import { applicationEvents } from './settlement.schema';
+import { agreements, applicationEvents } from './settlement.schema';
 import { VaultService } from './vault.service';
 
 export function validateIdentity(type: 'ID' | 'PASSPORT', value: string, dob?: string) {
@@ -132,6 +132,29 @@ export class PersonalLoanService {
   }
 
   list(userId: string) { return this.db.query.personalLoanApplications.findMany({ where: eq(personalLoanApplications.userId, userId), orderBy: desc(personalLoanApplications.createdAt), limit: 30 }); }
+  async listPage(userId: string, tab: LoanRequestTab, page: number) {
+    const a = personalLoanApplications;
+    const settled = (isSettled: boolean) => exists(this.db.select({ id: loans.id }).from(agreements)
+      .innerJoin(loans, eq(loans.id, agreements.loanId))
+      .where(and(eq(agreements.applicationId, a.id), eq(loans.userId, userId),
+        isSettled ? eq(loans.status, 'SETTLED') : ne(loans.status, 'SETTLED'))));
+
+    const statusFilter = tab === 'active' ? and(eq(a.status, 'DISBURSED'), settled(false))
+      : tab === 'closed' ? or(eq(a.status, 'CANCELLED'), and(eq(a.status, 'DISBURSED'), settled(true)))
+      : tab === 'recent' || tab === 'all' ? undefined
+      : inArray(a.status, LOAN_REQUEST_STATUS_FILTERS[tab]);
+
+    const recent = tab === 'recent';
+    const size = recent ? RECENT_LOAN_REQUEST_LIMIT : LOAN_REQUEST_PAGE_SIZE;
+    const rows = await this.db.select({ id: a.id, status: a.status, amountCents: a.amountCents,
+      termMonths: a.termMonths, purpose: a.purpose, createdAt: a.createdAt }).from(a)
+      .where(and(eq(a.userId, userId), statusFilter))
+      .orderBy(desc(a.createdAt), desc(a.id))
+      .limit(recent ? size : size + 1)
+      .offset(page * size);
+    return { items: rows.slice(0, size), hasNextPage: !recent && rows.length > size };
+  }
+
   async amendApplication(actor: AuthUser, id: string, dto: AmendPersonalApplicationDto) {
     const isAdmin = actor.roles.some(r => r === 'ADMIN' || r === 'SUPER_ADMIN');
     return this.db.transaction(async tx => {

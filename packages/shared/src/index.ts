@@ -12,3 +12,5 @@ export * from './restaurant-qr';
 export * from './restaurant-split';
 
 export * from './launch-controls';
+
+export * from './loan-request-tabs';
