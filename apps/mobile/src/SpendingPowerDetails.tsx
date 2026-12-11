@@ -7,9 +7,10 @@ import { colors } from './theme';
 export function SpendingPowerDetails({ balance, children }: { balance?: XtraBalance; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const fullBalance = balance ? balance.balanceCents ?? balance.xtraBalanceCents + (balance.pendingWalletCents ?? 0) : 0;
+  const hasPending = (balance?.pendingWalletCents ?? 0) > 0;
   return <>
-    <Pressable accessibilityRole="button" accessibilityLabel="View spending power breakdown" disabled={!balance} onPress={() => setOpen(true)}>
-      {children ?? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, padding: 10, borderRadius: 14, backgroundColor: colors.white }}><Ionicons name="wallet-outline" size={18} color={colors.purple} /><View style={{ flex: 1 }}><Text style={{ color: colors.muted, fontSize: 10, lineHeight: 12 }}>Available</Text><Text style={{ color: colors.ink, fontSize: 16, fontWeight: '900' }}>{balance ? formatZAR(balance.xtraBalanceCents) : '—'}</Text></View><Ionicons name="chevron-forward" size={16} color={colors.purple} /></View>}
+    <Pressable accessibilityRole={hasPending ? 'button' : undefined} accessibilityLabel={hasPending ? 'View spending power and pending balance details' : undefined} disabled={!hasPending} onPress={() => setOpen(true)}>
+      {children ?? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, padding: 10, borderRadius: 14, backgroundColor: colors.white }}><Ionicons name="wallet-outline" size={18} color={colors.purple} /><View style={{ flex: 1 }}><Text style={{ color: colors.muted, fontSize: 10, lineHeight: 12 }}>Spending power</Text><Text style={{ color: colors.ink, fontSize: 16, fontWeight: '900' }}>{balance ? formatZAR(fullBalance) : '—'}</Text><Text style={{ color: colors.muted, fontSize: 10, lineHeight: 13 }}>Available: <Text style={{ fontWeight: '900' }}>{balance ? formatZAR(balance.xtraBalanceCents) : '—'}</Text></Text></View>{hasPending ? <Ionicons name="chevron-forward" size={16} color={colors.purple} /> : null}</View>}
     </Pressable>
     <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setOpen(false)}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 16, paddingTop: 24, gap: 10, backgroundColor: colors.surface }}>

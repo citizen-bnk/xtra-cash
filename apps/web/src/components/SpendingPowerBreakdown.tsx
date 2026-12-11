@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import { ChevronRight, Info } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { formatZAR, type XtraBalance } from '@xtra/shared';
 import { Modal } from '@xtra/ui';
 
@@ -9,30 +9,31 @@ export function SpendingPowerBreakdown({ balance, className = '', children }: { 
   const [open, setOpen] = useState(false);
   const total = balance?.xtraBalanceCents;
   const fullBalance = balance ? balance.balanceCents ?? balance.xtraBalanceCents + (balance.pendingWalletCents ?? 0) : undefined;
+  const hasPending = (balance?.pendingWalletCents ?? 0) > 0;
   return <>
     <div
-      role="button"
-      tabIndex={balance ? 0 : -1}
-      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (balance) setOpen(true); } }}
-      onClick={() => { if (balance) setOpen(true); }}
-      aria-label={`View spending power breakdown${total === undefined ? '' : `, ${formatZAR(total)}`}`}
-      aria-disabled={!balance}
-      className={`group flex items-center justify-between gap-3 rounded-xl text-left transition hover:bg-purple-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8c00cf] ${!balance ? 'cursor-wait opacity-70' : 'cursor-pointer'} ${className}`}
+      role={hasPending ? 'button' : undefined}
+      tabIndex={hasPending ? 0 : undefined}
+      onKeyDown={event => { if (hasPending && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setOpen(true); } }}
+      onClick={() => { if (hasPending) setOpen(true); }}
+      aria-label={hasPending ? `View spending power and pending balance details${total === undefined ? '' : `, ${formatZAR(total)}`}` : undefined}
+      aria-disabled={!hasPending}
+      className={`group flex items-center justify-between gap-3 rounded-xl text-left ${hasPending ? 'cursor-pointer transition hover:bg-purple-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8c00cf]' : ''} ${!balance ? 'opacity-70' : ''} ${className}`}
     >
-      {children ?? <><span className="min-w-0"><span className="block text-xs text-muted">Spending power</span><strong className="block truncate font-black tabular-nums text-[#1b1030]">{total === undefined ? '—' : formatZAR(total)}</strong></span><span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-[#7100ad]"><Info size={15} aria-hidden /><span className="sr-only">See breakdown</span><ChevronRight size={16} aria-hidden /></span></>}
+      {children ?? <><span className="min-w-0"><span className="block text-xs text-muted">Spending power</span><strong className="block truncate font-black tabular-nums text-[#1b1030]">{fullBalance === undefined ? '—' : formatZAR(fullBalance)}</strong><span className="mt-0.5 block truncate text-[10px] leading-tight text-muted">Available: <strong className="font-extrabold tabular-nums">{total === undefined ? '—' : formatZAR(total)}</strong></span></span>{hasPending && <ChevronRight size={16} className="shrink-0 text-[#7100ad]" aria-hidden />}</>}
     </div>
-    <Modal open={open} onClose={() => setOpen(false)} title="Your balance">
+    <Modal open={open} onClose={() => setOpen(false)} title="Spending power">
       {balance && <div className="space-y-3">
         <div className="rounded-2xl border border-[#eadcf3] bg-[#fbf7ff] p-3">
           <div className="flex items-baseline justify-between gap-3 border-b border-[#dfc8ee] pb-2">
-            <span className="text-xs font-semibold text-muted">Balance</span>
+            <span className="text-xs font-semibold text-muted">Bal.</span>
             <strong className="text-xl font-black tabular-nums text-[#7100ad]">{formatZAR(fullBalance ?? 0)}</strong>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2">
-            <SummaryLine label="Spending power" value={formatZAR(balance.xtraBalanceCents)} tone="green" />
-            <SummaryLine label="Available balance" value={formatZAR(balance.availableBalanceCents ?? balance.walletCents)} tone="green" />
-            <SummaryLine label="Lender offers" value={formatZAR(balance.creditCents)} />
-            {(balance.pendingWalletCents ?? 0) > 0 && <SummaryLine label="Pending deposit" value={formatZAR(balance.pendingWalletCents ?? 0)} tone="amber" />}
+            <SummaryLine label="Available now" value={formatZAR(balance.xtraBalanceCents)} tone="green" />
+            <SummaryLine label="Wallet funds" value={formatZAR(balance.walletCents)} />
+            {(balance.pendingWalletCents ?? 0) > 0 && <SummaryLine label="Pending reconciliation" value={formatZAR(balance.pendingWalletCents ?? 0)} tone="amber" />}
+            {balance.creditCents > 0 && <SummaryLine label="Lender offers" value={formatZAR(balance.creditCents)} />}
           </div>
         </div>
         {balance.offers.filter(offer => (offer.spendableCents ?? 0) > 0).length > 0 && <div>
@@ -44,7 +45,7 @@ export function SpendingPowerBreakdown({ balance, className = '', children }: { 
             </li>)}
           </ul>
         </div>}
-        <p className="text-[11px] leading-snug text-muted">Balance includes deposits pending reconciliation. Spending power shows what can be used now. Offers are credit, not wallet cash.</p>
+        <p className="text-[11px] leading-snug text-muted">Pending deposits are included in Bal. but can’t be spent until confirmed. Lender offers are credit, not wallet cash.</p>
       </div>}
     </Modal>
   </>;
