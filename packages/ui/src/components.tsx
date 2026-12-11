@@ -344,6 +344,46 @@ export function Modal({ open, onClose, title, children, footer }: { open: boolea
     );
 }
 
+/** Mobile-first bottom sheet for detail and action panels that should preserve the page context. */
+export function BottomSheet({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; footer?: React.ReactNode }) {
+  const startY = React.useRef<number | null>(null);
+  const [dragY, setDragY] = React.useState(0);
+  useEffect(() => {
+    if (!open) { setDragY(0); return; }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+  if (!open || typeof document === 'undefined') return null;
+  const begin = (event: React.TouchEvent) => {
+    if (event.touches.length === 1) startY.current = event.touches[0].clientY;
+  };
+  const move = (event: React.TouchEvent) => {
+    if (startY.current === null) return;
+    const delta = event.touches[0].clientY - startY.current;
+    if (delta > 0) setDragY(delta);
+  };
+  const end = () => {
+    if (dragY > 88) onClose();
+    startY.current = null;
+    setDragY(0);
+  };
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-ink/25 animate-fade-in" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={title} className="max-h-[78dvh] w-full max-w-xl overflow-hidden rounded-t-[26px] border border-white/70 bg-white shadow-2xl" onClick={e => e.stopPropagation()} style={{ transform: `translateY(${dragY}px)`, transition: startY.current === null ? 'transform 180ms ease-out' : 'none' }}>
+        <div className="sticky top-0 z-10 bg-white/95 px-4 pb-2 pt-2 backdrop-blur">
+          <button type="button" aria-label="Swipe down to close" className="mx-auto mb-2 block h-1.5 w-10 rounded-full bg-[#c7b8d2]" onTouchStart={begin} onTouchMove={move} onTouchEnd={end} />
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-base font-extrabold text-[#32144e]">{title}</h2>
+            <button type="button" onClick={onClose} aria-label="Close" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#f5eff9] text-[#5c2394]"><X size={18} /></button>
+          </div>
+        </div>
+        <div className="max-h-[calc(78dvh-7rem)] overflow-y-auto overscroll-contain px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-2">{children}{footer && <div className="mt-4 flex justify-end gap-2">{footer}</div>}</div>
+      </div>
+    </div>, document.body,
+  );
+}
+
 export function PasswordResetLink({ staff = false }: { staff?: boolean }) {
   const [open, setOpen] = React.useState(false);
   return <>
