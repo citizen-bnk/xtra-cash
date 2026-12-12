@@ -21,6 +21,7 @@ import {
   UserCheck,
   Users,
   Zap,
+  MessagesSquare,
 } from 'lucide-react';
 import { AppShell, Loading, useApi, useAuth, type NavItem } from '@xtra/ui';
 
@@ -64,6 +65,7 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
     { href: '/collections', group: 'Lending', label: 'Collections & recovery', icon: Activity, feature: 'personalLoans' },
     { href: '/merchants', group: 'Partners & payroll', label: 'Merchants & vouchers', icon: ShoppingCart, feature: 'merchantOnboarding' },
     { href: '/integrations', group: 'Platform', label: 'Integrations & compliance', icon: Zap },
+    { href: '/chat-integrations', group: 'Platform', label: 'Chat integrations', icon: MessagesSquare },
     { href: '/affiliates', group: 'Partners & payroll', label: 'Affiliates', icon: HandCoins, badge: (s?.commissionsPending ?? 0) + (s?.payoutsPending ?? 0) },
     { href: '/audit', group: 'Platform', label: 'Audit log', icon: ScrollText },
     ...(me?.roles.includes('SUPER_ADMIN') ? [{ href: '/launch-controls', group: 'Platform', label: 'Launch controls', icon: Zap }] : []),
