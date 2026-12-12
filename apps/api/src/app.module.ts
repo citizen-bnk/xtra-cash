@@ -22,6 +22,7 @@ import { PaydayModule } from './payday/payday.module';
 import { RestaurantModule } from './restaurant/restaurant.module';
 
 import { LaunchControlsController, LaunchFeatureGuard } from './common/launch-controls';
+import { ChatIntegrationModule } from './chat-integration/chat-integration.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { LaunchControlsController, LaunchFeatureGuard } from './common/launch-co
     MarketingModule,
     PaydayModule,
     RestaurantModule,
+    ChatIntegrationModule,
   ],
   controllers: [HealthController, JobsController, LaunchControlsController],
   providers: [

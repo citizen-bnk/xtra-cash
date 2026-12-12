@@ -1,0 +1,61 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import { Activity, ChevronRight, MessageCircle, Search, Send, ShieldAlert, Wifi } from 'lucide-react';
+import { Alert, Button, Card, Field, Input, Loading, PageHeader, useApi, useClient } from '@xtra/ui';
+
+type ProviderStatus = { provider: string; status: string; statusDetail: string | null; lastStatusAt: string | null; lastInboundAt: string | null; inboundCount: number; failureCount: number; liveConversations: number; messages24h: number; configured: boolean };
+type Conversation = { id: string; provider: string; externalContact: string; source: 'LIVE' | 'TEST'; state: string; lastMessageAt: string; messageCount: number; lastMessage: string | null };
+type ChatMessage = { id: string; direction: string; type: string; content: string; source: string; deliveryStatus: string; occurredAt: string };
+const fmt = (date?: string | null) => date ? new Date(date).toLocaleString('en-ZA', { dateStyle: 'short', timeStyle: 'short' }) : 'Not reported';
+
+export default function ChatIntegrationsPage() {
+  const client = useClient();
+  const [source, setSource] = useState<'ALL' | 'LIVE' | 'TEST'>('ALL');
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState('');
+  const [provider, setProvider] = useState('moya');
+  const [testMessage, setTestMessage] = useState('Hi, I need help with my XTRA-CASH account.');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const overview = useApi(c => c.request<ProviderStatus[]>('GET', '/admin/chat-integrations/overview'));
+  const conversations = useApi(c => c.request<Conversation[]>('GET', '/admin/chat-integrations/conversations?' + new URLSearchParams({ source, q: search, limit: '100' })), [source, search]);
+  const messages = useApi(c => selectedId ? c.request<ChatMessage[]>('GET', `/admin/chat-integrations/conversations/${selectedId}/messages`) : Promise.resolve([]), [selectedId]);
+  const selected = useMemo(() => conversations.data?.find(item => item.id === selectedId), [conversations.data, selectedId]);
+  const refresh = async () => { await Promise.all([overview.reload(), conversations.reload(), selectedId ? messages.reload() : Promise.resolve()]); };
+
+  async function submitTest(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setError(''); setNotice('');
+    try {
+      await client.request('POST', '/admin/chat-integrations/test', { provider, message: testMessage });
+      setNotice('Test event recorded. It did not contact the provider or a customer.');
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not record the test event.'); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="space-y-4">
+    <PageHeader title="Chat integrations" subtitle="Monitor partner channels and review customer chat history." actions={<Button variant="secondary" onClick={() => void refresh()}><Activity className="mr-2 h-4 w-4"/>Refresh</Button>} />
+    <Alert tone="amber">Inbound adapters are ready for configured partner credentials. Confirm each partner’s callback format and signing method before connecting live traffic. Test messages are labelled and stored separately.</Alert>
+    {notice && <Alert tone="green">{notice}</Alert>}{error && <Alert tone="red">{error}</Alert>}
+
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {(overview.data ?? []).filter(x => ['moya','whatsapp','rapidpro','infobip'].includes(x.provider)).map(item => {
+        const stale = item.lastStatusAt && Date.now() - new Date(item.lastStatusAt).getTime() > 10 * 60_000;
+        const label = !item.configured ? 'Setup needed' : item.status === 'OFFLINE' ? 'Partner offline' : item.status === 'DEGRADED' ? 'Degraded' : stale ? 'Status stale' : item.status === 'ONLINE' ? 'Online' : 'Awaiting status';
+        const good = item.configured && item.status === 'ONLINE' && !stale;
+        return <Card key={item.provider} className="p-3"><div className="flex items-center gap-2"><span className={`grid h-9 w-9 place-items-center rounded-xl ${good ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}><Wifi size={17}/></span><div className="min-w-0 flex-1"><b className="block capitalize">{item.provider}</b><span className={`text-xs font-semibold ${good ? 'text-emerald-700' : 'text-amber-800'}`}>{label}</span></div></div><div className="mt-3 grid grid-cols-2 gap-2 text-xs"><div><span className="text-muted">Messages · 24h</span><b className="block">{item.messages24h}</b></div><div><span className="text-muted">Conversations</span><b className="block">{item.liveConversations}</b></div><div className="col-span-2 truncate text-muted">Last inbound: {fmt(item.lastInboundAt)}</div></div></Card>;
+      })}
+    </div>
+
+    <Card className="p-4"><div className="mb-3 flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-violet-700"/><h2 className="font-extrabold">Test the recording pipeline</h2></div><form onSubmit={submitTest} className="grid gap-3 sm:grid-cols-[10rem_1fr_auto] sm:items-end"><Field label="Partner"><select className="h-10 w-full rounded-lg border border-line bg-white px-3 text-sm" value={provider} onChange={e => setProvider(e.target.value)}>{['moya','whatsapp','rapidpro','infobip','turn','voiceflow','botpress','azure','lex'].map(x=><option key={x} value={x}>{x}</option>)}</select></Field><Field label="Test message"><Input value={testMessage} maxLength={500} onChange={e => setTestMessage(e.target.value)}/></Field><Button loading={busy}><Send className="mr-2 h-4 w-4"/>Record test</Button></form><p className="mt-2 text-xs text-muted">Creates a TEST conversation visible in this console only. No external message is sent.</p></Card>
+
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,.9fr)]">
+      <Card className="overflow-hidden p-0"><div className="flex flex-wrap items-center gap-2 border-b border-line p-3"><h2 className="mr-auto font-extrabold">Conversations</h2><label className="flex h-9 items-center gap-2 rounded-lg border border-line px-2"><Search size={15}/><input aria-label="Search chat conversations" className="w-36 bg-transparent text-sm outline-none" placeholder="Search" value={search} onChange={e => setSearch(e.target.value)}/></label><select aria-label="Conversation type" className="h-9 rounded-lg border border-line bg-white px-2 text-xs font-semibold" value={source} onChange={e => setSource(e.target.value as typeof source)}><option value="ALL">All</option><option value="LIVE">Live</option><option value="TEST">Test</option></select></div>
+        {conversations.loading && !conversations.data ? <Loading/> : !conversations.data?.length ? <p className="p-8 text-center text-sm text-muted">No conversations recorded yet.</p> : <div className="divide-y divide-line">{conversations.data.map(item=><button key={item.id} type="button" onClick={()=>setSelectedId(item.id)} className={`flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-violet-50 ${selectedId===item.id?'bg-violet-50':''}`}><span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-violet-100 text-violet-700"><MessageCircle size={17}/></span><span className="min-w-0 flex-1"><span className="flex items-center gap-2"><b className="truncate text-sm">{item.externalContact}</b><span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase">{item.provider}</span>{item.source==='TEST'&&<span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">TEST</span>}</span><span className="block truncate text-xs text-muted">{item.lastMessage || 'No message preview'}</span></span><span className="shrink-0 text-right"><span className="block text-[10px] text-muted">{fmt(item.lastMessageAt)}</span><span className="text-[10px] text-muted">{item.messageCount} messages</span></span><ChevronRight size={16}/></button>)}</div>}
+      </Card>
+      <Card className="min-h-64 p-0"><div className="border-b border-line p-3"><h2 className="font-extrabold">{selected ? selected.externalContact : 'Conversation detail'}</h2><p className="text-xs text-muted">{selected ? `${selected.provider} · ${selected.source}` : 'Select a conversation to inspect messages.'}</p></div>{!selected ? <div className="grid h-52 place-items-center text-sm text-muted">Conversation messages appear here</div> : messages.loading ? <Loading/> : <div className="max-h-[32rem] space-y-2 overflow-y-auto p-3">{(messages.data??[]).map(msg=><div key={msg.id} className={`max-w-[90%] rounded-2xl px-3 py-2 text-sm ${msg.direction==='INBOUND'?'bg-slate-100 text-slate-900':'ml-auto bg-violet-100 text-violet-950'}`}><div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase text-muted"><span>{msg.direction}</span>{msg.source==='TEST'&&<span className="text-amber-800">TEST</span>}<span className="ml-auto normal-case">{fmt(msg.occurredAt)}</span></div><p className="whitespace-pre-wrap break-words">{msg.content}</p></div>)}</div>}</Card>
+    </div>
+  </div>;
+}
