@@ -2,7 +2,7 @@ import { Equals, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } fro
 export class IdentitySignupDto {
   @IsIn(['ID', 'PASSPORT']) identityType: 'ID' | 'PASSPORT';
   @IsString() @MinLength(6) @MaxLength(20) identityNumber: string;
-  @IsIn(['CONSUMER', 'LENDER', 'AFFILIATE']) accountType: 'CONSUMER' | 'LENDER' | 'AFFILIATE';
+  @Equals('CONSUMER') accountType: 'CONSUMER' | 'LENDER' | 'AFFILIATE';
   @Equals(true) consent: boolean;
 }
 export class SocialStartDto extends IdentitySignupDto { @IsIn(['google', 'apple']) provider: 'google' | 'apple'; }
