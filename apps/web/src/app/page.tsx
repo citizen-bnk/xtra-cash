@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Banknote, CreditCard, FireExtinguisher, Flame, Landmark, ReceiptText, ShieldCheck, Siren, Snowflake, Store, Users, Zap } from 'lucide-react';
+import { ArrowRight, Banknote, CreditCard, FireExtinguisher, Flame, ReceiptText, ShieldCheck, Siren, Snowflake, Store, Users, Zap } from 'lucide-react';
 import { Button, Logo, useAuth, XtraCard } from '@xtra/ui';
 import { homeFor } from '@/lib/config';
 import { MobileWelcome } from '@/components/MobileWelcome';
@@ -145,11 +145,7 @@ export default function Landing() {
           <p className="mt-2 text-white/70">
             Lend to verified, affordability-checked shoppers at the exact moment they need you. Open a stall in the Credit Mall, get accredited (or let us help), load funds and set your lending criteria.
           </p>
-          <Link href="/register?type=LENDER" className="mt-6 inline-block">
-            <Button variant="accent">
-              <Landmark className="h-4 w-4" /> Open a lending stall
-            </Button>
-          </Link>
+          <p className="mt-6 inline-flex rounded-full border border-white/30 bg-white/10 px-4 py-2 text-sm font-bold text-white">Lender access is by invitation</p>
         </div>
         <div className="rounded-3xl bg-brand-purple p-8 text-white">
           <Users className="h-7 w-7" />
@@ -157,9 +153,7 @@ export default function Landing() {
           <p className="mt-2 text-white/85">
             Help your community put out money fires. Onboard shoppers, traders, merchants and lenders, and earn commission when they activate and use XTRA-CASH.
           </p>
-          <Link href="/register?type=AFFILIATE" className="mt-6 inline-block">
-            <Button variant="secondary">Become an affiliate</Button>
-          </Link>
+          <p className="mt-6 inline-flex rounded-full border border-white/30 bg-white/10 px-4 py-2 text-sm font-bold text-white">Affiliate access is by invitation</p>
         </div>
       </section>
 

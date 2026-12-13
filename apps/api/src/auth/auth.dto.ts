@@ -4,7 +4,7 @@ export class QuickRegisterDto {
   @IsString() @MinLength(6) @MaxLength(254) identifier: string;
   @IsString() @MinLength(12) @MaxLength(72) password: string;
   @Equals(true) consent: boolean;
-  @IsIn(['CONSUMER', 'LENDER', 'AFFILIATE']) accountType: 'CONSUMER' | 'LENDER' | 'AFFILIATE';
+  @IsIn(['CONSUMER']) accountType: 'CONSUMER' | 'LENDER' | 'AFFILIATE';
   @IsOptional() @IsString() @MaxLength(20) referralCode?: string;
 }
 
@@ -16,7 +16,7 @@ export class RegisterDto {
   @IsString() @MinLength(8) @MaxLength(72) password: string;
   @IsString() @MinLength(1) @MaxLength(60) firstName: string;
   @IsString() @MinLength(1) @MaxLength(60) lastName: string;
-  @IsIn(['CONSUMER', 'LENDER', 'AFFILIATE']) accountType: 'CONSUMER' | 'LENDER' | 'AFFILIATE';
+  @IsIn(['CONSUMER']) accountType: 'CONSUMER' | 'LENDER' | 'AFFILIATE';
   @Equals(true) consent: boolean;
   @IsOptional() @IsString() @MaxLength(20) referralCode?: string;
   @IsOptional() @IsString() @MaxLength(120) lenderName?: string;
