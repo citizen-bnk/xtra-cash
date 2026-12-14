@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { Activity, ChevronRight, MessageCircle, Search, Send, ShieldAlert, Wifi } from 'lucide-react';
 import { Alert, Button, Card, Field, Input, Loading, PageHeader, useApi, useClient } from '@xtra/ui';
 
-type ProviderStatus = { provider: string; status: string; statusDetail: string | null; lastStatusAt: string | null; lastInboundAt: string | null; inboundCount: number; failureCount: number; liveConversations: number; messages24h: number; configured: boolean };
+type ProviderStatus = { provider: string; status: string; statusDetail: string | null; lastStatusAt: string | null; lastInboundAt: string | null; inboundCount: number; failureCount: number; liveConversations: number; messages24h: number; configured: boolean; outboundConfigured?: boolean; autoReplyEnabled?: boolean };
 type Conversation = { id: string; provider: string; externalContact: string; source: 'LIVE' | 'TEST'; state: string; lastMessageAt: string; messageCount: number; lastMessage: string | null };
 type ChatMessage = { id: string; direction: string; type: string; content: string; source: string; deliveryStatus: string; occurredAt: string };
 const fmt = (date?: string | null) => date ? new Date(date).toLocaleString('en-ZA', { dateStyle: 'short', timeStyle: 'short' }) : 'Not reported';
@@ -16,6 +16,7 @@ export default function ChatIntegrationsPage() {
   const [selectedId, setSelectedId] = useState('');
   const [provider, setProvider] = useState('moya');
   const [testMessage, setTestMessage] = useState('Hi, I need help with my XTRA-CASH account.');
+  const [testRecipient, setTestRecipient] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -35,9 +36,19 @@ export default function ChatIntegrationsPage() {
     finally { setBusy(false); }
   }
 
+  async function sendMoyaTest() {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await client.request('POST', '/admin/chat-integrations/moya-live-test', { to: testRecipient, message: testMessage });
+      setNotice('Moya accepted the live test message for delivery.');
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not send the Moya test message.'); }
+    finally { setBusy(false); }
+  }
+
   return <div className="space-y-4">
     <PageHeader title="Chat integrations" subtitle="Monitor partner channels and review customer chat history." actions={<Button variant="secondary" onClick={() => void refresh()}><Activity className="mr-2 h-4 w-4"/>Refresh</Button>} />
-    <Alert tone="amber">Inbound adapters are ready for configured partner credentials. Confirm each partner’s callback format and signing method before connecting live traffic. Test messages are labelled and stored separately.</Alert>
+    <Alert tone="amber">Live Moya chats are recorded and can receive short general help replies. Personal account actions stay inside the signed-in XTRA-CASH app. Test messages are stored separately.</Alert>
     {notice && <Alert tone="green">{notice}</Alert>}{error && <Alert tone="red">{error}</Alert>}
 
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -45,11 +56,11 @@ export default function ChatIntegrationsPage() {
         const stale = item.lastStatusAt && Date.now() - new Date(item.lastStatusAt).getTime() > 10 * 60_000;
         const label = !item.configured ? 'Setup needed' : item.status === 'OFFLINE' ? 'Partner offline' : item.status === 'DEGRADED' ? 'Degraded' : stale ? 'Status stale' : item.status === 'ONLINE' ? 'Online' : 'Awaiting status';
         const good = item.configured && item.status === 'ONLINE' && !stale;
-        return <Card key={item.provider} className="p-3"><div className="flex items-center gap-2"><span className={`grid h-9 w-9 place-items-center rounded-xl ${good ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}><Wifi size={17}/></span><div className="min-w-0 flex-1"><b className="block capitalize">{item.provider}</b><span className={`text-xs font-semibold ${good ? 'text-emerald-700' : 'text-amber-800'}`}>{label}</span></div></div><div className="mt-3 grid grid-cols-2 gap-2 text-xs"><div><span className="text-muted">Messages · 24h</span><b className="block">{item.messages24h}</b></div><div><span className="text-muted">Conversations</span><b className="block">{item.liveConversations}</b></div><div className="col-span-2 truncate text-muted">Last inbound: {fmt(item.lastInboundAt)}</div></div></Card>;
+        return <Card key={item.provider} className="p-3"><div className="flex items-center gap-2"><span className={`grid h-9 w-9 place-items-center rounded-xl ${good ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}><Wifi size={17}/></span><div className="min-w-0 flex-1"><b className="block capitalize">{item.provider}</b><span className={`text-xs font-semibold ${good ? 'text-emerald-700' : 'text-amber-800'}`}>{label}</span></div></div><div className="mt-3 grid grid-cols-2 gap-2 text-xs"><div><span className="text-muted">Messages · 24h</span><b className="block">{item.messages24h}</b></div><div><span className="text-muted">Conversations</span><b className="block">{item.liveConversations}</b></div><div className="col-span-2 truncate text-muted">Last inbound: {fmt(item.lastInboundAt)}</div>{item.provider==='moya'&&<div className="col-span-2 border-t border-line pt-2 text-muted">Inbound: {item.configured?'Ready':'Token needed'} · Replies: {item.outboundConfigured?'Ready':'API token needed'}{item.autoReplyEnabled?' · On':' · Off'}</div>}</div></Card>;
       })}
     </div>
 
-    <Card className="p-4"><div className="mb-3 flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-violet-700"/><h2 className="font-extrabold">Test the recording pipeline</h2></div><form onSubmit={submitTest} className="grid gap-3 sm:grid-cols-[10rem_1fr_auto] sm:items-end"><Field label="Partner"><select className="h-10 w-full rounded-lg border border-line bg-white px-3 text-sm" value={provider} onChange={e => setProvider(e.target.value)}>{['moya','whatsapp','rapidpro','infobip','turn','voiceflow','botpress','azure','lex'].map(x=><option key={x} value={x}>{x}</option>)}</select></Field><Field label="Test message"><Input value={testMessage} maxLength={500} onChange={e => setTestMessage(e.target.value)}/></Field><Button loading={busy}><Send className="mr-2 h-4 w-4"/>Record test</Button></form><p className="mt-2 text-xs text-muted">Creates a TEST conversation visible in this console only. No external message is sent.</p></Card>
+    <Card className="p-4"><div className="mb-3 flex items-center gap-2"><ShieldAlert className="h-5 w-5 text-violet-700"/><h2 className="font-extrabold">Test chat integration</h2></div><form onSubmit={submitTest} className="grid gap-3 sm:grid-cols-[10rem_1fr_auto] sm:items-end"><Field label="Partner"><select className="h-10 w-full rounded-lg border border-line bg-white px-3 text-sm" value={provider} onChange={e => setProvider(e.target.value)}>{['moya','whatsapp','rapidpro','infobip','turn','voiceflow','botpress','azure','lex'].map(x=><option key={x} value={x}>{x}</option>)}</select></Field><Field label="Test message"><Input value={testMessage} maxLength={500} onChange={e => setTestMessage(e.target.value)}/></Field><Button loading={busy}><Send className="mr-2 h-4 w-4"/>Record only</Button></form><p className="mt-2 text-xs text-muted">Record only creates a TEST conversation here. It does not contact a partner or customer.</p>{provider==='moya'&&<div className="mt-4 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-end"><div className="sm:flex-1"><Field label="Your test mobile (with country code)"><Input value={testRecipient} inputMode="tel" placeholder="27…" maxLength={20} onChange={e=>setTestRecipient(e.target.value)}/></Field></div><Button type="button" variant="secondary" loading={busy} disabled={!testRecipient.trim()||!testMessage.trim()} onClick={()=>void sendMoyaTest()}><Send className="mr-2 h-4 w-4"/>Send live test</Button></div>}</Card>
 
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,.9fr)]">
       <Card className="overflow-hidden p-0"><div className="flex flex-wrap items-center gap-2 border-b border-line p-3"><h2 className="mr-auto font-extrabold">Conversations</h2><label className="flex h-9 items-center gap-2 rounded-lg border border-line px-2"><Search size={15}/><input aria-label="Search chat conversations" className="w-36 bg-transparent text-sm outline-none" placeholder="Search" value={search} onChange={e => setSearch(e.target.value)}/></label><select aria-label="Conversation type" className="h-9 rounded-lg border border-line bg-white px-2 text-xs font-semibold" value={source} onChange={e => setSource(e.target.value as typeof source)}><option value="ALL">All</option><option value="LIVE">Live</option><option value="TEST">Test</option></select></div>
