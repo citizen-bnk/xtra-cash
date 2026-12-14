@@ -1,10 +1,10 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
-import { and, count, desc, eq, gte, inArray, isNull, lte, sql, SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNull, lte, lt, or, sql, SQL } from 'drizzle-orm';
 import { DocumentType, REQUIRED_DOCUMENTS, type PlatformSettings } from '@xtra/shared';
 import { InjectDb } from '../common/db.module';
 import { Db, DbOrTx } from '../db/client';
-import { accreditationDocuments, kycProfiles, lenderFunding, lenderOrgs, loanOffers, loans, personalLoanApplications } from '../db/schema';
+import { accreditationDocuments, affiliateProfiles, kycProfiles, lenderFunding, lenderOrgs, loanOffers, loans, personalLoanApplications, personalVerifications, users } from '../db/schema';
 import { calculatePerformance } from './performance';
 import { SettingsService } from '../common/settings.service';
 import { AuditService } from '../common/audit.service';
@@ -15,6 +15,9 @@ import type { PaymentGateway } from '../integrations/payments';
 import type { AuthUser } from '../common/auth';
 import { CriteriaDto, FundingDto, LenderOrgDto, OfferDto } from './lender.dto';
 import type { FeeCommitmentDto, FeeCommitmentPaymentDto, LenderCapacityDto } from './lender.dto';
+import { decryptIdentity, encryptIdentity } from '../auth/identity-crypto';
+import { analyzeVaultDocument, documentAnalysisFailureNote } from '../personal-loans/vault-document-analysis';
+import { cloudVisionCredential } from '../personal-loans/google-cloud-auth';
 
 const EDITABLE = ['DRAFT', 'REJECTED', 'SUBMITTED'];
 
@@ -35,17 +38,39 @@ export class LenderService {
       with: { documents: { orderBy: [desc(accreditationDocuments.createdAt), desc(accreditationDocuments.id)] } },
     });
     if (!org) throw new NotFoundException('No lender organisation for this account');
-    return { ...org, documents: org.documents.map(presentDoc) };
+    const [account, kyc, verification, affiliate] = await Promise.all([
+      this.db.query.users.findFirst({ where: eq(users.id, userId) }),
+      this.db.query.kycProfiles.findFirst({ where: eq(kycProfiles.userId, userId) }),
+      this.db.query.personalVerifications.findFirst({ where: eq(personalVerifications.userId, userId) }),
+      this.db.query.affiliateProfiles.findFirst({ where: eq(affiliateProfiles.userId, userId) }),
+    ]);
+    const latestDocs = org.documents.map(presentDoc);
+    const personalChecks = [!!account?.firstName && !!account?.lastName, !!account?.email, !!account?.phone, !!account?.identityHash, !!kyc?.dateOfBirth || account?.identityType === 'ID', !!(account?.address || verification?.address)];
+    const requiredDocTypes = REQUIRED_DOCUMENTS;
+    const businessChecks = [!!org.name, !!org.registrationNumber, !!org.ncrNumber, ...requiredDocTypes.map(type => latestDocs.some(doc => doc.type === type && doc.status !== 'REJECTED'))];
+    const affiliateChecks = account?.roles.includes('AFFILIATE') ? [!!affiliate?.bankName, !!affiliate?.bankAccountNumber] : [];
+    const percent = (checks: boolean[]) => Math.round(checks.filter(Boolean).length / Math.max(1, checks.length) * 100);
+    const profileCompletion = {
+      personal: { completed: personalChecks.filter(Boolean).length, total: personalChecks.length, percent: percent(personalChecks) },
+      lender: { completed: businessChecks.filter(Boolean).length, total: businessChecks.length, percent: percent(businessChecks) },
+      affiliate: affiliateChecks.length ? { completed: affiliateChecks.filter(Boolean).length, total: affiliateChecks.length, percent: percent(affiliateChecks) } : null,
+      overallPercent: percent([...personalChecks, ...businessChecks, ...affiliateChecks]),
+    };
+    return { ...org, contactEmail: account?.email ?? '', contactPhone: account?.phone ?? '',
+      documents: latestDocs, profileCompletion };
   }
 
   async saveOrg(user: AuthUser, dto: LenderOrgDto) {
+    const account = await this.db.query.users.findFirst({ where: eq(users.id, user.id) });
+    if (!account) throw new NotFoundException('Account not found');
+    const sharedContact = { contactEmail: account.email ?? '', contactPhone: account.phone ?? '' };
     const existing = await this.db.query.lenderOrgs.findFirst({ where: eq(lenderOrgs.ownerUserId, user.id) });
     if (!existing) {
-      await this.db.insert(lenderOrgs).values({ ownerUserId: user.id, ...dto });
+      await this.db.insert(lenderOrgs).values({ ownerUserId: user.id, ...dto, ...sharedContact });
     } else {
-      // Legal identity is locked once accreditation is under way; contact details stay editable.
+      // Account contact details are canonical; lender profile stores company identity only.
       const locked = !EDITABLE.includes(existing.accreditationStatus);
-      const patch = locked ? { contactEmail: dto.contactEmail, contactPhone: dto.contactPhone, tradingName: dto.tradingName } : dto;
+      const patch = locked ? { tradingName: dto.tradingName, ...sharedContact } : { ...dto, ...sharedContact };
       await this.db.update(lenderOrgs).set(patch).where(eq(lenderOrgs.id, existing.id));
     }
     return this.orgFor(user.id);
@@ -75,12 +100,70 @@ export class LenderService {
     return presentDoc(doc);
   }
 
+  async processPendingDocumentAnalyses(limit = 3) {
+    const credential = await cloudVisionCredential();
+    if (!credential) return { processed: 0, configured: false, waiting: true };
+    let processed = 0;
+    for (let index = 0; index < Math.max(1, Math.min(10, limit)); index++) {
+      const claimed = await this.db.transaction(async tx => {
+        const [doc] = await tx.select().from(accreditationDocuments).where(or(
+          and(inArray(accreditationDocuments.analysisStatus, ['AWAITING_PROVIDER','FAILED']), lt(accreditationDocuments.analysisAttempts, 3)),
+          and(eq(accreditationDocuments.analysisStatus, 'PROCESSING'), lt(accreditationDocuments.analysisStartedAt, new Date(Date.now() - 5 * 60_000)), lt(accreditationDocuments.analysisAttempts, 3)),
+        )).orderBy(accreditationDocuments.createdAt).limit(1).for('update', { skipLocked: true });
+        if (!doc) return null;
+        await tx.update(accreditationDocuments).set({ analysisStatus: 'PROCESSING', analysisAttempts: doc.analysisAttempts + 1, analysisStartedAt: new Date(), analysisNote: 'Reading this document securely.' }).where(eq(accreditationDocuments.id, doc.id));
+        return doc;
+      });
+      if (!claimed) break;
+      try {
+        const file = await this.storage.get(claimed.storageKey);
+        const mime = file.subarray(0, 5).toString() === '%PDF-' ? 'application/pdf' : file.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png' : 'image/jpeg';
+        const result = await analyzeVaultDocument(credential, claimed.type as import('../personal-loans/vault.schema').VaultDocumentType, mime, file);
+        await this.db.update(accreditationDocuments).set({
+          analysisStatus: 'COMPLETE', analysisProcessedAt: new Date(), analysisNote: 'Summary ready. Confirm the details against the original before using them.',
+          extracted: { encrypted: true, ciphertext: encryptIdentity(JSON.stringify(result.extraction)) },
+        }).where(eq(accreditationDocuments.id, claimed.id));
+      } catch (error) {
+        await this.db.update(accreditationDocuments).set({ analysisStatus: 'FAILED', analysisProcessedAt: new Date(), analysisNote: documentAnalysisFailureNote(error) }).where(eq(accreditationDocuments.id, claimed.id));
+      }
+      processed++;
+    }
+    return { processed, configured: true, waiting: false };
+  }
+
   async documentFile(lenderId: string, docId: string) {
     const doc = await this.db.query.accreditationDocuments.findFirst({
       where: and(eq(accreditationDocuments.id, docId), eq(accreditationDocuments.lenderId, lenderId)),
     });
     if (!doc) throw new NotFoundException();
     return { doc, buffer: await this.storage.get(doc.storageKey) };
+  }
+
+  async applyDocumentExtraction(user: AuthUser, documentId: string) {
+    const org = await this.db.query.lenderOrgs.findFirst({ where: eq(lenderOrgs.ownerUserId, user.id) });
+    if (!org) throw new NotFoundException('Lender profile not found.');
+    if (!EDITABLE.includes(org.accreditationStatus)) throw new BadRequestException('Business profile fields can only be filled while accreditation details are editable.');
+    const doc = await this.db.query.accreditationDocuments.findFirst({ where: and(eq(accreditationDocuments.id, documentId), eq(accreditationDocuments.lenderId, org.id)) });
+    if (!doc || doc.analysisStatus !== 'COMPLETE' || !doc.extracted) throw new BadRequestException('Wait for the document summary before using its details.');
+    const wrapped = doc.extracted as { encrypted?: boolean; ciphertext?: string };
+    let fields: Record<string, unknown>;
+    try { const parsed = JSON.parse(wrapped.encrypted && wrapped.ciphertext ? decryptIdentity(wrapped.ciphertext) : JSON.stringify(doc.extracted)); fields = (parsed as { fields?: Record<string, unknown> }).fields ?? {}; }
+    catch { throw new BadRequestException('The extracted details need to be reviewed again.'); }
+    const patch: Partial<typeof lenderOrgs.$inferInsert> = {};
+    if (doc.type === DocumentType.CIPC_REGISTRATION) {
+      if (!org.registrationNumber?.trim() && typeof fields.registrationNumber === 'string') patch.registrationNumber = fields.registrationNumber.trim();
+      if (!org.name.trim() && typeof fields.legalName === 'string') patch.name = fields.legalName.trim();
+    }
+    if (doc.type === DocumentType.NCR_CERTIFICATE) {
+      if (!org.ncrNumber?.trim() && typeof fields.ncrNumber === 'string') patch.ncrNumber = fields.ncrNumber.trim();
+      if (!org.name.trim() && typeof fields.registeredName === 'string') patch.name = fields.registeredName.trim();
+    }
+    if (!Object.keys(patch).length) throw new BadRequestException('There are no missing lender business fields to fill from this document.');
+    await this.db.transaction(async tx => {
+      await tx.update(lenderOrgs).set({ ...patch, updatedAt: new Date() }).where(eq(lenderOrgs.id, org.id));
+      await this.audit.log(user, 'lender.profile_filled_from_document', 'lender', org.id, { documentId: doc.id, type: doc.type, fields: Object.keys(patch) }, tx);
+    });
+    return this.orgFor(user.id);
   }
 
   async submitAccreditation(user: AuthUser, assisted: boolean, lenderId?: string) {
@@ -473,5 +556,10 @@ export class LenderService {
 
 export function presentDoc(d: typeof accreditationDocuments.$inferSelect) {
   const { storageKey: _k, ...rest } = d;
-  return { ...rest, url: `/lender/documents/${d.id}/file` };
+  let extracted: unknown = null;
+  if (d.extracted) try {
+    const value = d.extracted;
+    extracted = value.encrypted === true && typeof value.ciphertext === 'string' ? JSON.parse(decryptIdentity(value.ciphertext)) : value;
+  } catch { extracted = null; }
+  return { ...rest, extracted, url: `/lender/documents/${d.id}/file` };
 }

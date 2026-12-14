@@ -7,7 +7,7 @@ const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' 
 const createdAt = () => ts('created_at').notNull().defaultNow();
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
 
-export type VaultDocumentType = 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS' | 'BANK_STATEMENT' | 'PROOF_OF_INCOME';
+export type VaultDocumentType = 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS' | 'BANK_STATEMENT' | 'PROOF_OF_INCOME' | 'CIPC_REGISTRATION' | 'NCR_CERTIFICATE' | 'TAX_CLEARANCE' | 'BANK_CONFIRMATION' | 'DIRECTOR_ID' | 'FICA_PROOF_OF_ADDRESS';
 export type VaultPillar = 'ID' | 'RISK' | 'INCOME' | 'FRAUD';
 
 export const applicantVaults = pgTable('applicant_vaults', {

@@ -23,8 +23,10 @@ export class LenderOrgDto {
   @IsOptional() @IsString() @MaxLength(120) tradingName?: string;
   @IsOptional() @IsString() @MaxLength(40) registrationNumber?: string;
   @IsOptional() @IsString() @MaxLength(40) ncrNumber?: string;
-  @IsEmail() contactEmail: string;
-  @IsString() @MinLength(10) @MaxLength(15) contactPhone: string;
+  // Mirrored from the owner's canonical XTRA-CASH account for legacy columns.
+  // Personal contact details are edited and verified in the account profile.
+  @IsOptional() @IsEmail() contactEmail?: string;
+  @IsOptional() @IsString() @MaxLength(15) contactPhone?: string;
 }
 
 export class SubmitAccreditationDto {

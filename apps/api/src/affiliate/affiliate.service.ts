@@ -86,9 +86,8 @@ export class AffiliateService {
   }
 
   async saveBank(userId: string, dto: BankDto) {
-    await this.profile(userId);
-    await this.db.update(affiliateProfiles).set(dto).where(eq(affiliateProfiles.userId, userId));
-    return this.summary(userId);
+    void userId; void dto;
+    throw new BadRequestException('Verify your account email before changing payout bank details.');
   }
 
   async requestPayout(user: AuthUser, amountCents: number) {

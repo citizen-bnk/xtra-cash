@@ -43,15 +43,23 @@ export class LenderOnboarding {
     await this.access(user);
     const officeDetails = admin(user) ? { registrationNumber:input.registrationNumber, ncrNumber:input.ncrNumber } : {};
     return this.db.transaction(async tx => {
-      const [account] = await tx.insert(users).values({ email:input.email, firstName:'', lastName:'',
-        profileComplete:false, roles:['LENDER'], status:'SUSPENDED', referralCode:'XC' + randomBytes(8).toString('hex').toUpperCase(),
-      }).onConflictDoNothing().returning({ id:users.id });
-      if (!account) throw new ConflictException('An account already uses this email. Ask back-office staff to contact the existing lender.');
+      let account = await tx.query.users.findFirst({ where: sql`lower(${users.email}) = ${input.email}` });
+      const existingAccount = !!account;
+      if (account && account.status !== 'ACTIVE') throw new ConflictException('This email already has a pending or suspended account.');
+      if (account) {
+        const priorOrg = await tx.query.lenderOrgs.findFirst({ where: eq(lenderOrgs.ownerUserId, account.id) });
+        if (priorOrg) throw new ConflictException('This account already has a lender organisation.');
+      } else {
+        const [created] = await tx.insert(users).values({ email:input.email, firstName:'', lastName:'',
+          profileComplete:false, roles:['LENDER'], status:'SUSPENDED', referralCode:'XC' + randomBytes(8).toString('hex').toUpperCase(),
+        }).returning();
+        account = created;
+      }
       const [lender] = await tx.insert(lenderOrgs).values({ ownerUserId:account.id, name:input.name,
-        contactEmail:input.email, contactPhone:input.contactPhone ?? '', ...officeDetails,
+        contactEmail:account.email ?? input.email, contactPhone:account.phone ?? '', ...officeDetails,
       }).returning({ id:lenderOrgs.id });
       await this.invite(tx,user,lender.id,account.id);
-      return lender;
+      return { ...lender, existingAccount };
     });
   }
 
@@ -118,11 +126,31 @@ export class LenderOnboarding {
 
   async open(token: string) {
     const id=this.id(token);
-    const result=await this.db.execute(sql`SELECT l.name FROM lender_onboarding_invites i JOIN lender_orgs l ON l.id=i.lender_id
+    const result=await this.db.execute(sql`SELECT l.name, u.email, (u.status='ACTIVE') AS "existingAccount" FROM lender_onboarding_invites i JOIN lender_orgs l ON l.id=i.lender_id
       JOIN users u ON u.id=l.owner_user_id WHERE i.id=${id} AND i.claimed_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>now()
-      AND u.status='SUSPENDED' AND u.password_hash IS NULL AND 'LENDER'=ANY(u.roles)`);
+      AND ((u.status='SUSPENDED' AND u.password_hash IS NULL AND 'LENDER'=ANY(u.roles)) OR u.status='ACTIVE')`);
     if (!result.rows.length) throw new NotFoundException('Invitation unavailable. Ask XTRA-CASH for a new link.');
     return result.rows[0];
+  }
+
+  async accept(token: string, actor: AuthUser) {
+    const id=this.id(token);
+    await this.db.transaction(async tx => {
+      const result=await tx.execute<{ lender_id:string; owner_user_id:string; email:string; roles:string[] }>(sql`SELECT l.id lender_id,l.owner_user_id,u.email,u.roles FROM lender_onboarding_invites i JOIN lender_orgs l ON l.id=i.lender_id JOIN users u ON u.id=l.owner_user_id WHERE i.id=${id} AND i.claimed_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>now() FOR UPDATE OF i,l,u`);
+      const invite=result.rows[0];
+      if (!invite || invite.owner_user_id!==actor.id || invite.email?.toLowerCase()!==actor.email?.toLowerCase())
+        throw new NotFoundException('This invitation does not match the signed-in account.');
+      const claimed=await tx.execute(sql`UPDATE lender_onboarding_invites SET claimed_at=now() WHERE id=${id} AND claimed_at IS NULL AND revoked_at IS NULL AND expires_at>now() RETURNING id`);
+      if (!claimed.rows.length) throw new NotFoundException('Invitation unavailable. Ask XTRA-CASH for a new link.');
+      if (!invite.roles.includes('LENDER')) await tx.update(users).set({ roles: sql`array_append(${users.roles}, 'LENDER'::role)` }).where(eq(users.id, actor.id));
+      await tx.update(lenderOrgs).set({ contactEmail: invite.email, contactPhone: sql`coalesce((select phone from users where id=${actor.id}), '')` }).where(eq(lenderOrgs.id, invite.lender_id));
+      await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+        VALUES(${actor.id},${'lender-registered:'+id},'Your lender access is ready',
+        'Your existing XTRA-CASH profile is now linked. Continue with business details and accreditation documents.',
+        ${lenderPortalPath},'Complete lender profile','Lender')`);
+      await this.audit.log(actor,'lender.invitation_accepted','lender',invite.lender_id,{ existingAccount:true },tx);
+    });
+    return { registered:true, linkedExistingAccount:true };
   }
 
   async claim(input: z.infer<typeof claimInput>) {
@@ -139,6 +167,7 @@ export class LenderOnboarding {
       if (!claimed.rows.length || account?.status!=='SUSPENDED' || account.passwordHash || !account.roles.includes('LENDER'))
         throw new NotFoundException('Invitation unavailable. Ask XTRA-CASH for a new link.');
       await tx.update(users).set({firstName:input.firstName,lastName:input.lastName,passwordHash,profileComplete:true,status:'ACTIVE'}).where(eq(users.id,account.id));
+      await tx.update(lenderOrgs).set({ contactEmail: account.email ?? '', contactPhone: account.phone ?? '' }).where(eq(lenderOrgs.id,lender.id));
       await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
         VALUES(${account.id},${'lender-registered:'+id},'Your lender account is ready',
         'Sign in to complete your business details and upload your accreditation documents.',
@@ -180,4 +209,6 @@ export class LenderOnboardingController {
   open(@Body() payload:unknown) { return this.onboarding.open(parse(tokenInput,payload).token); }
   @Public() @Post('claim') @Header('Cache-Control','no-store') @Throttle({ default:{ limit:8,ttl:60000 } })
   claim(@Body() payload:unknown) { return this.onboarding.claim(parse(claimInput,payload)); }
+  @Roles('CONSUMER','LENDER','AFFILIATE','ADMIN','SUPER_ADMIN','SALES_REP')
+  @Post('accept') accept(@CurrentUser() actor:AuthUser,@Body() payload:unknown) { return this.onboarding.accept(parse(tokenInput,payload).token,actor); }
 }

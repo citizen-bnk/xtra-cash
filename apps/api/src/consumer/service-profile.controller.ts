@@ -5,9 +5,9 @@ import { z } from 'zod';
 import { CurrentUser, type AuthUser } from '../common/auth';
 import { InjectDb } from '../common/db.module';
 import type { Db } from '../db/client';
-import { kycProfiles, personalVerifications, serviceDrafts, users } from '../db/schema';
+import { affiliateProfiles, kycProfiles, lenderOrgs, personalVerifications, serviceDrafts, users } from '../db/schema';
 import { decryptIdentity, encryptIdentity } from '../auth/identity-crypto';
-import { EMPLOYMENT_LABELS, PROVINCES } from '@xtra/shared';
+import { EMPLOYMENT_LABELS, PROVINCES, REQUIRED_DOCUMENTS } from '@xtra/shared';
 
 const money = z.number().int().min(0).max(100000000).nullable().optional();
 export const draftSchema = z.object({
@@ -22,25 +22,44 @@ export class ServiceProfileController {
   constructor(@InjectDb() private db: Db) {}
   @Get()
   async get(@CurrentUser() u: AuthUser) {
-    const [user, kyc, verification, draft] = await Promise.all([
+    const [user, kyc, verification, draft, lenderOrg, affiliateProfile] = await Promise.all([
       this.db.query.users.findFirst({ where: eq(users.id, u.id) }),
       this.db.query.kycProfiles.findFirst({ where: eq(kycProfiles.userId, u.id) }),
       this.db.query.personalVerifications.findFirst({ where: eq(personalVerifications.userId, u.id) }),
       this.db.query.serviceDrafts.findFirst({ where: eq(serviceDrafts.userId, u.id) }),
+      this.db.query.lenderOrgs.findFirst({ where: eq(lenderOrgs.ownerUserId, u.id), with: { documents: true } }),
+      this.db.query.affiliateProfiles.findFirst({ where: eq(affiliateProfiles.userId, u.id) }),
     ]);
     const answers = draft && Date.now() - draft.updatedAt.getTime() < 30 * 86400000 ? draftSchema.parse(JSON.parse(decryptIdentity(draft.encrypted))) : {};
     const rawIdentity = user?.identityEncrypted ? decryptIdentity(user.identityEncrypted) : kyc?.idNumber?.replace(/^PASSPORT:/, '') || verification?.identityNumber || '';
+    const personalItems = [!!user?.firstName && !!user?.lastName, !!user?.email, !!user?.phone, !!rawIdentity, !!kyc?.dateOfBirth || user?.identityType === 'ID', !!(user?.address || verification?.address)];
+    const personalPercent = Math.round(personalItems.filter(Boolean).length / personalItems.length * 100);
+    const roles = user?.roles ?? u.roles;
+    const lenderItems = roles.includes('LENDER') ? [!!lenderOrg?.name, !!lenderOrg?.registrationNumber, !!lenderOrg?.ncrNumber,
+      ...REQUIRED_DOCUMENTS.map(type => !!lenderOrg?.documents.some(doc => doc.type === type && doc.status !== 'REJECTED'))] : [];
+    const affiliateItems = roles.includes('AFFILIATE') ? [!!affiliateProfile?.bankName, !!affiliateProfile?.bankAccountNumber] : [];
+    const lenderPercent = lenderItems.length ? Math.round(lenderItems.filter(Boolean).length / lenderItems.length * 100) : null;
+    const affiliatePercent = affiliateItems.length ? Math.round(affiliateItems.filter(Boolean).length / affiliateItems.length * 100) : null;
+    const roleProgress = [
+      ...(lenderItems.length ? [{ role:'LENDER', label:'Lender business', completed:lenderItems.filter(Boolean).length, total:lenderItems.length, percent:lenderPercent! }] : []),
+      ...(affiliateItems.length ? [{ role:'AFFILIATE', label:'Affiliate payout details', completed:affiliateItems.filter(Boolean).length, total:affiliateItems.length, percent:affiliatePercent! }] : []),
+    ];
+    const combined = [...personalItems, ...lenderItems, ...affiliateItems];
+    const profileCompletion = { personalPercent, lenderPercent, overallPercent: Math.round(combined.filter(Boolean).length / combined.length * 100), personalCompleted: personalItems.filter(Boolean).length, personalTotal: personalItems.length,
+      lenderCompleted: lenderItems.filter(Boolean).length, lenderTotal: lenderItems.length, affiliatePercent, roleProgress };
     return {
       userId: u.id,
+      roles,
       firstName: user?.firstName || '', lastName: user?.lastName || '',
       identityType: user?.identityType || (kyc?.idNumber?.startsWith('PASSPORT:') ? 'PASSPORT' : verification?.identityType || 'ID'),
       identityNumber: rawIdentity, identityStatus: kyc?.status || 'NOT_STARTED',
       dateOfBirth: kyc?.dateOfBirth?.toISOString().slice(0, 10) || '',
       province: kyc?.province || '', employment: kyc?.employmentStatus || '',
-      mobile: verification?.mobile || user?.phone || '', address: verification?.address || '',
-      income: kyc?.monthlyIncomeCents ?? null, expenses: kyc?.monthlyExpensesCents ?? null,
+      mobile: user?.phone || verification?.mobile || '', address: user?.address || verification?.address || '',
+      income: kyc?.monthlyIncomeCents ?? (typeof answers.income === 'number' ? answers.income : null), expenses: kyc?.monthlyExpensesCents ?? (typeof answers.expenses === 'number' ? answers.expenses : null),
       financialUpdatedAt: kyc?.updatedAt ?? null,
       documentStatus: verification?.status || 'NOT_STARTED',
+      profileCompletion,
       source: rawIdentity ? 'account-or-verification' : 'missing',
       draft: answers, draftUpdatedAt: draft?.updatedAt || null,
     };

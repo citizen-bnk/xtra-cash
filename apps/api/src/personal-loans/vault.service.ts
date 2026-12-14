@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import { and, asc, desc, eq, gte, inArray, lt, or } from 'drizzle-orm';
 import { InjectDb } from '../common/db.module';
 import { Db } from '../db/client';
-import { activityNotifications, applicationVaultDocuments, customerProfilePhotos, lenderOrgs, personalLoanApplications, personalVerifications, users, vaultDocumentReviews } from '../db/schema';
+import { activityNotifications, applicationVaultDocuments, customerProfilePhotos, kycProfiles, lenderOrgs, personalLoanApplications, personalVerifications, serviceDrafts, users, vaultDocumentReviews } from '../db/schema';
 import { SettingsService } from '../common/settings.service';
 import { AuditService } from '../common/audit.service';
 import type { AuthUser } from '../common/auth';
@@ -14,7 +14,7 @@ import { Inject } from '@nestjs/common';
 import { applicantVaults, vaultApplicationValidations, vaultDocuments, vaultFacts, vaultLocationSamples, vaultProcessingJobs, vaultUploadParts, vaultUploadSessions, type VaultDocumentType, type VaultPillar } from './vault.schema';
 import type { CompleteVaultValidationDto, StartVaultValidationDto, VaultLocationDto } from './vault.dto';
 import { applicationLenderAccess } from './lender-ai.schema';
-import { analyzeVaultDocument } from './vault-document-analysis';
+import { analyzeVaultDocument, documentAnalysisFailureNote } from './vault-document-analysis';
 import { cloudVisionCredential } from './google-cloud-auth';
 
 const DAY = 86_400_000;
@@ -254,13 +254,9 @@ export class VaultService {
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'ANALYSIS_FAILED';
-        const safeCode = /^VISION_HTTP_\d{3}$/.test(message) ? message : ['DOCUMENT_TEXT_NOT_FOUND', 'PDF_PAGE_LIMIT'].includes(message) ? message : 'ANALYSIS_FAILED';
-        const processingNote = message === 'PDF_PAGE_LIMIT'
-          ? 'This PDF is longer than 15 pages. Split the statement into shorter PDFs and upload the parts.'
-          : 'We could not read this file automatically. It is safely stored. Check that the image is clear or that the PDF is readable, then upload a clearer copy if needed.';
-        const notificationBody = message === 'PDF_PAGE_LIMIT'
-          ? 'Your PDF is safely stored, but it is longer than we can scan at once. Split it into shorter files and upload the parts.'
-          : 'Your file is safely stored, but we could not read it. Open your vault to review the next step.';
+        const safeCode = /^(?:VISION_HTTP_\d{3}|VISION_EMPTY_RESULT|DOCUMENT_TEXT_NOT_FOUND|PDF_PAGE_LIMIT|PDF_INVALID|IMAGE_INVALID)$/.test(message) ? message : 'ANALYSIS_FAILED';
+        const processingNote = documentAnalysisFailureNote(error);
+        const notificationBody = processingNote;
         await this.db.transaction(async tx => {
           await tx.update(vaultProcessingJobs).set({ status: 'FAILED', completedAt: new Date(), errorCode: safeCode }).where(eq(vaultProcessingJobs.id, claimed.job.id));
           await tx.update(vaultDocuments).set({ status: 'REVIEW_REQUIRED', processingNote, processedAt: new Date() }).where(eq(vaultDocuments.id, claimed.document.id));
@@ -340,6 +336,31 @@ export class VaultService {
       locationMonitoring: { enabled: !!vault?.locationConsentAt && !vault.locationConsentRevokedAt, consentAt: vault?.locationConsentAt ?? null },
       documents: decodedDocuments,
     };
+  }
+
+  async acceptMonthlyIncome(actor: AuthUser, documentId: string) {
+    const document = await this.db.query.vaultDocuments.findFirst({ where: and(eq(vaultDocuments.id, documentId), eq(vaultDocuments.userId, actor.id)) });
+    const extraction = decodeExtraction(document?.extracted) as { fields?: Record<string, unknown> } | null;
+    const fields = extraction?.fields ?? {};
+    if (!document || document.type !== 'PROOF_OF_INCOME' || document.status !== 'EXTRACTED' || !extraction) throw new NotFoundException('Processed income document not found.');
+    if (typeof fields.netIncomeCents !== 'number' || fields.netIncomeCents <= 0) throw new BadRequestException('A readable net pay amount was not found.');
+    if (typeof fields.payPeriod !== 'string' || !/month/i.test(fields.payPeriod)) throw new BadRequestException('This payslip does not clearly identify a monthly pay period. Enter the amount in your profile instead.');
+    const monthlyIncomeCents = fields.netIncomeCents;
+
+    await this.db.transaction(async tx => {
+      const currentDraft = await tx.query.serviceDrafts.findFirst({ where: eq(serviceDrafts.userId, actor.id) });
+      let answers: Record<string, unknown> = {};
+      if (currentDraft && Date.now() - currentDraft.updatedAt.getTime() < 30 * DAY) {
+        try { answers = JSON.parse(decryptIdentity(currentDraft.encrypted)) as Record<string, unknown>; } catch { /* replace an unreadable stale draft safely */ }
+      }
+      const updatedAnswers = { ...answers, income: monthlyIncomeCents };
+      await tx.insert(serviceDrafts).values({ userId: actor.id, encrypted: encryptIdentity(JSON.stringify(updatedAnswers)), updatedAt: new Date() })
+        .onConflictDoUpdate({ target: serviceDrafts.userId, set: { encrypted: encryptIdentity(JSON.stringify(updatedAnswers)), updatedAt: new Date() } });
+      const kyc = await tx.query.kycProfiles.findFirst({ where: eq(kycProfiles.userId, actor.id) });
+      if (kyc) await tx.update(kycProfiles).set({ monthlyIncomeCents, ...(typeof fields.employer === 'string' && fields.employer ? { employerName: fields.employer.slice(0, 160) } : {}), updatedAt: new Date() }).where(eq(kycProfiles.userId, actor.id));
+      await this.audit.log(actor, 'vault.income_accepted_as_declared', 'vault_document', document.id, { field: 'monthlyIncomeCents', source: 'monthly_net_pay', updatedKyc: !!kyc }, tx);
+    });
+    return this.status(actor.id);
   }
 
   async startValidation(actor: AuthUser, dto: StartVaultValidationDto) {

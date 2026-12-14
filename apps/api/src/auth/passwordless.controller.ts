@@ -17,4 +17,8 @@ export class PasswordlessController {
   @Get('identity') identity(@CurrentUser() u: AuthUser) { return this.service.identity(u); }
   @Post('profile-prefill') @HttpCode(200) prefill(@CurrentUser() u: AuthUser) { return this.service.prefill(u); }
   @Put('profile') profile(@CurrentUser() u: AuthUser, @Body() dto: CompleteProfileDto) { return this.service.completeProfile(u, dto); }
+  @Post('profile/sensitive-update/start') @Throttle({ default: { limit: 3, ttl: 300000 } })
+  startSensitiveUpdate(@CurrentUser() u: AuthUser, @Body() body: unknown) { return this.service.startSensitiveProfileUpdate(u, body); }
+  @Post('profile/sensitive-update/confirm') @Throttle({ default: { limit: 10, ttl: 300000 } })
+  confirmSensitiveUpdate(@CurrentUser() u: AuthUser, @Body() body: unknown) { return this.service.finishSensitiveProfileUpdate(u, body); }
 }

@@ -68,6 +68,8 @@ export const users = pgTable(
     id: id(),
     email: text('email').unique(),
     phone: text('phone').unique(),
+    /** Canonical residential address shared by customer and lender identities. */
+    address: text('address'),
     passwordHash: text('password_hash'),
     identityType: text('identity_type').$type<'ID' | 'PASSPORT'>(),
     identityEncrypted: text('identity_encrypted'),
@@ -187,6 +189,12 @@ export const accreditationDocuments = pgTable('accreditation_documents', {
   storageKey: text('storage_key').notNull(),
   status: documentStatusEnum('status').notNull().default('UPLOADED'),
   reviewComment: text('review_comment'),
+  analysisStatus: text('analysis_status').notNull().default('AWAITING_PROVIDER'),
+  analysisAttempts: integer('analysis_attempts').notNull().default(0),
+  analysisStartedAt: ts('analysis_started_at'),
+  analysisProcessedAt: ts('analysis_processed_at'),
+  analysisNote: text('analysis_note').notNull().default('Waiting for secure document processing.'),
+  extracted: jsonb('extracted').$type<Record<string, unknown>>(),
   createdAt: createdAt(),
 });
 

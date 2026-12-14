@@ -231,6 +231,7 @@ export class XtraClient {
   consumer = {
     assistantReply: (messages: { role: 'user' | 'assistant'; content: string }[]) => this.request<{ message: string; actions?: { label: string; href?: string; confirmation?: string }[] }>('POST', '/customer-assistant/reply', { messages }),
     applicantVault: () => this.request<ApplicantVaultStatus>('GET', '/personal-loans/vault'),
+    acceptVaultMonthlyIncome: (documentId: string) => this.request<ApplicantVaultStatus>('POST', `/personal-loans/vault/documents/${encodeURIComponent(documentId)}/accept-monthly-income`, {}),
     uploadVaultDocument: async (type: 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS' | 'BANK_STATEMENT' | 'PROOF_OF_INCOME', file: Blob, observedFrom?: string, observedTo?: string, applicationId?: string) => {
       const name = (file as File).name ?? 'evidence';
       const directPath = applicationId ? `/personal-loans/applications/${encodeURIComponent(applicationId)}/documents` : '/personal-loans/vault/documents';
@@ -293,6 +294,7 @@ export class XtraClient {
       fd.append('file', file as any, fileName ?? (file as any).name ?? 'document');
       return this.request<LenderDocument>('POST', '/lender/documents', fd);
     },
+    applyDocumentExtraction: (documentId: string) => this.request<LenderOrg>('POST', `/lender/documents/${encodeURIComponent(documentId)}/apply-extracted`, {}),
     submitAccreditation: (assisted: boolean) => this.request<LenderOrg>('POST', '/lender/accreditation/submit', { assisted }),
     payAccreditationFee: () => this.request<LenderOrg>('POST', '/lender/accreditation/pay-fee'),
     stats: () => this.request<LenderStats>('GET', '/lender/stats'),
