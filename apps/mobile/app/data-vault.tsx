@@ -2,7 +2,6 @@ import { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect } from 'expo-router';
-import type { ApplicantVaultStatus } from '@xtra/shared';
 import { errorMessage, useApi, useAuth } from '../src/auth';
 import { Button, Card, H1, Loading, Muted, Notice, Screen, Status } from '../src/ui';
 import { colors } from '../src/theme';
@@ -29,11 +28,9 @@ export default function DataVault() {
     const file = result.assets[0];
     setBusy(type);
     try {
-      const body = new FormData();
-      body.append('type', type);
-      body.append('consent', 'true');
-      body.append('file', { uri: file.uri, name: file.name, type: file.mimeType || 'application/octet-stream' } as any);
-      await client.request<ApplicantVaultStatus>('POST', '/personal-loans/vault/documents', body);
+      const blob = await fetch(file.uri).then(response => response.blob());
+      Object.defineProperty(blob, 'name', { value: file.name, configurable: true });
+      await client.consumer.uploadVaultDocument(type, blob);
       await vault.reload();
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(null); }
@@ -96,6 +93,8 @@ export default function DataVault() {
           <Status status={document.status} />
         </View>
         {document.processingNote ? <Notice title="Processing update" tone={document.status === 'REJECTED' ? 'red' : 'blue'}>{document.processingNote}</Notice> : null}
+        {document.processingNote ? <Muted>{document.processingNote}</Muted> : null}
+        {document.extracted ? <Card style={{ backgroundColor: '#f5effa', gap: 5 }}><Text style={{ color: colors.brandDark, fontWeight: '800' }}>Extracted · not verified</Text><Muted>{document.extracted.summary}</Muted>{Object.entries(document.extracted.fields).filter(([, value]) => value !== null && value !== '').slice(0, 8).map(([key, value]) => <Text key={key} style={{ color: colors.ink, fontSize: 12 }}>{key.replace(/[A-Z]/g, letter => ' ' + letter).replace(/Cents$/, '').trim()}: {Array.isArray(value) ? value.join(', ') : typeof value === 'number' && key.endsWith('Cents') ? 'R' + (value / 100).toFixed(2) : String(value)}</Text>)}{document.extracted.portrait?.detected ? <Muted>{document.extracted.portrait.saved ? 'ID portrait saved as a temporary unverified profile photo.' : 'ID portrait detected; existing profile photo kept.'}</Muted> : null}</Card> : null}
       </Card>) : <Card><Muted>No files uploaded yet. Add evidence above to build your profile vault.</Muted></Card>}
       <Pressable accessibilityRole="button" onPress={() => void vault.reload()} style={{ padding: 8, alignItems: 'center' }}><Text style={{ color: colors.brandDark, fontWeight: '700' }}>Refresh profile status</Text></Pressable>
     </Screen>

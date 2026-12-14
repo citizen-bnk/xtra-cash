@@ -112,9 +112,16 @@ export class PasswordlessService {
         }
         return existing;
       }
-      if (!consentAt) throw new UnauthorizedException('No personal account is linked to this Google sign-in. Use your original sign-in method or choose Sign up with Google.');
       const existing = await tx.query.users.findFirst({ where: sql`lower(${users.email}) = ${email}` });
-      if (existing) throw new ConflictException('This email belongs to an existing account. Sign in using your original method.');
+      if (existing) {
+        if (!consentAt) return { signupRequired: true as const, signupToken: null, email, firstName, lastName, existingAccount: true as const };
+        throw new ConflictException('This email belongs to an existing account. Sign in using your original method.');
+      }
+      if (!consentAt) {
+        const signupToken = nonce();
+        await tx.insert(authChallenges).values({ provider: 'google_signup', secretHash: secretHash(signupToken), bindingHash: secretHash(signupToken), payload: encryptIdentity(JSON.stringify({ subject, email, firstName, lastName })), expiresAt: new Date(Date.now() + 10 * 60_000) });
+        return { signupRequired: true as const, signupToken, email, firstName, lastName, existingAccount: false as const };
+      }
       const [created] = await tx.insert(users).values({
         email, firstName, lastName, roles: ['CONSUMER'],
         profileComplete: Boolean(firstName && lastName),
@@ -123,6 +130,30 @@ export class PasswordlessService {
       if (!created) throw new ConflictException('This email belongs to an existing account. Sign in using your original method.');
       await tx.insert(loginIdentities).values({ userId: created.id, provider: 'google', subject });
       await this.audit.log({ id: created.id, email, roles: created.roles }, 'auth.passwordless_registered', 'user', created.id, { provider: 'google', consentAt }, tx);
+      return created;
+    });
+    if ('signupRequired' in user) {
+      if (user.existingAccount) throw new ConflictException('That Google email is already registered. Sign in with your original method, then link Google from your profile.');
+      return user;
+    }
+    return { user: sanitizeUser(user), ...(await this.auth.issueTokens(user)) };
+  }
+
+  async completeGoogleSignup(raw: unknown) {
+    const input = z.object({ signupToken: z.string().min(32).max(100), firstName: z.string().trim().min(1).max(80), lastName: z.string().trim().min(1).max(80), phone: z.string().trim().regex(/^(\+27|0)[6-8]\d{8}$/), consent: z.literal(true) }).strict().parse(raw);
+    const user = await this.db.transaction(async tx => {
+      const [challenge] = await tx.select().from(authChallenges).where(and(eq(authChallenges.provider, 'google_signup'), eq(authChallenges.secretHash, secretHash(input.signupToken)), isNull(authChallenges.consumedAt), gt(authChallenges.expiresAt, new Date()))).for('update');
+      if (!challenge) throw new UnauthorizedException('This account setup expired. Start Google sign-in again.');
+      const payload = JSON.parse(decryptIdentity(challenge.payload)) as { subject: string; email: string; firstName: string; lastName: string };
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'google:' + payload.subject}))`);
+      if (await tx.query.loginIdentities.findFirst({ where: and(eq(loginIdentities.provider, 'google'), eq(loginIdentities.subject, payload.subject)) })) throw new ConflictException('This Google account is already linked. Sign in again.');
+      const emailOwner = await tx.query.users.findFirst({ where: sql`lower(${users.email}) = ${payload.email}` });
+      if (emailOwner) throw new ConflictException('An account with this email already exists. Sign in with its original method.');
+      const [created] = await tx.insert(users).values({ email: payload.email, phone: normalisePhone(input.phone), firstName: input.firstName, lastName: input.lastName, roles: ['CONSUMER'], profileComplete: true, referralCode: 'XC' + randomBytes(6).toString('hex').toUpperCase() }).onConflictDoNothing().returning();
+      if (!created) throw new ConflictException('That email or mobile number is already registered. Sign in or use another mobile number.');
+      await tx.insert(loginIdentities).values({ userId: created.id, provider: 'google', subject: payload.subject });
+      await tx.update(authChallenges).set({ consumedAt: new Date() }).where(eq(authChallenges.id, challenge.id));
+      await this.audit.log({ id: created.id, email: payload.email, roles: created.roles }, 'auth.google_signup_completed', 'user', created.id, { consent: true, verifiedGoogleEmail: true }, tx);
       return created;
     });
     return { user: sanitizeUser(user), ...(await this.auth.issueTokens(user)) };

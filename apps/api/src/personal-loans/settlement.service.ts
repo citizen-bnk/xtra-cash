@@ -52,6 +52,7 @@ import {
   acceptInput,
   beneficiaryInput,
   withdrawInput,
+  manualWithdrawalDecision,
 } from "./settlement.dto";
 const digest = (v: unknown) =>
   createHash("sha256")
@@ -789,16 +790,12 @@ export class SettlementService {
       .select({ availableCents: users.walletBalanceCents })
       .from(users)
       .where(eq(users.id, a.id));
-    const bs = await this.db
-      .select({
-        id: beneficiaries.id,
-        bankCode: beneficiaries.bankCode,
-        last4: beneficiaries.last4,
-        status: beneficiaries.status,
-        verifiedAt: beneficiaries.verifiedAt,
-      })
-      .from(beneficiaries)
-      .where(eq(beneficiaries.userId, a.id));
+    const beneficiaryRows = await this.db.select().from(beneficiaries).where(eq(beneficiaries.userId, a.id));
+    const bs = beneficiaryRows.map(b => {
+      let channel = 'EFT';
+      try { channel = JSON.parse(decryptIdentity(b.encryptedDetails)).channel ?? 'EFT'; } catch { /* Legacy data defaults to EFT. */ }
+      return { id: b.id, bankCode: b.bankCode, last4: b.last4, status: b.status, verifiedAt: b.verifiedAt, channel };
+    });
     const bankLinkRequests = await this.db.execute<{ id: string; bank_code: string; status: string; created_at: Date }>(sql`
       SELECT id,bank_code,status,created_at FROM wallet_bank_link_requests
       WHERE user_id=${a.id} AND status='PENDING' ORDER BY created_at DESC LIMIT 10`);
@@ -815,7 +812,7 @@ export class SettlementService {
         and(
           eq(movements.userId, a.id),
           eq(movements.kind, "WITHDRAWAL"),
-          inArray(movements.status, ["QUEUED", "PROCESSING", "PENDING"]),
+          inArray(movements.status, ["QUEUED", "PROCESSING", "PENDING", "MANUAL_REVIEW"]),
         ),
       );
     return {
@@ -853,18 +850,21 @@ export class SettlementService {
     });
   }
   async addBank(a: AuthUser, input: z.infer<typeof beneficiaryInput>) {
-    this.connector.requireReady();
     await this.password(a, input.password);
     const u = await this.eligibleUser(a.id, this.db);
+    const channel = input.channel ?? 'EFT';
+    const target = input.accountNumber ?? input.mobile ?? '';
     const [b] = await this.db
       .insert(beneficiaries)
       .values({
         userId: a.id,
-        bankCode: input.bankCode,
-        last4: input.accountNumber.slice(-4),
+        bankCode: input.bankCode ?? channel,
+        last4: target.slice(-4),
         encryptedDetails: encryptIdentity(
           JSON.stringify({
+            channel,
             accountNumber: input.accountNumber,
+            mobile: input.mobile,
             accountType: input.accountType,
           }),
         ),
@@ -872,13 +872,14 @@ export class SettlementService {
       .returning();
     await this.audit.log(
       a,
-      "wallet.bank_added",
+      channel === 'EFT' && this.connector.readiness().enabled ? "wallet.bank_added" : "wallet.manual_destination_added",
       "wallet_beneficiary",
       b.id,
-      {},
+      { channel, last4: b.last4 },
       this.db,
     );
-    return this.verifyBank(a, b.id, u);
+    if (channel === 'EFT' && this.connector.readiness().enabled) return this.verifyBank(a, b.id, u);
+    return { id: b.id, status: b.status, last4: b.last4, channel, manualReview: true };
   }
   async verifyBank(a: AuthUser, id: string, user?: typeof users.$inferSelect) {
     this.connector.requireReady();
@@ -887,6 +888,8 @@ export class SettlementService {
       .from(beneficiaries)
       .where(and(eq(beneficiaries.id, id), eq(beneficiaries.userId, a.id)));
     if (!b) throw new NotFoundException();
+    const details = JSON.parse(decryptIdentity(b.encryptedDetails)) as { channel?: string };
+    if ((details.channel ?? 'EFT') !== 'EFT') throw new ServiceUnavailableException('This payout channel is processed manually by XTRA-CASH.');
     if (b.status === "VERIFIED")
       return { id: b.id, status: b.status, last4: b.last4 };
     const u = user ?? (await this.eligibleUser(a.id, this.db));
@@ -927,7 +930,6 @@ export class SettlementService {
     return { id, status, last4: b.last4 };
   }
   async withdraw(a: AuthUser, input: z.infer<typeof withdrawInput>) {
-    this.connector.requireReady();
     await this.password(a, input.password);
     const requestHash = digest({
       beneficiaryId: input.beneficiaryId,
@@ -967,14 +969,19 @@ export class SettlementService {
         );
       if (
         !b ||
-        b.status !== "VERIFIED" ||
-        !b.providerReference ||
-        !b.verifiedAt ||
-        Date.now() - b.verifiedAt.getTime() > 30 * 86400000
+        !['PENDING', 'VERIFIED'].includes(b.status)
       )
         throw new BadRequestException(
-          "Verify your own bank account before withdrawing.",
+          "This payout destination is not available. Add a new destination or contact support.",
         );
+      let details: { channel?: string };
+      try { details = JSON.parse(decryptIdentity(b.encryptedDetails)); }
+      catch { throw new ServiceUnavailableException('Saved payout details are unavailable. Please add the destination again.'); }
+      const channel = details.channel ?? 'EFT';
+      const automatedEft = this.connector.readiness().enabled && channel === 'EFT';
+      if (automatedEft && (b.status !== 'VERIFIED' || !b.providerReference || !b.verifiedAt || Date.now() - b.verifiedAt.getTime() > 30 * 86400000)) {
+        throw new BadRequestException('Verify your own bank account before requesting an automated transfer.');
+      }
       if (u.walletBalanceCents < input.amountCents)
         throw new BadRequestException("Insufficient available wallet cash.");
       const [today] = await tx
@@ -1013,6 +1020,8 @@ export class SettlementService {
           amountCents: input.amountCents,
           clientKey: input.clientKey,
           requestHash,
+          status: automatedEft ? 'QUEUED' : 'MANUAL_REVIEW',
+          failureCode: automatedEft ? null : 'MANUAL_REVIEW',
         })
         .returning();
       await tx
@@ -1041,9 +1050,14 @@ export class SettlementService {
         "wallet.withdrawal_requested",
         "money_movement",
         m.id,
-        { amountCents: m.amountCents },
+        { amountCents: m.amountCents, channel, processing: automatedEft ? 'AUTOMATED' : 'MANUAL' },
         tx,
       );
+      if (!automatedEft) await tx.execute(sql`
+        INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+        VALUES(${a.id},${'manual-withdrawal:' + m.id},'Withdrawal request received',
+          'Your payout request is reserved for secure manual processing. We will notify you when it is completed.',
+          '/app/wallet?transfer='||${m.id},'View request','Customer') ON CONFLICT DO NOTHING`);
       return safeMovement(m);
     });
   }
@@ -1359,13 +1373,62 @@ export class SettlementService {
       .from(movements)
       .orderBy(desc(movements.createdAt))
       .limit(200);
+    const manual = await this.db.execute<{
+      id: string; user_id: string; first_name: string; last_name: string; email: string | null;
+      amount_cents: number; created_at: Date; beneficiary_id: string | null; bank_code: string | null; last4: string | null;
+    }>(sql`SELECT m.id,m.user_id,u.first_name,u.last_name,u.email,m.amount_cents,m.created_at,m.beneficiary_id,b.bank_code,b.last4
+      FROM money_movements m JOIN users u ON u.id=m.user_id
+      LEFT JOIN wallet_beneficiaries b ON b.id=m.beneficiary_id
+      WHERE m.kind='WITHDRAWAL' AND m.status='MANUAL_REVIEW' ORDER BY m.created_at ASC LIMIT 200`);
     return {
       configuration: this.configuration(),
       movements: rows.map(safeMovement),
+      manualWithdrawals: manual.rows.map(row => ({ id: row.id, userId: row.user_id, customerName: `${row.first_name} ${row.last_name}`.trim(), email: row.email, amountCents: Number(row.amount_cents), createdAt: row.created_at, beneficiaryId: row.beneficiary_id, bankCode: row.bank_code, last4: row.last4 })),
       unresolved: rows.filter((m) =>
         ["QUEUED", "PROCESSING", "PENDING"].includes(m.status),
       ).length,
     };
+  }
+  async manualWithdrawalDestination(actor: AuthUser, id: string) {
+    if (!isAdmin(actor)) throw new ForbiddenException();
+    const { rows: [row] } = await this.db.execute<{ user_id: string; beneficiary_id: string | null; bank_code: string; encrypted_details: string; status: string }>(sql`
+      SELECT m.user_id,m.beneficiary_id,b.bank_code,b.encrypted_details,m.status FROM money_movements m
+      JOIN wallet_beneficiaries b ON b.id=m.beneficiary_id WHERE m.id=${id} AND m.kind='WITHDRAWAL'`);
+    if (!row || row.status !== 'MANUAL_REVIEW') throw new NotFoundException('Manual withdrawal request is no longer available.');
+    const details = JSON.parse(decryptIdentity(row.encrypted_details)) as { channel?: string; accountNumber?: string; mobile?: string; accountType?: string };
+    await this.audit.log(actor, 'wallet.manual_destination_revealed', 'money_movement', id, { channel: details.channel ?? 'EFT', beneficiaryId: row.beneficiary_id });
+    return { channel: details.channel ?? 'EFT', bankCode: row.bank_code, accountNumber: details.accountNumber ?? null, mobile: details.mobile ?? null, accountType: details.accountType ?? null };
+  }
+  async decideManualWithdrawal(actor: AuthUser, id: string, raw: unknown) {
+    if (!isAdmin(actor)) throw new ForbiddenException();
+    const input = manualWithdrawalDecision.parse(raw);
+    return this.db.transaction(async tx => {
+      const { rows: [row] } = await tx.execute<{ id: string; user_id: string; amount_cents: number; status: string }>(sql`
+        SELECT id,user_id,amount_cents,status FROM money_movements WHERE id=${id} AND kind='WITHDRAWAL' FOR UPDATE`);
+      if (!row) throw new NotFoundException('Withdrawal request not found.');
+      if (row.status !== 'MANUAL_REVIEW') throw new ConflictException('This withdrawal has already been actioned. Refresh the queue.');
+      if (input.outcome === 'PAID') {
+        const reference = `MANUAL-${input.bankReference!.trim()}`;
+        const duplicate = await tx.select({ id: movements.id }).from(movements).where(eq(movements.providerReference, reference));
+        if (duplicate.length) throw new ConflictException('That payment reference is already recorded.');
+        await this.ledger.post(tx, { type: 'wallet_withdrawal_paid', refType: 'money_movement', refId: id, memo: `Manual payout ${input.bankReference}` }, [
+          { account: hold(id), amountCents: Number(row.amount_cents) }, { account: Accounts.bank, amountCents: -Number(row.amount_cents) },
+        ]);
+        await tx.execute(sql`UPDATE money_movements SET status='SUCCEEDED',provider_reference=${reference},failure_code=NULL,updated_at=now() WHERE id=${id}`);
+      } else {
+        await tx.update(users).set({ walletBalanceCents: sql`${users.walletBalanceCents}+${Number(row.amount_cents)}` }).where(eq(users.id, row.user_id));
+        await this.ledger.post(tx, { type: 'wallet_withdrawal_failed', refType: 'money_movement', refId: id, memo: input.note }, [
+          { account: hold(id), amountCents: Number(row.amount_cents) }, { account: Accounts.consumerWallet(row.user_id), amountCents: -Number(row.amount_cents) },
+        ]);
+        await tx.execute(sql`UPDATE money_movements SET status='FAILED',failure_code='MANUAL_FAILED',updated_at=now() WHERE id=${id}`);
+      }
+      await this.audit.log(actor, input.outcome === 'PAID' ? 'wallet.manual_withdrawal_paid' : 'wallet.manual_withdrawal_failed', 'money_movement', id, { amountCents: Number(row.amount_cents), bankReference: input.outcome === 'PAID' ? input.bankReference : undefined, note: input.note }, tx);
+      await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+        VALUES(${row.user_id},${'manual-withdrawal-result:' + id},${input.outcome === 'PAID' ? 'Withdrawal completed' : 'Withdrawal returned to your wallet'},
+          ${input.outcome === 'PAID' ? `Your wallet withdrawal was recorded as paid. Reference: ${input.bankReference}` : `Your withdrawal was not completed. ${input.note} The funds are back in your wallet.`},
+          '/app/wallet?transfer='||${id},'View wallet','Customer') ON CONFLICT DO NOTHING`);
+      return { ok: true, status: input.outcome === 'PAID' ? 'SUCCEEDED' : 'FAILED' };
+    });
   }
   async reconciliation() {
     const wallet = await this.db.execute<{
@@ -1380,7 +1443,7 @@ export class SettlementService {
       expected_cents: number;
       ledger_cents: string;
     }>(
-      sql`select m.id as movement_id,case when m.status in ('QUEUED','PROCESSING','PENDING') then -m.amount_cents else 0 end as expected_cents,coalesce(sum(e.amount_cents),0)::text as ledger_cents from money_movements m left join ledger_entries e on e.account=(case when m.kind='FUNDING' then 'liability:funding_reserved:' else 'liability:withdrawal_pending:' end)||m.id group by m.id,m.status,m.amount_cents having coalesce(sum(e.amount_cents),0)<>case when m.status in ('QUEUED','PROCESSING','PENDING') then -m.amount_cents else 0 end`,
+      sql`select m.id as movement_id,case when m.status in ('QUEUED','PROCESSING','PENDING','MANUAL_REVIEW') then -m.amount_cents else 0 end as expected_cents,coalesce(sum(e.amount_cents),0)::text as ledger_cents from money_movements m left join ledger_entries e on e.account=(case when m.kind='FUNDING' then 'liability:funding_reserved:' else 'liability:withdrawal_pending:' end)||m.id group by m.id,m.status,m.amount_cents having coalesce(sum(e.amount_cents),0)<>case when m.status in ('QUEUED','PROCESSING','PENDING','MANUAL_REVIEW') then -m.amount_cents else 0 end`,
     );
     return {
       checkedAt: new Date(),

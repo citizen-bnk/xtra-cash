@@ -10,6 +10,7 @@ import { CustomerProfileLink } from '@/components/CustomerProfileLink';
 type Screen = 'overview' | 'personal' | 'documents' | 'security' | 'linked' | 'notifications' | 'help' | 'logout' | 'saved';
 type DocumentType = 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS' | 'PROOF_OF_INCOME' | 'BANK_STATEMENT';
 type Preferences = { marketing: boolean; locationEnabled: boolean };
+type PhotoStatus = { source: 'USER_UPLOAD' | 'ID_DOCUMENT'; verificationStatus: 'UNVERIFIED' | 'VERIFIED' } | null;
 type ServiceProfile = { address?: string; identityNumber?: string; dateOfBirth?: string };
 const gradient = 'bg-gradient-to-r from-[#9500dc] to-[#6700b8] text-white shadow-[0_6px_16px_rgba(126,0,184,.25)]';
 const documentRows: { type: DocumentType; key: string; label: string; icon: typeof FileText }[] = [
@@ -34,6 +35,7 @@ export default function ProfilePage() {
   const router = useRouter(), toast = useToast();
   const vault = useApi(c => c.consumer.applicantVault());
   const profile = useApi(c => c.request<ServiceProfile>('GET', '/me/service-profile'));
+  const photoStatus = useApi(c => c.request<PhotoStatus>('GET', '/me/profile-photo/status'));
   const [screen, setScreen] = useState<Screen>('overview');
   const [firstName, setFirstName] = useState(''), [lastName, setLastName] = useState('');
   const [preferences, setPreferences] = useState<Preferences>({ marketing: false, locationEnabled: false });
@@ -54,6 +56,11 @@ export default function ProfilePage() {
     }).catch(() => undefined);
     return () => { active = false; if (url) URL.revokeObjectURL(url); };
   }, [accountId, client, photoVersion]);
+  useEffect(() => {
+    if (!accountId) return;
+    const timer = window.setInterval(() => setPhotoVersion(version => version + 1), 45_000);
+    return () => window.clearInterval(timer);
+  }, [accountId]);
   if (!me) return null;
   const name = `${me.firstName || ''} ${me.lastName || ''}`.trim() || 'XTRA-CASH customer';
   const initials = `${me.firstName?.[0] || 'X'}${me.lastName?.[0] || 'C'}`.toUpperCase();
@@ -103,8 +110,9 @@ export default function ProfilePage() {
     const body = new FormData();
     body.append('file', blob, 'profile.jpg');
     await client.request('POST', '/me/profile-photo', body);
+    photoStatus.setData({ source: 'USER_UPLOAD', verificationStatus: 'UNVERIFIED' });
     setPhotoVersion(value => value + 1);
-  }} />}</div><div className="grid gap-3 sm:grid-cols-2"><Field label="First name"><Input value={firstName} onChange={e => setFirstName(e.target.value)} /></Field><Field label="Surname"><Input value={lastName} onChange={e => setLastName(e.target.value)} /></Field></div><div className="mt-3">{detail('Mobile Number', me.phone || 'Not added', Phone)}{detail('Email', me.email || 'Not added', Mail)}{detail('Date of Birth', me.kyc?.dateOfBirth ? new Date(me.kyc.dateOfBirth).toLocaleDateString('en-ZA') : 'Not added', FileText)}{detail('ID Number', identity ? `••••••••${identity.slice(-4)}` : 'Not added', IdCard)}{detail('Address', profile.data?.address || 'Not added', MapPin)}</div><p className="mt-3 text-xs text-muted">Identity and contact changes need verification. Contact support if these details are incorrect.</p></>}
+  }} />}{photoStatus.data?.source === 'ID_DOCUMENT' && <span className="mt-2 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">ID photo · unverified</span>}</div><div className="grid gap-3 sm:grid-cols-2"><Field label="First name"><Input value={firstName} onChange={e => setFirstName(e.target.value)} /></Field><Field label="Surname"><Input value={lastName} onChange={e => setLastName(e.target.value)} /></Field></div><div className="mt-3">{detail('Mobile Number', me.phone || 'Not added', Phone)}{detail('Email', me.email || 'Not added', Mail)}{detail('Date of Birth', me.kyc?.dateOfBirth ? new Date(me.kyc.dateOfBirth).toLocaleDateString('en-ZA') : 'Not added', FileText)}{detail('ID Number', identity ? `••••••••${identity.slice(-4)}` : 'Not added', IdCard)}{detail('Address', profile.data?.address || 'Not added', MapPin)}</div><p className="mt-3 text-xs text-muted">Identity and contact changes need verification. Contact support if these details are incorrect.</p></>}
         {screen === 'documents' && <><div className="flex items-center gap-3"><FileText className="h-9 w-9 text-[#8000c4]" /><h2 className="text-2xl font-black">My Documents</h2></div><p className="mt-4 text-sm">Documents <b className="text-[#8300c5]">{completed} of {documentRows.length}</b> added</p><div className="mt-2 h-2.5 overflow-hidden rounded-full bg-[#d8c8e5]"><div className="h-full rounded-full bg-gradient-to-r from-[#ad00e5] to-[#7600bf]" style={{ width: `${completed / documentRows.length * 100}%` }} /></div><div className="mt-5 space-y-3">{documentRows.map(row => { const isAdded = supplied(row.key); const Icon = row.icon; return <div key={row.type} className="flex items-center gap-2 rounded-2xl border border-[#dfcbea] bg-white p-3 shadow-sm"><Icon className="h-7 w-7 shrink-0 text-[#8900d1]" /><span className="min-w-0 flex-1 text-sm font-bold">{row.label}</span><span className={`rounded-full px-2 py-1 text-[11px] ${isAdded ? 'bg-green-100 text-green-800' : 'bg-[#eee5f4] text-[#4c3d59]'}`}>{isAdded ? '✓ Added' : 'Not added'}</span><label className="cursor-pointer rounded-full border border-[#8700ca] px-3 py-1.5 text-xs font-bold text-[#7100ad]">{uploading === row.type ? 'Uploading…' : isAdded ? 'Add more' : 'Upload'}<input type="file" className="sr-only" accept="application/pdf,image/jpeg,image/png" disabled={!!uploading} onChange={e => { void upload(row.type, e.target.files?.[0]); e.currentTarget.value = ''; }} /></label></div>; })}</div>{vault.data && vault.data.documents.length > 0 && <p className="mt-4 text-xs text-muted">Files on your profile: {vault.data.documents.map(doc => doc.originalName).join(', ')}</p>}<p className="mt-5 text-center text-xs italic text-muted">Only upload what is requested. You can add more files later.</p></>}
         {screen === 'security' && <><div className="mb-3 flex items-center gap-3"><Settings2 className="h-10 w-10 text-[#7900bc]" /><div><h2 className="text-2xl font-black">Security & Settings</h2><p className="text-sm text-muted">Manage access and preferences.</p></div></div>{setting('Change PIN', 'PIN management is coming later.', LockKeyhole)}{setting('Change Password', 'Contact support to update your password.', KeyRound, () => open('help'))}{setting('Two-Factor Authentication (2FA)', 'Add an extra layer of security.', ShieldCheck, () => open('help'))}{setting('Biometric Login', 'Use a passkey on your own device.', Fingerprint)}{setting('Notification Preferences', 'Choose which alerts you want to receive.', Bell, () => open('notifications'))}{setting('App Notifications', 'Receive account and loan alerts.', Bell, () => open('notifications'))}{setting('Language', 'More app languages are coming later.', Languages)}{setting('Privacy Policy', 'How your information is used.', FileText, () => router.push('/privacy'))}{setting('Terms & Conditions', 'Loans, wallet funding and payments.', FileText, () => router.push('/terms'))}<details className="mt-4 border-t border-[#e0d2ea] pt-4"><summary className="cursor-pointer text-sm font-bold text-[#7100ad]">Manage passkeys and sessions</summary><div className="mt-3"><SecuritySettings /></div></details></>}
         {screen === 'linked' && <><h2 className="text-2xl font-black">Linked Accounts</h2>{setting('XTRA-CASH Wallet', formatZAR(me.walletBalanceCents), Wallet, () => router.push('/app/wallet'))}{setting('My Card', 'View your card details', CreditCard, () => router.push('/app/card'))}{setting('Bank account', 'Linking will be available after banking integration.', Landmark)}</>}

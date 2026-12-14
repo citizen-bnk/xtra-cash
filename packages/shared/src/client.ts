@@ -190,7 +190,12 @@ export class XtraClient {
       await this.opts.tokens.set({ accessToken: r.accessToken, refreshToken: r.refreshToken }); return r;
     },
     finishSocial: async (input: { state: string; binding: string; code: string }) => {
-      const r = await this.request<AuthResponse>('POST', '/auth/passwordless/social/finish', input);
+      const r = await this.request<AuthResponse | { signupRequired: true; signupToken: string | null; email: string; firstName: string; lastName: string; existingAccount: boolean }>('POST', '/auth/passwordless/social/finish', input);
+      if (!('signupRequired' in r)) await this.opts.tokens.set({ accessToken: r.accessToken, refreshToken: r.refreshToken });
+      return r;
+    },
+    completeGoogleSignup: async (input: { signupToken: string; firstName: string; lastName: string; phone: string; consent: true }) => {
+      const r = await this.request<AuthResponse>('POST', '/auth/passwordless/google/complete-signup', input);
       await this.opts.tokens.set({ accessToken: r.accessToken, refreshToken: r.refreshToken }); return r;
     },
     verifyWhatsApp: async (input: { challengeId: string; code: string }) => {
@@ -226,11 +231,34 @@ export class XtraClient {
   consumer = {
     assistantReply: (messages: { role: 'user' | 'assistant'; content: string }[]) => this.request<{ message: string; actions?: { label: string; href?: string; confirmation?: string }[] }>('POST', '/customer-assistant/reply', { messages }),
     applicantVault: () => this.request<ApplicantVaultStatus>('GET', '/personal-loans/vault'),
-    uploadVaultDocument: (type: 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS' | 'BANK_STATEMENT' | 'PROOF_OF_INCOME', file: Blob, observedFrom?: string, observedTo?: string) => {
+    uploadVaultDocument: async (type: 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS' | 'BANK_STATEMENT' | 'PROOF_OF_INCOME', file: Blob, observedFrom?: string, observedTo?: string, applicationId?: string) => {
+      const name = (file as File).name ?? 'evidence';
+      const directPath = applicationId ? `/personal-loans/applications/${encodeURIComponent(applicationId)}/documents` : '/personal-loans/vault/documents';
+      // Keep each request under Vercel's serverless body ceiling. Parts can be
+      // safely retried because each upload session uses an indexed part key.
+      if (file.size > 3_000_000) {
+        const session = await this.request<{ id: string; partCount: number }>('POST', '/personal-loans/vault/uploads', {
+          type, originalName: name, mimeType: file.type, totalBytes: file.size,
+          ...(applicationId ? { applicationId, consent: 'true' } : {}),
+          ...(observedFrom ? { observedFrom } : {}), ...(observedTo ? { observedTo } : {}),
+        });
+        const partBytes = 800_000;
+        for (let index = 0; index < session.partCount; index++) {
+          const part = file.slice(index * partBytes, Math.min(file.size, (index + 1) * partBytes), file.type);
+          const form = new FormData(); form.append('file', part, `${name}.part${index}`);
+          let lastError: unknown;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try { await this.request('POST', `/personal-loans/vault/uploads/${encodeURIComponent(session.id)}/parts/${index}`, form); lastError = undefined; break; }
+            catch (error) { lastError = error; }
+          }
+          if (lastError) throw lastError;
+        }
+        return this.request<ApplicantVaultStatus>('POST', `/personal-loans/vault/uploads/${encodeURIComponent(session.id)}/complete`, {});
+      }
       const fd = new FormData(); fd.append('type', type); fd.append('consent', 'true');
       if (observedFrom) fd.append('observedFrom', observedFrom); if (observedTo) fd.append('observedTo', observedTo);
-      fd.append('file', file, (file as File).name ?? 'evidence');
-      return this.request<ApplicantVaultStatus>('POST', '/personal-loans/vault/documents', fd);
+      fd.append('file', file, name);
+      return this.request<ApplicantVaultStatus>('POST', directPath, fd);
     },
     setVaultLocationConsent: (enabled: boolean) => this.request<ApplicantVaultStatus>('PUT', '/personal-loans/vault/location-consent', { enabled }),
     recordVaultLocation: (input: { latitude: number; longitude: number; accuracyMeters: number; observedAt: string; source: 'FOREGROUND' | 'BACKGROUND_DAILY' }) => this.request<ApplicantVaultStatus>('POST', '/personal-loans/vault/location', input),

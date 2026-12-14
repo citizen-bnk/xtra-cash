@@ -6,7 +6,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Location from 'expo-location';
-import type { ApplicantVaultStatus } from '@xtra/shared';
 import { errorMessage, useAuth } from '../../src/auth';
 import { colors } from '../../src/theme';
 
@@ -49,10 +48,9 @@ export default function Assistant() {
     if (file.size && file.size > 10_000_000) { setError('Choose a file smaller than 10 MB.'); return; }
     setBusy(true);
     try {
-      const body = new FormData();
-      body.append('type', type); body.append('consent', 'true');
-      body.append('file', { uri: file.uri, name: file.name, type: file.mimeType || 'application/octet-stream' } as any);
-      await client.request<ApplicantVaultStatus>('POST', '/personal-loans/vault/documents', body);
+      const blob = await fetch(file.uri).then(response => response.blob());
+      Object.defineProperty(blob, 'name', { value: file.name, configurable: true });
+      await client.consumer.uploadVaultDocument(type, blob);
       const label = files.find(item => item.type === type)?.label || 'document';
       setMessages(all => [...all, message('user', `I uploaded ${label.toLowerCase()} to my secure profile vault.`, { attachment: file.name }), message('assistant', 'Your file is in your profile vault. Processing can continue in the background; check My Documents for its status. You can keep chatting here.')]);
     } catch (cause) { setError(errorMessage(cause)); }

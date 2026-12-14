@@ -61,7 +61,7 @@ export function RecordDisbursement({principal,reference,onRecord,busy,directOnly
      <Field label="Payment date (SAST)"><Input type="date" required value={paidOn} onChange={e=>setPaidOn(e.target.value)}/></Field>
    </div>
    <Field label="Reconciliation note (optional)"><Input maxLength={1000} value={note} onChange={e=>setNote(e.target.value)}/></Field>
-   <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
+   <label className={`flex cursor-pointer items-start gap-3 rounded-xl border-2 p-3 text-sm ${confirmed?'border-green-600 bg-green-50':'border-violet-300 bg-white'}`}><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} aria-required="true" className="mt-0.5 h-5 w-5 shrink-0 accent-violet-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700"/>
      {route==='WALLET_DEPOSIT'?'I verified the deposit cleared in the XTRA-CASH settlement account.':'I verified that the bank payment cleared to the applicant.'}</label>
    <Button type="submit" loading={busy} disabled={!confirmed||!paidOn||amount!==principal||bankReference.trim().length<3}>Record confirmed payment</Button>
  </form>;

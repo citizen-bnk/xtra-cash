@@ -136,6 +136,12 @@ export class MoneyController {
   @Roles("ADMIN", "SUPER_ADMIN") @Post("process") process() {
     return this.service.process();
   }
+  @Roles('ADMIN', 'SUPER_ADMIN') @Get('operations/:id/destination') manualDestination(@CurrentUser() actor: AuthUser, @Param('id') id: string) {
+    return this.service.manualWithdrawalDestination(actor, id);
+  }
+  @Roles('ADMIN', 'SUPER_ADMIN') @Post('operations/:id/manual-withdrawal') manualWithdrawal(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown) {
+    return this.service.decideManualWithdrawal(actor, id, body);
+  }
   @Public() @Post("webhook") @HttpCode(200) webhook(
     @Req() req: any,
     @Headers("x-money-timestamp") timestamp: string,

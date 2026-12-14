@@ -1,5 +1,6 @@
 import { RequiresLiveFeature } from '../common/launch-controls';
-import { Body, Controller, Get, HttpCode, Param, Post, Put, Res, UploadedFile, UploadedFiles, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Put, Res, UploadedFile, UploadedFiles, UseInterceptors, BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { timingSafeEqual } from 'crypto';
 import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import { FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
@@ -8,7 +9,7 @@ import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
 import { PersonalLoanService } from './personal.service';
 import { AmendPersonalApplicationDto, ApplicationReviewDto, PersonalApplicationDto, PrecheckDto, VerificationDecisionDto, VerificationDto } from './personal.dto';
 import { VaultService } from './vault.service';
-import { CompleteVaultValidationDto, StartVaultValidationDto, VaultDocumentDto, VaultLocationConsentDto, VaultLocationDto } from './vault.dto';
+import { CompleteVaultValidationDto, StartVaultValidationDto, VaultDocumentDto, VaultLocationConsentDto, VaultLocationDto, VaultUploadStartDto } from './vault.dto';
 class LenderDocumentReviewDto { @IsIn(['ACCEPTED', 'REJECTED', 'REVOKED']) status: 'ACCEPTED'|'REJECTED'|'REVOKED'; @IsString() @MinLength(3) @MaxLength(1000) comment: string; }
 @Controller('personal-loans')
 export class PersonalLoanController {
@@ -24,6 +25,14 @@ export class PersonalLoanController {
   @RequiresLiveFeature('personalLoans') @Post('applications') apply(@CurrentUser() u: AuthUser, @Body() dto: PersonalApplicationDto) { return this.personal.apply(u, dto); }
   @Get('vault') vault(@CurrentUser() u: AuthUser) { return this.vaults.status(u.id); }
   @Roles('LENDER', 'ADMIN', 'SUPER_ADMIN') @Get('applications/:id/lender-review-pack') lenderReviewPack(@CurrentUser() u: AuthUser, @Param('id') id: string) { return this.vaults.lenderReviewPack(u, id); }
+  @Public() @Get('vault/process') @HttpCode(200)
+  processVaultDocuments(@Headers('authorization') authorization = '') {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) throw new UnauthorizedException();
+    const expected = Buffer.from('Bearer ' + secret), given = Buffer.from(authorization);
+    if (expected.length !== given.length || !timingSafeEqual(expected, given)) throw new UnauthorizedException();
+    return this.vaults.processPendingDocuments(1);
+  }
   @Put('applications/:id') amendApplication(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: AmendPersonalApplicationDto) { return this.personal.amendApplication(u, id, dto); }
   @Post('applications/:id/documents') @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10000000, files: 1, fieldSize: 2000 } }))
   uploadApplicationDocument(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: VaultDocumentDto, @UploadedFile() file: Express.Multer.File) { return this.vaults.uploadForApplication(u, id, dto.type, dto.consent, file); }
@@ -36,6 +45,10 @@ export class PersonalLoanController {
   }
   @Post('vault/documents') @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10000000, files: 1, fieldSize: 2000 } }))
   uploadVaultDocument(@CurrentUser() u: AuthUser, @Body() dto: VaultDocumentDto, @UploadedFile() file: Express.Multer.File) { return this.vaults.upload(u, dto.type, file, dto.observedFrom, dto.observedTo); }
+  @Post('vault/uploads') startVaultUpload(@CurrentUser() u: AuthUser, @Body() dto: VaultUploadStartDto) { return this.vaults.startUpload(u, dto); }
+  @Post('vault/uploads/:id/parts/:partNumber') @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 900000, files: 1, fieldSize: 1000 } }))
+  uploadVaultPart(@CurrentUser() u: AuthUser, @Param('id') id: string, @Param('partNumber') partNumber: string, @UploadedFile() file: Express.Multer.File) { return this.vaults.uploadPart(u, id, Number(partNumber), file); }
+  @Post('vault/uploads/:id/complete') completeVaultUpload(@CurrentUser() u: AuthUser, @Param('id') id: string) { return this.vaults.completeUpload(u, id); }
   @Put('vault/location-consent') locationConsent(@CurrentUser() u: AuthUser, @Body() dto: VaultLocationConsentDto) { return this.vaults.setLocationConsent(u, dto.enabled); }
   @Post('vault/location') location(@CurrentUser() u: AuthUser, @Body() dto: VaultLocationDto) { return this.vaults.location(u, dto); }
   @Post('vault/application-validations') startVaultValidation(@CurrentUser() u: AuthUser, @Body() dto: StartVaultValidationDto) { return this.vaults.startValidation(u, dto); }

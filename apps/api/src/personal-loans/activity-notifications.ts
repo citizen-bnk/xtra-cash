@@ -22,7 +22,7 @@ export function notificationUrl(path: string) {
     url.hash = 'invite=' + lenderInviteToken(inviteId);
     return url.toString();
   }
-  if (path !== lenderPortalPath && !/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|loans\/[A-Za-z0-9-]+|pay|wallet)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
+  if (path !== lenderPortalPath && !/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|loans\/[A-Za-z0-9-]+|pay|wallet|data-vault)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
     throw new BadRequestException('Notification destination unavailable.');
   const admin = path === '/money' || path.startsWith('/applications/');
   const origin = admin ? process.env.ADMIN_APP_URL || 'https://admin.xtra-cash.com'
@@ -78,8 +78,9 @@ export class ActivityNotifications {
   }
   async process(limit = 8) {
     const config = this.configuration();
-    if (!config.email && !config.push) return { processed: 0 };
     await this.queueWalletDepositReminders();
+    await this.queueVaultEvidenceReminders();
+    if (!config.email && !config.push) return { processed: 0 };
     const leased = await this.pool.query(
       "UPDATE notification_deliveries SET status='SENDING',lease_until=now()+interval '2 minutes',attempts=attempts+1 WHERE id IN (SELECT id FROM notification_deliveries WHERE (status IN ('QUEUED','FAILED','UNAVAILABLE') OR (status='SENDING' AND lease_until<now())) AND next_attempt<=now() AND attempts<8 AND ((channel='EMAIL' AND $1 AND ($4::timestamptz IS NULL OR created_at >= $4::timestamptz)) OR (channel='PUSH' AND $2)) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT $3) RETURNING id",
       [config.email, config.push, limit, process.env.NOTIFICATION_EMAIL_NOT_BEFORE || null]);
@@ -192,6 +193,38 @@ export class ActivityNotifications {
       FROM due
       WHERE oldest <= now() - interval '3 days'
         AND (last_reminder IS NULL OR last_reminder <= now() - interval '7 days')
+      ON CONFLICT(user_id,event_key) DO NOTHING
+    `);
+  }
+  private async queueVaultEvidenceReminders() {
+    await this.pool.query(`
+      INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+      SELECT u.id,
+        'vault-evidence-reminder:' || to_char(now(),'IYYY-IW'),
+        'Help lenders review your loan sooner',
+        CASE
+          WHEN missing.has_id AND missing.has_bank THEN 'Add your ID and a recent bank statement to your profile. We’ll keep these ready for future loan requests.'
+          WHEN missing.has_id THEN 'Add a clear photo of your ID to your profile. We’ll keep it ready for future loan requests.'
+          ELSE 'Add a recent bank statement to your profile. We’ll review the dates from the file and keep it ready for future loan requests.'
+        END,
+        '/app/data-vault','Add documents','Applicant'
+      FROM users u
+      CROSS JOIN LATERAL (
+        SELECT
+          NOT EXISTS (SELECT 1 FROM vault_documents d WHERE d.user_id=u.id AND d.type='ID_DOCUMENT') AS has_id,
+          NOT EXISTS (SELECT 1 FROM vault_documents d WHERE d.user_id=u.id AND d.type='BANK_STATEMENT') AS has_bank
+      ) missing
+      WHERE u.roles::text[] @> ARRAY['CONSUMER']::text[]
+        AND u.status='ACTIVE'
+        AND u.created_at BETWEEN now()-interval '90 days' AND now()-interval '3 days'
+        AND (missing.has_id OR missing.has_bank)
+        AND (SELECT count(*) FROM activity_notifications prior
+          WHERE prior.user_id=u.id AND prior.event_key LIKE 'vault-evidence-reminder:%') < 4
+        AND NOT EXISTS (SELECT 1 FROM activity_notifications current
+          WHERE current.user_id=u.id AND current.event_key='vault-evidence-reminder:' || to_char(now(),'IYYY-IW'))
+        AND NOT EXISTS (SELECT 1 FROM activity_notifications prior
+          WHERE prior.user_id=u.id AND prior.event_key LIKE 'vault-evidence-reminder:%'
+            AND prior.created_at > now()-interval '7 days')
       ON CONFLICT(user_id,event_key) DO NOTHING
     `);
   }

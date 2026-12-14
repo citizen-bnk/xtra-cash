@@ -1,10 +1,11 @@
 import { randomUUID } from 'crypto';
-import { index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { customType, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { personalLoanApplications, users } from '../db/schema';
 
 const id = () => text('id').primaryKey().$defaultFn(() => randomUUID());
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 const createdAt = () => ts('created_at').notNull().defaultNow();
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
 
 export type VaultDocumentType = 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS' | 'BANK_STATEMENT' | 'PROOF_OF_INCOME';
 export type VaultPillar = 'ID' | 'RISK' | 'INCOME' | 'FRAUD';
@@ -64,6 +65,32 @@ export const vaultProcessingJobs = pgTable('vault_processing_jobs', {
   startedAt: ts('started_at'),
   completedAt: ts('completed_at'),
 }, (t) => [index('vault_job_status_created').on(t.status, t.createdAt)]);
+
+/** Short-lived multipart intake sessions keep PDFs below serverless request limits. */
+export const vaultUploadSessions = pgTable('vault_upload_sessions', {
+  id: id(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  applicationId: text('application_id').references(() => personalLoanApplications.id, { onDelete: 'cascade' }),
+  type: text('type').$type<VaultDocumentType>().notNull(),
+  originalName: text('original_name').notNull(),
+  mimeType: text('mime_type').notNull(),
+  totalBytes: integer('total_bytes').notNull(),
+  partCount: integer('part_count').notNull(),
+  consent: integer('consent').notNull().default(0),
+  observedFrom: ts('observed_from'),
+  observedTo: ts('observed_to'),
+  expiresAt: ts('expires_at').notNull(),
+  createdAt: createdAt(),
+}, (t) => [index('vault_upload_session_user_expiry').on(t.userId, t.expiresAt)]);
+
+export const vaultUploadParts = pgTable('vault_upload_parts', {
+  sessionId: text('session_id').notNull().references(() => vaultUploadSessions.id, { onDelete: 'cascade' }),
+  partNumber: integer('part_number').notNull(),
+  content: bytea('content').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  contentHash: text('content_hash').notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex('vault_upload_part_session_number').on(t.sessionId, t.partNumber)]);
 
 export const vaultApplicationValidations = pgTable('vault_application_validations', {
   id: id(),

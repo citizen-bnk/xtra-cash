@@ -28,6 +28,7 @@ Set these under each project's **Settings → Environment Variables** (Productio
 | `JWT_SECRET` | a random string, **at least 32 characters** |
 | `CARD_NETWORK_SECRET` | a random string (signs card-processor webhooks) |
 | `CRON_SECRET` | a random string. Vercel Cron sends it to `/jobs/arrears` each night |
+| `GOOGLE_CLOUD_VISION_API_KEY` | optional server-only, API-restricted Cloud Vision key for vault OCR. If omitted, the API uses its private Google service-account credential. Cloud Vision must be enabled for that Google Cloud project; otherwise documents stay private and are marked for review |
 | `NODE_ENV` | `production` |
 | `ENABLE_SIMULATION` | `true` while no card processor is connected (allows "simulate purchase" and mock top-ups). `false` before real money moves |
 | `ENABLE_DEMO_LOGIN` | optional. Demo sign-in tiles are **on** unless this is `false`. Set `false` before real customers sign up: the demo staff tiles open the back office |

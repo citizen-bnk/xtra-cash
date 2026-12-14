@@ -38,7 +38,14 @@ export function GoogleAccess({ signup = false }: { signup?: boolean }) {
           returnedState !== state || providerError || typeof code !== 'string' || !code) {
         throw new Error('Google sign-in did not complete. Please try again.');
       }
-      await client.auth.finishSocial({ code, state, binding });
+      const account = await client.auth.finishSocial({ code, state, binding });
+      if ('signupRequired' in account) {
+        if (account.existingAccount || !account.signupToken) {
+          throw new Error('This Google email already has an XTRA-CASH account. Sign in with your original method, then connect Google from your profile.');
+        }
+        router.push({ pathname: '/(auth)/register', params: { googleSignupToken: account.signupToken, googleEmail: account.email, googleFirstName: account.firstName, googleLastName: account.lastName } });
+        return;
+      }
       const me = await refreshMe();
       if (!me) throw new Error('Could not load your account. Please sign in again.');
       router.replace(!me.profileComplete ? '/(auth)/complete-profile' : signup ? '/kyc' : '/(tabs)');

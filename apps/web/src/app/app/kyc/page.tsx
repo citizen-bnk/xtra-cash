@@ -88,10 +88,11 @@ export default function KycPage() {
               Money left each month: <span className="font-semibold">{formatZAR(income - expenses)}</span>
             </div>
           )}
-          <label className="flex items-start gap-2 text-sm text-muted">
-            <input type="checkbox" className="mt-1" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-            <span>
-              I confirm these income and expense details are current and consent to XTRA-CASH and its partner credit providers obtaining my credit report from a registered credit bureau. Provider checks will run when connected; this request is subject to review.
+          <label className={`flex cursor-pointer items-start gap-3 rounded-2xl border-2 p-4 text-sm transition-colors ${consent ? 'border-violet-600 bg-violet-50' : 'border-violet-200 bg-white hover:border-violet-400'}`}>
+            <input id="credit-report-consent" type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} aria-required="true" className="mt-0.5 h-6 w-6 shrink-0 cursor-pointer appearance-auto rounded accent-violet-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700" />
+            <span className="min-w-0 text-ink">
+              <span className="block font-bold">Credit report consent</span>
+              <span className="mt-1 block leading-relaxed text-ink/80">I confirm my income and expenses are current and consent to XTRA-CASH and its partner credit providers requesting my credit report from a registered credit bureau. A check runs when available; my request remains subject to review.</span>
             </span>
           </label>
           {submit.error && <Alert tone="red">{submit.error}</Alert>}

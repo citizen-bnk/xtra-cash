@@ -140,7 +140,7 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
           </button>)}
         </div>
         <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
-          <input type="checkbox" checked={addTenPercent} onChange={event => setAddTenPercent(event.target.checked)} className="h-4 w-4 accent-brand-purple" />
+          <input type="checkbox" checked={addTenPercent} onChange={event => setAddTenPercent(event.target.checked)} className="h-5 w-5 shrink-0 cursor-pointer accent-brand-purple focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-purple" />
           <span>Add 10% to your request</span>
         </label>
         {pendingCents > 0 && <PendingSummary pending={pending} amountCents={pendingCents} expanded={pendingExpanded} onToggle={() => setPendingExpanded(value => !value)} />}
@@ -162,7 +162,7 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
         </div>}
         <div className="flex min-w-0 items-center gap-2 border-t border-line pt-2">
           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-[clamp(.62rem,2.7vw,.75rem)] leading-tight text-ink">
-            <input type="checkbox" checked={termsAccepted} onChange={event => setTermsAccepted(event.target.checked)} className="h-4 w-4 shrink-0 accent-violet-700" />
+            <input type="checkbox" checked={termsAccepted} onChange={event => setTermsAccepted(event.target.checked)} aria-required="true" className="h-5 w-5 shrink-0 cursor-pointer accent-violet-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700" />
             <span>I agree to <Link href="/terms#section-3" target="_blank" className="font-bold text-violet-800 underline">funding terms</Link></span>
           </label>
           <Button className="shrink-0 whitespace-nowrap px-3 text-[clamp(.68rem,2.9vw,.85rem)]" loading={busy} disabled={!termsAccepted || !data.data?.bankDetails || totalToPayCents > 10000000} onClick={() => void requestEft()}>Pay {formatWholeZAR(totalToPayCents)}</Button>

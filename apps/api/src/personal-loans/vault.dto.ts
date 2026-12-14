@@ -1,10 +1,22 @@
-import { Equals, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { Equals, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class VaultDocumentDto {
   @IsIn(['ID_DOCUMENT', 'PROOF_OF_ADDRESS', 'BANK_STATEMENT', 'PROOF_OF_INCOME'])
   type: 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS' | 'BANK_STATEMENT' | 'PROOF_OF_INCOME';
   @Equals('true') consent: string;
+  @IsOptional() @IsDateString() observedFrom?: string;
+  @IsOptional() @IsDateString() observedTo?: string;
+}
+
+export class VaultUploadStartDto {
+  @IsIn(['ID_DOCUMENT', 'PROOF_OF_ADDRESS', 'BANK_STATEMENT', 'PROOF_OF_INCOME'])
+  type: 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS' | 'BANK_STATEMENT' | 'PROOF_OF_INCOME';
+  @IsString() @MaxLength(200) originalName: string;
+  @IsIn(['application/pdf', 'image/jpeg', 'image/png']) mimeType: string;
+  @IsInt() @Min(1) @Max(10000000) totalBytes: number;
+  @IsOptional() @IsUUID() applicationId?: string;
+  @IsOptional() @Equals('true') consent?: string;
   @IsOptional() @IsDateString() observedFrom?: string;
   @IsOptional() @IsDateString() observedTo?: string;
 }

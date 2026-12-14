@@ -5,8 +5,9 @@ CREATE TABLE IF NOT EXISTS personal_application_vault_documents (
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT personal_app_vault_document PRIMARY KEY (application_id, document_id)
 );
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS personal_app_vault_app ON personal_application_vault_documents(application_id);
-
+--> statement-breakpoint
 -- Preserve evidence already present in the applicant vault when the request was submitted.
 INSERT INTO personal_application_vault_documents (application_id, document_id, linked_by, created_at)
 SELECT a.id, d.id, a.user_id, a.created_at
