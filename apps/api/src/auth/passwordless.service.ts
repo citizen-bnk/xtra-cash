@@ -4,15 +4,17 @@ import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { InjectDb } from '../common/db.module';
 import { Db } from '../db/client';
-import { affiliateProfiles, authChallenges, lenderOrgs, loginIdentities, users } from '../db/schema';
+import { affiliateProfiles, authChallenges, kycProfiles, lenderOrgs, loginIdentities, personalVerifications, users } from '../db/schema';
 import { AuditService } from '../common/audit.service';
 import { loadJose } from '../common/esm';
 import type { AuthUser } from '../common/auth';
 import { sanitizeUser } from '../common/pagination';
 import { validateIdentity } from '../personal-loans/personal.service';
+import { ageOn } from '@xtra/shared';
 import { AuthService, normalisePhone } from './auth.service';
 import { decryptIdentity, encryptIdentity, secretHash } from './identity-crypto';
 import { CompleteProfileDto, GoogleStartDto, IdentitySignupDto, OtpFinishDto, OtpStartDto, SocialFinishDto, SocialStartDto } from './passwordless.dto';
+import { vaultDocuments } from '../personal-loans/vault.schema';
 
 const nonce = () => randomBytes(32).toString('base64url');
 export function providerConfiguration(env = process.env) {
@@ -28,6 +30,183 @@ export function providerConfiguration(env = process.env) {
 export class PasswordlessService {
   constructor(@InjectDb() private db: Db, private auth: AuthService, private audit: AuditService) {}
   configuration() { return providerConfiguration(); }
+
+  async startSensitiveProfileUpdate(user: AuthUser, raw: unknown) {
+    const input = z.object({
+      firstName: z.string().trim().min(1).max(80).optional(),
+      lastName: z.string().trim().min(1).max(80).optional(),
+      email: z.string().trim().email().max(254).transform(v => v.toLowerCase()).optional(),
+      phone: z.string().trim().regex(/^(\+27|0)[6-8]\d{8}$/).optional(),
+      identityType: z.enum(['ID','PASSPORT']).optional(),
+      identityNumber: z.string().trim().min(6).max(20).optional(),
+      dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      address: z.string().trim().min(5).max(300).optional(),
+      affiliateBankName: z.string().trim().min(2).max(60).optional(),
+      affiliateBankAccountNumber: z.string().regex(/^\d{6,16}$/).optional(),
+      sourceDocumentId: z.string().uuid().optional(),
+    }).strict().refine(v => Object.keys(v).length > 0, 'Enter at least one change')
+      .refine(v => (!!v.affiliateBankName === !!v.affiliateBankAccountNumber), 'Enter both affiliate bank details.').parse(raw);
+    if (input.identityNumber && !input.identityType) throw new BadRequestException('Choose the ID or passport type.');
+    if (input.identityNumber && input.identityType) {
+      const identity = validateIdentity(input.identityType, input.identityNumber, input.dateOfBirth);
+      if (identity.dateOfBirth && ageOn(identity.dateOfBirth) < 18) throw new BadRequestException('The date of birth must be for an adult.');
+    }
+    const current = await this.db.query.users.findFirst({ where: eq(users.id, user.id) });
+    if (!current?.email) throw new BadRequestException('Add an email address to your account before changing sensitive details.');
+    if (input.sourceDocumentId) {
+      const source = await this.db.query.vaultDocuments.findFirst({ where: and(eq(vaultDocuments.id, input.sourceDocumentId), eq(vaultDocuments.userId, user.id)) });
+      if (!source || source.status !== 'EXTRACTED' || !source.extracted) throw new BadRequestException('The source document is unavailable for profile review.');
+      if ((input.identityNumber || input.dateOfBirth || input.firstName || input.lastName) && source.type !== 'ID_DOCUMENT') throw new BadRequestException('Identity details must come from an ID document.');
+      if (input.address && !['ID_DOCUMENT', 'PROOF_OF_ADDRESS'].includes(source.type)) throw new BadRequestException('Address details must come from an identity or address document.');
+    }
+    if (input.dateOfBirth && current.identityEncrypted) {
+      const suppliedDob = new Date(`${input.dateOfBirth}T00:00:00.000Z`);
+      if (!Number.isFinite(suppliedDob.getTime()) || suppliedDob > new Date() || ageOn(suppliedDob) < 18 || ageOn(suppliedDob) > 100) throw new BadRequestException('Enter a valid date of birth for an adult.');
+      const type = input.identityType ?? current.identityType;
+      if (type) {
+        const identityNumber = input.identityNumber ?? decryptIdentity(current.identityEncrypted);
+        const identity = validateIdentity(type, identityNumber, input.dateOfBirth);
+        if (type === 'ID' && identity.dateOfBirth?.toISOString().slice(0, 10) !== suppliedDob.toISOString().slice(0, 10)) throw new BadRequestException('The date of birth must match the South African ID number.');
+      }
+    } else if (input.dateOfBirth) {
+      const suppliedDob = new Date(`${input.dateOfBirth}T00:00:00.000Z`);
+      if (!Number.isFinite(suppliedDob.getTime()) || suppliedDob > new Date() || ageOn(suppliedDob) < 18 || ageOn(suppliedDob) > 100) throw new BadRequestException('Enter a valid date of birth for an adult.');
+    }
+    if (input.email && input.email !== current.email.toLowerCase()) {
+      const duplicate = await this.db.query.users.findFirst({ where: sql`lower(${users.email}) = ${input.email}` });
+      if (duplicate && duplicate.id !== user.id) throw new ConflictException('That email is already linked to another account.');
+    }
+    if (input.phone) {
+      input.phone = normalisePhone(input.phone);
+      const duplicate = await this.db.query.users.findFirst({ where: eq(users.phone, input.phone) });
+      if (duplicate && duplicate.id !== user.id) throw new ConflictException('That mobile number is already linked to another account.');
+    }
+    if (input.affiliateBankName || input.affiliateBankAccountNumber) {
+      if (!current.roles.includes('AFFILIATE') || !await this.db.query.affiliateProfiles.findFirst({ where: eq(affiliateProfiles.userId, user.id) }))
+        throw new BadRequestException('Join the affiliate programme before adding payout bank details.');
+    }
+    const code = String(randomInt(100000, 1000000));
+    const codeSalt = nonce();
+    const newEmailCode = input.email && input.email !== current.email.toLowerCase() ? String(randomInt(100000, 1000000)) : null;
+    const newEmailSalt = newEmailCode ? nonce() : null;
+    const [challenge] = await this.db.insert(authChallenges).values({
+      provider: 'sensitive_profile_update', secretHash: secretHash(nonce()), bindingHash: secretHash(code + ':' + codeSalt),
+      payload: encryptIdentity(JSON.stringify({ userId: user.id, changes: input, codeSalt, newEmailCodeHash: newEmailCode && newEmailSalt ? secretHash(newEmailCode + ':' + newEmailSalt) : null, newEmailSalt })),
+      expiresAt: new Date(Date.now() + 10 * 60_000),
+    }).returning({ id: authChallenges.id });
+    if (!process.env.RESEND_API_KEY || !process.env.NOTIFICATION_FROM_EMAIL) {
+      await this.db.update(authChallenges).set({ consumedAt: new Date() }).where(eq(authChallenges.id, challenge.id));
+      throw new ServiceUnavailableException('Email verification is not configured. No profile changes were made.');
+    }
+    const baseMessage = (recipient: string, value: string, subject: string) => fetch('https://api.resend.com/emails', {
+      method: 'POST', headers: { authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ from: process.env.NOTIFICATION_FROM_EMAIL, to: [recipient], reply_to: process.env.NOTIFICATION_REPLY_TO_EMAIL || undefined, subject,
+        html: `<div style="font-family:Arial,sans-serif;color:#241039;max-width:520px;margin:auto"><div style="background:#5b087e;color:#fff;padding:22px;border-radius:16px 16px 0 0;font-weight:bold">XTRA-CASH</div><div style="padding:24px;border:1px solid #eadcf2;border-radius:0 0 16px 16px"><h2>Confirm your profile changes</h2><p>Enter this code in XTRA-CASH to confirm the requested update:</p><p style="font-size:30px;font-weight:bold;letter-spacing:8px;color:#7900bd">${value}</p><p>This code expires in 10 minutes. If you did not request this, you can ignore this email.</p></div></div>`,
+        text: `XTRA-CASH profile verification code: ${value}. It expires in 10 minutes. If you did not request this, ignore this email.` }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const sent = await baseMessage(current.email, code, 'Your XTRA-CASH profile verification code');
+    if (!sent.ok) {
+      await this.db.update(authChallenges).set({ consumedAt: new Date() }).where(eq(authChallenges.id, challenge.id));
+      throw new ServiceUnavailableException('We could not send the verification code. No profile changes were made.');
+    }
+    if (newEmailCode && input.email) {
+      const second = await baseMessage(input.email, newEmailCode, 'Confirm your new XTRA-CASH email');
+      if (!second.ok) {
+        await this.db.update(authChallenges).set({ consumedAt: new Date() }).where(eq(authChallenges.id, challenge.id));
+        throw new ServiceUnavailableException('We could not verify the new email address. No profile changes were made.');
+      }
+    }
+    await this.audit.log(user, 'profile.sensitive_update_requested', 'user', user.id, { fields: Object.keys(input).filter(key => key !== 'sourceDocumentId'), newEmail: !!newEmailCode, sourceDocumentId: input.sourceDocumentId ?? null });
+    return { challengeId: challenge.id, expiresInSeconds: 600, currentEmail: current.email, newEmailVerificationRequired: !!newEmailCode };
+  }
+
+  async finishSensitiveProfileUpdate(user: AuthUser, raw: unknown) {
+    const input = z.object({ challengeId: z.string().uuid(), code: z.string().regex(/^\d{6}$/), newEmailCode: z.string().regex(/^\d{6}$/).optional() }).strict().parse(raw);
+    const applied = await this.db.transaction(async tx => {
+      const [challenge] = await tx.select().from(authChallenges).where(eq(authChallenges.id, input.challengeId)).for('update');
+      if (!challenge || challenge.provider !== 'sensitive_profile_update' || challenge.consumedAt || challenge.expiresAt < new Date() || challenge.attempts >= 5) return { error: 'expired' as const };
+      const payload = JSON.parse(decryptIdentity(challenge.payload)) as { userId: string; changes: Record<string,string>; codeSalt: string; newEmailCodeHash: string | null; newEmailSalt: string | null };
+      const validOld = challenge.bindingHash === secretHash(input.code + ':' + payload.codeSalt);
+      const validNew = !payload.newEmailCodeHash || (!!input.newEmailCode && !!payload.newEmailSalt && payload.newEmailCodeHash === secretHash(input.newEmailCode + ':' + payload.newEmailSalt));
+      if (payload.userId !== user.id || !validOld || !validNew) {
+        const attempts = challenge.attempts + 1;
+        await tx.update(authChallenges).set({ attempts, ...(attempts >= 5 ? { consumedAt: new Date() } : {}) }).where(eq(authChallenges.id, challenge.id));
+        return { error: 'code' as const };
+      }
+      const [account] = await tx.select().from(users).where(eq(users.id, user.id)).for('update');
+      if (!account) return { error: 'account' as const };
+      const changes = payload.changes;
+      if (changes.email && changes.email !== account.email?.toLowerCase()) {
+        const duplicate = await tx.query.users.findFirst({ where: sql`lower(${users.email}) = ${changes.email}` });
+        if (duplicate && duplicate.id !== user.id) return { error: 'duplicate' as const };
+      }
+      if (changes.phone) {
+        const duplicate = await tx.query.users.findFirst({ where: eq(users.phone, changes.phone) });
+        if (duplicate && duplicate.id !== user.id) return { error: 'duplicate' as const };
+      }
+      if (changes.affiliateBankName || changes.affiliateBankAccountNumber) {
+        if (!account.roles.includes('AFFILIATE') || !changes.affiliateBankName || !/^\d{6,16}$/.test(changes.affiliateBankAccountNumber ?? '')) return { error: 'invalid' as const };
+        const affiliate = await tx.query.affiliateProfiles.findFirst({ where: eq(affiliateProfiles.userId, user.id) });
+        if (!affiliate) return { error: 'account' as const };
+      }
+      let identityHash: string | undefined;
+      let identityEncrypted: string | null | undefined;
+      let identityType: 'ID' | 'PASSPORT' | undefined;
+      if (changes.identityNumber && changes.identityType) {
+        const normal = changes.identityNumber.trim().toUpperCase();
+        const checked = validateIdentity(changes.identityType as 'ID'|'PASSPORT', normal, changes.dateOfBirth);
+        const key = secretHash(changes.identityType + ':' + normal);
+        const duplicate = await tx.query.users.findFirst({ where: eq(users.identityHash, key) });
+        if (duplicate && duplicate.id !== user.id) return { error: 'duplicate' as const };
+        const kycIdNumber = changes.identityType === 'PASSPORT' ? `PASSPORT:${normal}` : normal;
+        const duplicateKyc = await tx.query.kycProfiles.findFirst({ where: eq(kycProfiles.idNumber, kycIdNumber) });
+        if (duplicateKyc && duplicateKyc.userId !== user.id) return { error: 'duplicate' as const };
+        if (account.identityHash !== key) { identityHash = key; identityEncrypted = encryptIdentity(normal); identityType = changes.identityType as 'ID'|'PASSPORT'; }
+        const inferredDob = checked.dateOfBirth?.toISOString().slice(0,10);
+        if (!changes.dateOfBirth && inferredDob) changes.dateOfBirth = inferredDob;
+      }
+      const dob = changes.dateOfBirth ? new Date(`${changes.dateOfBirth}T00:00:00.000Z`) : undefined;
+      if (dob && (!Number.isFinite(dob.getTime()) || dob > new Date() || ageOn(dob) < 18 || ageOn(dob) > 100)) return { error: 'invalid' as const };
+      if (dob && (identityType ?? account.identityType) === 'ID' && (identityEncrypted || account.identityEncrypted)) {
+        const number = identityEncrypted ? decryptIdentity(identityEncrypted) : decryptIdentity(account.identityEncrypted!);
+        const idBirth = validateIdentity('ID', number).dateOfBirth?.toISOString().slice(0,10);
+        if (idBirth !== dob.toISOString().slice(0,10)) return { error: 'invalid' as const };
+      }
+      const kyc = await tx.query.kycProfiles.findFirst({ where: eq(kycProfiles.userId, user.id) });
+      const verification = await tx.query.personalVerifications.findFirst({ where: eq(personalVerifications.userId, user.id) });
+      const dobChanged = !!dob && (!kyc?.dateOfBirth || kyc.dateOfBirth.toISOString().slice(0,10) !== dob.toISOString().slice(0,10));
+      const addressChanged = !!changes.address && changes.address !== account.address;
+      const identityChanged = !!identityHash || dobChanged || addressChanged;
+      await tx.update(users).set({
+        ...(changes.firstName ? { firstName: changes.firstName, profileComplete: !!(changes.firstName && (changes.lastName || account.lastName)) } : {}),
+        ...(changes.lastName ? { lastName: changes.lastName, profileComplete: !!((changes.firstName || account.firstName) && changes.lastName) } : {}),
+        ...(changes.email ? { email: changes.email } : {}), ...(changes.phone ? { phone: changes.phone } : {}),
+        ...(identityHash ? { identityType: identityType!, identityHash, identityEncrypted } : {}),
+        ...(changes.address ? { address: changes.address } : {}),
+      }).where(eq(users.id, user.id));
+      if (kyc && identityChanged) await tx.update(kycProfiles).set({
+        ...(identityHash && changes.identityType ? { idNumber: changes.identityType === 'PASSPORT' ? `PASSPORT:${changes.identityNumber!.trim().toUpperCase()}` : changes.identityNumber!.trim().toUpperCase() } : {}),
+        ...(dob ? { dateOfBirth: dob } : {}), status: 'PENDING', verifiedAt: null, rejectionReason: null,
+      }).where(eq(kycProfiles.userId, user.id));
+      if (verification) await tx.update(personalVerifications).set({
+        ...(identityHash && changes.identityType ? { identityType: changes.identityType as 'ID'|'PASSPORT', identityNumber: changes.identityNumber!.trim().toUpperCase() } : {}),
+        ...(changes.phone ? { mobile: changes.phone } : {}), ...(changes.address ? { address: changes.address } : {}),
+        ...(identityChanged ? { status: 'PENDING', reason: 'Profile details changed and need review.', reviewedById: null } : {}),
+      }).where(eq(personalVerifications.userId, user.id));
+      if (changes.affiliateBankName && changes.affiliateBankAccountNumber) await tx.update(affiliateProfiles).set({ bankName: changes.affiliateBankName, bankAccountNumber: changes.affiliateBankAccountNumber }).where(eq(affiliateProfiles.userId, user.id));
+      await tx.update(lenderOrgs).set({ ...(changes.email ? { contactEmail: changes.email } : {}), ...(changes.phone ? { contactPhone: changes.phone } : {}) }).where(eq(lenderOrgs.ownerUserId, user.id));
+      await tx.update(authChallenges).set({ consumedAt: new Date() }).where(eq(authChallenges.id, challenge.id));
+      await this.audit.log(user, 'profile.sensitive_update_completed', 'user', user.id, { fields: Object.keys(changes).filter(key => key !== 'sourceDocumentId'), identityReviewRequired: identityChanged, sourceDocumentId: changes.sourceDocumentId ?? null }, tx);
+      return { error: null as null };
+    });
+    if (applied.error === 'expired') throw new UnauthorizedException('That code has expired. Request a new one.');
+    if (applied.error === 'code') throw new UnauthorizedException('The code is incorrect or expired. Check the email and try again.');
+    if (applied.error === 'duplicate') throw new ConflictException('That email, mobile number or ID is already linked to another account.');
+    if (applied.error === 'invalid') throw new BadRequestException('Check the date of birth and identity details.');
+    if (applied.error) throw new UnauthorizedException('Your account could not be updated. Sign in again.');
+    return { updated: true };
+  }
   private origin() {
     const url = new URL(process.env.AUTH_WEB_ORIGIN!);
     if (url.protocol !== 'https:' && url.hostname !== 'localhost') throw new ServiceUnavailableException('Configure a secure sign-in origin');

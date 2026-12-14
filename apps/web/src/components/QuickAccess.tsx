@@ -8,7 +8,7 @@ import { GoogleAccess } from './GoogleAccess';
 import { ADMIN_URL, homeFor } from '@/lib/config';
 
 export function safeNext(value: string | null, fallback = '/app') {
-  return value && (value === '/merchant-claim' || /^\/(app|lender|affiliate)(\/|\?|$)/.test(value) || /^\/scanqr\/?(\?|$)/.test(value)) && !value.includes('\\') ? value : fallback;
+  return value && (value === '/merchant-claim' || /^\/lender-invite(\?|$)/.test(value) || /^\/(app|lender|affiliate)(\/|\?|$)/.test(value) || /^\/scanqr\/?(\?|$)/.test(value)) && !value.includes('\\') ? value : fallback;
 }
 export function QuickAccess({ initialRegister = false }: { initialRegister?: boolean }) {
   const params = useSearchParams(), router = useRouter();

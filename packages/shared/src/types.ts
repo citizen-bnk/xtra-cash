@@ -263,6 +263,9 @@ export interface LenderDocument {
   url: string;
   status: 'UPLOADED' | 'ACCEPTED' | 'REJECTED';
   reviewComment?: string | null;
+  analysisStatus?: 'AWAITING_PROVIDER' | 'PROCESSING' | 'COMPLETE' | 'FAILED';
+  analysisNote?: string | null;
+  extracted?: { summary: string; fields: Record<string, string | number | null | string[]>; confidenceBps: number; reviewRequired: boolean } | null;
   createdAt: string;
 }
 
@@ -285,6 +288,12 @@ export interface LenderOrg {
   totalLoadedCents: number;
   createdAt: string;
   documents?: LenderDocument[];
+  profileCompletion?: {
+    personal: { completed: number; total: number; percent: number };
+    lender: { completed: number; total: number; percent: number };
+    affiliate?: { completed: number; total: number; percent: number } | null;
+    overallPercent: number;
+  };
 }
 
 export interface LenderFunding {

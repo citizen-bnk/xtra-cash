@@ -75,6 +75,9 @@ export class LenderController {
     return this.lender.uploadDocument(u, dto.type, file);
   }
 
+  @Post('documents/:id/apply-extracted')
+  applyDocumentExtraction(@CurrentUser() u: AuthUser, @Param('id') id: string) { return this.lender.applyDocumentExtraction(u, id); }
+
   @Get('documents/:id/file')
   async file(@CurrentUser() u: AuthUser, @Param('id') id: string, @Res() res: Response) {
     const org = await this.lender.orgFor(u.id);

@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Field, Input } from '@xtra/ui';
+import { Alert, Button, Card, Field, Input, useAuth } from '@xtra/ui';
 
 const next = '/lender/accreditation';
 const fields = [
@@ -17,20 +17,24 @@ async function request(path:string, data:object, signal?:AbortSignal) {
 }
 
 export default function Registration() {
+  const { me, client, refreshMe } = useAuth();
   const [token,setToken]=useState('');
   const [name,setName]=useState('');
+  const [inviteEmail,setInviteEmail]=useState('');
+  const [existingAccount,setExistingAccount]=useState(false);
   const [step,setStep]=useState(0);
   const [form,setForm]=useState({ firstName:'',lastName:'',password:'' });
   const [consent,setConsent]=useState(false);
   const [busy,setBusy]=useState(false);
   const [complete,setComplete]=useState(false);
+  const [acceptedExisting,setAcceptedExisting]=useState(false);
   const [error,setError]=useState('');
   useEffect(()=>{
-    const invite=new URLSearchParams(location.hash.slice(1)).get('invite') ?? '';
+    const invite=new URLSearchParams(location.hash.slice(1)).get('invite') ?? new URLSearchParams(location.search).get('invite') ?? '';
     if (!invite) { setError('Open the complete invitation link in your email.'); return; }
     const controller=new AbortController();
     setToken(invite);
-    request('open',{ token:invite },controller.signal).then(result=>setName(result.name)).catch(e=>{if(!controller.signal.aborted)setError(e.message);});
+    request('open',{ token:invite },controller.signal).then(result=>{setName(result.name);setInviteEmail(result.email||'');setExistingAccount(!!result.existingAccount);}).catch(e=>{if(!controller.signal.aborted)setError(e.message);});
     return ()=>controller.abort();
   },[]);
   const field=fields[step];
@@ -43,6 +47,12 @@ export default function Registration() {
     } catch(e) {setError(e instanceof Error ? e.message : 'Registration could not be completed.');}
     finally {setBusy(false);}
   }
+  async function acceptExisting() {
+    setBusy(true);setError('');
+    try { await client.request('POST','/lender-onboarding/accept',{token}); await refreshMe(); setAcceptedExisting(true); setComplete(true); setToken(''); history.replaceState(null,'',location.pathname); }
+    catch(e) { setError(e instanceof Error ? e.message : 'The lender invitation could not be accepted.'); }
+    finally { setBusy(false); }
+  }
   return <main className="min-h-screen bg-[#f9f4fc] px-4 py-10"><div className="mx-auto max-w-lg space-y-4">
     <header className="rounded-3xl bg-[#5c2394] p-6 text-white">
       <img src="/brand/lockup-white.png" className="mb-4 w-36" alt="XTRA-CASH" />
@@ -51,9 +61,10 @@ export default function Registration() {
     </header>
     <Card className="space-y-4">
       {error && <Alert tone="red">{error}</Alert>}
-      {complete ? <div className="space-y-4"><p>Your lender account is ready. Sign in with the email address that received the invitation.</p>
-        <Link className="font-semibold text-brand-purple underline" href={'/login?next='+encodeURIComponent(next)}>Sign in and upload documents</Link></div>
+      {complete ? <div className="space-y-4"><p>{acceptedExisting ? 'Lender access is now linked to your existing XTRA-CASH profile.' : 'Your lender account is ready. Sign in with the email address that received the invitation.'}</p>
+        <Link className="font-semibold text-brand-purple underline" href={acceptedExisting?next:'/login?next='+encodeURIComponent(next)}>{acceptedExisting?'Continue to lender profile':'Sign in and upload documents'}</Link></div>
         : !name ? !error && <p role="status">Opening invitation…</p>
+        : existingAccount ? <div className="space-y-4"><p>This invitation will add lender access to your existing XTRA-CASH profile. Your name, email and mobile number stay shared across both experiences.</p><p className="text-sm text-muted">Invited account: <b>{inviteEmail}</b></p>{me?.email?.toLowerCase()===inviteEmail.toLowerCase() ? <Button loading={busy} onClick={()=>void acceptExisting()}>Accept lender invitation</Button> : <Link className="inline-flex rounded-full bg-gradient-to-r from-[#9500dc] to-[#6700b8] px-5 py-3 font-bold text-white" href={'/login?next='+encodeURIComponent('/lender-invite?invite='+token)}>Sign in to accept</Link>}</div>
         : field ? <form key={field.key} className="space-y-4" onSubmit={event=>{event.preventDefault();setStep(step+1);}}>
           <Field label={field.label}><Input required type={field.key==='password'?'password':'text'} minLength={field.key==='password'?12:2} maxLength={field.key==='password'?72:80}
             autoComplete={field.autocomplete} value={form[field.key]} onChange={e=>setForm({...form,[field.key]:e.target.value})}/></Field>

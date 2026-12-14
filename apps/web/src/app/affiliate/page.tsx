@@ -24,15 +24,19 @@ export default function AffiliateDashboard() {
   }, []);
   useEffect(() => { if (window.location.hash) document.getElementById('affiliate-details')?.scrollIntoView({ block: 'start' }); }, [tab]);
   const [bankOpen, setBankOpen] = useState(false);
+  const [bankChallenge, setBankChallenge] = useState('');
+  const [bankCode, setBankCode] = useState('');
   const [payoutOpen, setPayoutOpen] = useState(false);
   const [bank, setBank] = useState({ bankName: '', bankAccountNumber: '' });
   const [amount, setAmount] = useState<number | null>(null);
 
   const saveBank = useAction(async () => {
-    await client.affiliate.saveBank(bank.bankName, bank.bankAccountNumber);
-    toast('Bank details saved');
-    setBankOpen(false);
-    summary.reload();
+    if (!bankChallenge) {
+      const result = await client.request<{challengeId:string}>('POST','/auth/passwordless/profile/sensitive-update/start',{affiliateBankName:bank.bankName,affiliateBankAccountNumber:bank.bankAccountNumber});
+      setBankChallenge(result.challengeId); setBankCode(''); toast(`Verification code sent to ${me?.email ?? 'your account email'}.`); return;
+    }
+    await client.request('POST','/auth/passwordless/profile/sensitive-update/confirm',{challengeId:bankChallenge,code:bankCode});
+    toast('Verified bank details saved'); setBankChallenge(''); setBankOpen(false); summary.reload();
   });
   const requestPayout = useAction(async () => {
     await client.affiliate.requestPayout(amount!);
@@ -58,7 +62,7 @@ export default function AffiliateDashboard() {
         subtitle={<>Your referral code: <b className="text-ink">{me.referralCode}</b></>}
         actions={
           <>
-            <Button variant="secondary" onClick={() => { setBank({ bankName: s.bankName ?? '', bankAccountNumber: s.bankAccountNumber ?? '' }); setBankOpen(true); }}>
+            <Button variant="secondary" onClick={() => { setBank({ bankName: s.bankName ?? '', bankAccountNumber: s.bankAccountNumber ?? '' }); setBankChallenge(''); setBankCode(''); setBankOpen(true); }}>
               <Landmark className="h-4 w-4" /> Bank details
             </Button>
             <Button onClick={() => setPayoutOpen(true)} disabled={s.commissionBalanceCents <= 0}>Request payout</Button>
@@ -140,8 +144,9 @@ export default function AffiliateDashboard() {
         <div className="space-y-4">
           <Field label="Bank"><Input value={bank.bankName} onChange={(e) => setBank({ ...bank, bankName: e.target.value })} placeholder="e.g. Capitec" /></Field>
           <Field label="Account number"><Input inputMode="numeric" value={bank.bankAccountNumber} onChange={(e) => setBank({ ...bank, bankAccountNumber: e.target.value.replace(/\D/g, '') })} /></Field>
+          {bankChallenge && <Field label={`Code sent to ${me.email}`}><Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={bankCode} onChange={e=>setBankCode(e.target.value.replace(/\D/g,'').slice(0,6))} /></Field>}
           {saveBank.error && <Alert tone="red">{saveBank.error}</Alert>}
-          <Button className="w-full" loading={saveBank.loading} onClick={() => saveBank.run()}>Save</Button>
+          <Button className="w-full" loading={saveBank.loading} disabled={!!bankChallenge&&bankCode.length!==6} onClick={() => saveBank.run()}>{bankChallenge?'Verify & save':'Send verification code'}</Button>
         </div>
       </Modal>
       <Modal open={payoutOpen} onClose={() => setPayoutOpen(false)} title="Request payout">

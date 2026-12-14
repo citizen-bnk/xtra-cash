@@ -9,11 +9,12 @@ import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
 import { PersonalLoanService } from './personal.service';
 import { AmendPersonalApplicationDto, ApplicationReviewDto, PersonalApplicationDto, PrecheckDto, VerificationDecisionDto, VerificationDto } from './personal.dto';
 import { VaultService } from './vault.service';
+import { LenderService } from '../lender/lender.service';
 import { CompleteVaultValidationDto, StartVaultValidationDto, VaultDocumentDto, VaultLocationConsentDto, VaultLocationDto, VaultUploadStartDto } from './vault.dto';
 class LenderDocumentReviewDto { @IsIn(['ACCEPTED', 'REJECTED', 'REVOKED']) status: 'ACCEPTED'|'REJECTED'|'REVOKED'; @IsString() @MinLength(3) @MaxLength(1000) comment: string; }
 @Controller('personal-loans')
 export class PersonalLoanController {
-  constructor(private personal: PersonalLoanService, private vaults: VaultService) {}
+  constructor(private personal: PersonalLoanService, private vaults: VaultService, private lenders: LenderService) {}
   @Public() @RequiresLiveFeature('personalLoans') @Post('precheck') @HttpCode(200) @Throttle({ default: { limit: 10, ttl: 60000 } })
   precheck(@Body() dto: PrecheckDto) { return this.personal.precheck(dto); }
   @Get('verification') verification(@CurrentUser() u: AuthUser) { return this.personal.verification(u.id); }
@@ -26,12 +27,13 @@ export class PersonalLoanController {
   @Get('vault') vault(@CurrentUser() u: AuthUser) { return this.vaults.status(u.id); }
   @Roles('LENDER', 'ADMIN', 'SUPER_ADMIN') @Get('applications/:id/lender-review-pack') lenderReviewPack(@CurrentUser() u: AuthUser, @Param('id') id: string) { return this.vaults.lenderReviewPack(u, id); }
   @Public() @Get('vault/process') @HttpCode(200)
-  processVaultDocuments(@Headers('authorization') authorization = '') {
+  async processVaultDocuments(@Headers('authorization') authorization = '') {
     const secret = process.env.CRON_SECRET;
     if (!secret) throw new UnauthorizedException();
     const expected = Buffer.from('Bearer ' + secret), given = Buffer.from(authorization);
     if (expected.length !== given.length || !timingSafeEqual(expected, given)) throw new UnauthorizedException();
-    return this.vaults.processPendingDocuments(1);
+    const [applicant, lender] = await Promise.all([this.vaults.processPendingDocuments(1), this.lenders.processPendingDocumentAnalyses(1)]);
+    return { applicant, lender };
   }
   @Put('applications/:id') amendApplication(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: AmendPersonalApplicationDto) { return this.personal.amendApplication(u, id, dto); }
   @Post('applications/:id/documents') @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10000000, files: 1, fieldSize: 2000 } }))
@@ -45,6 +47,7 @@ export class PersonalLoanController {
   }
   @Post('vault/documents') @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10000000, files: 1, fieldSize: 2000 } }))
   uploadVaultDocument(@CurrentUser() u: AuthUser, @Body() dto: VaultDocumentDto, @UploadedFile() file: Express.Multer.File) { return this.vaults.upload(u, dto.type, file, dto.observedFrom, dto.observedTo); }
+  @Post('vault/documents/:id/accept-monthly-income') acceptMonthlyIncome(@CurrentUser() u: AuthUser, @Param('id') id: string) { return this.vaults.acceptMonthlyIncome(u, id); }
   @Post('vault/uploads') startVaultUpload(@CurrentUser() u: AuthUser, @Body() dto: VaultUploadStartDto) { return this.vaults.startUpload(u, dto); }
   @Post('vault/uploads/:id/parts/:partNumber') @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 900000, files: 1, fieldSize: 1000 } }))
   uploadVaultPart(@CurrentUser() u: AuthUser, @Param('id') id: string, @Param('partNumber') partNumber: string, @UploadedFile() file: Express.Multer.File) { return this.vaults.uploadPart(u, id, Number(partNumber), file); }

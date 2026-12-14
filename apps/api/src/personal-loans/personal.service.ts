@@ -14,7 +14,7 @@ import { CREDIT_BUREAU, FILE_STORAGE } from '../integrations/integrations.module
 import type { CreditBureau } from '../integrations/credit-bureau';
 import type { FileStorage } from '../integrations/storage';
 import { AmendPersonalApplicationDto, ApplicationReviewDto, PersonalApplicationDto, PrecheckDto, VerificationDecisionDto, VerificationDto } from './personal.dto';
-import { decryptIdentity } from '../auth/identity-crypto';
+import { decryptIdentity, encryptIdentity, secretHash } from '../auth/identity-crypto';
 import { applicationEvents } from './settlement.schema';
 import { VaultService } from './vault.service';
 
@@ -67,6 +67,8 @@ export class PersonalLoanService {
     }
     const account = await this.db.query.users.findFirst({ where: eq(users.id, u.id) });
     if (!account?.profileComplete) throw new BadRequestException('Complete your name and surname first');
+    if (!account.phone || account.phone !== dto.mobile) throw new BadRequestException('Update and verify your mobile number from your profile before submitting identity documents.');
+    const verifiedMobile = account.phone;
     if (account.identityEncrypted && (account.identityType !== dto.identityType || decryptIdentity(account.identityEncrypted) !== identity.number)) throw new BadRequestException('The document must match the identity registered to your account');
     const identityNumber = dto.identityType === 'ID' ? identity.number : `PASSPORT:${identity.number}`;
     const existingKyc = await this.db.query.kycProfiles.findFirst({ where: eq(kycProfiles.userId, u.id) });
@@ -79,9 +81,15 @@ export class PersonalLoanService {
     ]);
     const identityFileKey = identityVaultDoc.storageKey, addressFileKey = addressVaultDoc.storageKey;
     await this.db.transaction(async tx => {
-      const saved = await tx.insert(personalVerifications).values({ userId: u.id, identityType: dto.identityType, identityNumber: identity.number, mobile: dto.mobile, address: dto.address.trim(), identityFileKey, addressFileKey, consentAt: new Date() }).onConflictDoUpdate({ target: personalVerifications.userId, setWhere: ne(personalVerifications.status, 'VERIFIED'), set: { identityType: dto.identityType, identityNumber: identity.number, mobile: dto.mobile, address: dto.address.trim(), identityFileKey, addressFileKey, status: 'PENDING', reason: null, reviewedById: null, consentAt: new Date() } }).returning({ id: personalVerifications.id });
+      const saved = await tx.insert(personalVerifications).values({ userId: u.id, identityType: dto.identityType, identityNumber: identity.number, mobile: verifiedMobile, address: dto.address.trim(), identityFileKey, addressFileKey, consentAt: new Date() }).onConflictDoUpdate({ target: personalVerifications.userId, setWhere: ne(personalVerifications.status, 'VERIFIED'), set: { identityType: dto.identityType, identityNumber: identity.number, mobile: verifiedMobile, address: dto.address.trim(), identityFileKey, addressFileKey, status: 'PENDING', reason: null, reviewedById: null, consentAt: new Date() } }).returning({ id: personalVerifications.id });
       if (!saved.length) throw new BadRequestException('Verification has already been completed');
       if (!existingKyc) await tx.insert(kycProfiles).values({ userId: u.id, idNumber: identityNumber, dateOfBirth: identity.dateOfBirth!, province: dto.province, employmentStatus: dto.employmentStatus, monthlyIncomeCents: 0, monthlyExpensesCents: 0, consentAt: new Date(), status: 'PENDING' });
+      await tx.update(users).set({
+        address: dto.address.trim(),
+        identityType: dto.identityType,
+        identityEncrypted: encryptIdentity(identity.number),
+        identityHash: secretHash(dto.identityType + ':' + identity.number),
+      }).where(eq(users.id, u.id));
       await this.audit.log(u, 'personal_verification.submitted', 'user', u.id, {}, tx);
     });
     return this.verification(u.id);

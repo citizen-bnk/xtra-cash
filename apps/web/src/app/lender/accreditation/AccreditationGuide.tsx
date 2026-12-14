@@ -8,8 +8,6 @@ const questions=[
  { key:'tradingName',prompt:'What name does your business trade under?', required:false,min:0,max:120 },
  { key:'registrationNumber',prompt:'What is your company registration number?', required:false,min:0,max:40 },
  { key:'ncrNumber',prompt:'What is your NCR registration number?', required:false,min:0,max:40 },
- { key:'contactEmail',prompt:'Which email address should appear on your lender profile?', required:true,min:0,max:254 },
- { key:'contactPhone',prompt:'What is your business contact number?', required:true,min:10,max:15 },
 ] as const;
 
 export function AccreditationGuide({org,onClose,onChange}:{org:LenderOrg;onClose:()=>void;onChange:()=>Promise<unknown>}) {
@@ -45,7 +43,7 @@ export function AccreditationGuide({org,onClose,onChange}:{org:LenderOrg;onClose
     {question ? <form key={question.key} className="space-y-3" onSubmit={event=>{event.preventDefault();setStep(step+1);}}>
       <p className="text-sm text-muted">Business details · {step+1} of {questions.length}</p>
       <Field label={question.prompt}><Input required={question.required} minLength={question.min} maxLength={question.max}
-        type={question.key==='contactEmail'?'email':question.key==='contactPhone'?'tel':'text'}
+        type="text"
         value={form[question.key]} onChange={e=>setForm({...form,[question.key]:e.target.value})}/></Field>
       <div className="flex gap-2"><Button type="submit">{!question.required&&!form[question.key]?'Skip':'Continue'}</Button>
       {step>0&&<Button type="button" variant="secondary" onClick={()=>setStep(step-1)}>Back</Button>}</div>
