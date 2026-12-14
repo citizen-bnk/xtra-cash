@@ -127,6 +127,18 @@ export class ChatIntegrationService {
   private async generateMoyaReply(incomingText: string, conversationContext: Array<{ direction: string; content: string }> = []) {
     const text = safeText(incomingText, 1200);
     if (/\b(human|agent|operator|representative|speak to someone|real person|support team)\b/i.test(text)) return { reply: '', needsHuman: true };
+    if (/\b(send|sending|sent|share)\b.{0,32}\b(money|cash|funds)\b|\b(money|cash|funds)\b.{0,32}\b(send|share|transfer)\b/i.test(text)) return {
+      reply: 'To send money, sign in or create your XTRA-CASH account and use your wallet: https://xtra-cash.com/app/wallet/send. If your friend needs a loan, you can start a guarantor invitation here: https://xtra-cash.com/app/guarantees.',
+      needsHuman: false,
+    };
+    if (/\b(guarantor|guarantee|guaranteeing)\b/i.test(text)) return {
+      reply: 'You can invite a family member or employee to apply with your guarantee from XTRA-CASH: https://xtra-cash.com/app/guarantees. Sign in first to see the available options.',
+      needsHuman: false,
+    };
+    if (/\b(loan|borrow|borrowing|personal loan|salary advance|get cash)\b/i.test(text)) return {
+      reply: 'Explore a personal loan in XTRA-CASH. Sign in or create an account to see the options available to you: https://xtra-cash.com/app/personal-loan.',
+      needsHuman: false,
+    };
     if (/geo:-?\d/i.test(text)) return { reply: 'I received your location. For privacy, I’ll only use location when you choose a location-based step in XTRA-CASH. Sign in at https://xtra-cash.com for account or loan help.', needsHuman: false };
     if (/aesgcm:\/\//i.test(text)) return { reply: 'Please upload documents or images through the signed-in XTRA-CASH app so they can be saved securely to your vault.', needsHuman: false };
     if (hasSensitiveMoyaContent(text)) {
