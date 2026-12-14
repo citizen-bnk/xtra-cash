@@ -52,7 +52,10 @@ export class ChatIntegrationAdminController {
     const validSource = ['LIVE', 'TEST', 'ALL'].includes(source) ? source : 'ALL';
     return this.chat.conversations(q.slice(0, 100), validSource, Number(limit));
   }
-  @Get('conversations/:id/messages') messages(@Param('id') id: string) { return this.chat.messages(id); }
+  @Get('conversations/:id/messages') messages(@Param('id') id: string, @Query('hours') hours?: string) {
+    const parsed = hours === undefined ? null : Number(hours);
+    return this.chat.messages(id, parsed === 24 ? 24 : null);
+  }
   @Post('test') @HttpCode(201)
   test(@CurrentUser() actor: AuthUser, @Body() body: { provider?: string; message?: string }) {
     return this.chat.recordTest(actor, body?.provider ?? '', body?.message ?? '');
