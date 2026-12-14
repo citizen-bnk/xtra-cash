@@ -275,8 +275,8 @@ export class ChatIntegrationService {
     return result.rows;
   }
 
-  async messages(conversationId: string) {
-    const result = await this.db.execute(sql`SELECT id,provider_event_id AS "providerEventId",direction,message_type AS "type",content,source,delivery_status AS "deliveryStatus",occurred_at AS "occurredAt" FROM chat_messages WHERE conversation_id=${conversationId} ORDER BY occurred_at ASC LIMIT 500`);
+  async messages(conversationId: string, hours: number | null = null) {
+    const result = await this.db.execute(sql`SELECT id,provider_event_id AS "providerEventId",direction,message_type AS "type",content,source,delivery_status AS "deliveryStatus",occurred_at AS "occurredAt" FROM chat_messages WHERE conversation_id=${conversationId} AND (${hours}::int IS NULL OR occurred_at>=now()-(${hours}::int * interval '1 hour')) ORDER BY occurred_at ASC LIMIT 500`);
     return result.rows;
   }
 }
