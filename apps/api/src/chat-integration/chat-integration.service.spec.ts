@@ -1,5 +1,12 @@
 import { createHmac } from 'crypto';
-import { isValidMoyaSignature } from './chat-integration.service';
+import { extractMoyaInbound, isValidMoyaSignature } from './chat-integration.service';
+
+describe('Moya inbound payload normalization', () => {
+  it('accepts Moya message.user sender field and nested text body', () => {
+    expect(extractMoyaInbound({ message: { id: 'msg-42', user: '2712345678', type: 'text', nick: 'Alice', text: { body: 'Hello, world!' } } }))
+      .toEqual({ sender: '2712345678', body: 'Hello, world!', type: 'TEXT', eventId: 'msg-42' });
+  });
+});
 
 describe('Moya webhook signature verification', () => {
   const secret = 'test-only-webhook-secret';
