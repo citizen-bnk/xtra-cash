@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req, type RawBodyRequest } from '@nestjs/common';
+import type { Request } from 'express';
 import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
 import { ChatIntegrationService } from './chat-integration.service';
 
@@ -6,10 +7,12 @@ import { ChatIntegrationService } from './chat-integration.service';
 export class ChatPartnerWebhookController {
   constructor(private chat: ChatIntegrationService) {}
 
-  @Public() @Post('inbound') @HttpCode(202)
+  @Public() @Post('inbound') @HttpCode(200)
   inbound(@Param('provider') provider: string, @Headers('authorization') authorization: string | undefined,
-    @Headers('x-chat-token') token: string | undefined, @Body() payload: unknown) {
-    this.chat.authorize(provider, authorization, token);
+    @Headers('x-chat-token') token: string | undefined, @Headers('moya-signature') signature: string | undefined,
+    @Req() request: RawBodyRequest<Request>, @Body() payload: unknown) {
+    if (provider === 'moya') this.chat.authorizeMoya(signature, request.rawBody, authorization, token);
+    else this.chat.authorize(provider, authorization, token);
     return this.chat.receive(provider, payload);
   }
 
@@ -20,10 +23,19 @@ export class ChatPartnerWebhookController {
     return this.chat.recordOutbound(provider, payload);
   }
 
-  @Public() @Post('status') @HttpCode(202)
+  @Public() @Post('status') @HttpCode(200)
   status(@Param('provider') provider: string, @Headers('authorization') authorization: string | undefined,
     @Headers('x-chat-token') token: string | undefined, @Body() payload: unknown) {
     this.chat.authorize(provider, authorization, token);
+    return this.chat.receiveStatus(provider, payload);
+  }
+
+  @Public() @Post('message-status') @HttpCode(200)
+  messageStatus(@Param('provider') provider: string, @Headers('authorization') authorization: string | undefined,
+    @Headers('x-chat-token') token: string | undefined, @Headers('moya-signature') signature: string | undefined,
+    @Req() request: RawBodyRequest<Request>, @Body() payload: unknown) {
+    if (provider === 'moya') this.chat.authorizeMoya(signature, request.rawBody, authorization, token);
+    else this.chat.authorize(provider, authorization, token);
     return this.chat.receiveStatus(provider, payload);
   }
 }
@@ -42,5 +54,10 @@ export class ChatIntegrationAdminController {
   @Post('test') @HttpCode(201)
   test(@CurrentUser() actor: AuthUser, @Body() body: { provider?: string; message?: string }) {
     return this.chat.recordTest(actor, body?.provider ?? '', body?.message ?? '');
+  }
+
+  @Post('moya-live-test') @HttpCode(201)
+  moyaLiveTest(@CurrentUser() actor: AuthUser, @Body() body: { to?: string; message?: string }) {
+    return this.chat.sendMoyaTest(actor, body?.to ?? '', body?.message ?? '');
   }
 }
