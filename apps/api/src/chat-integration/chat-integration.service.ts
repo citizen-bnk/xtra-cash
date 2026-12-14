@@ -32,6 +32,18 @@ export const CHAT_PROVIDERS = ['moya', 'whatsapp', 'rapidpro', 'infobip', 'turn'
 export type ChatProvider = typeof CHAT_PROVIDERS[number];
 const validProvider = (provider: string): provider is ChatProvider => (CHAT_PROVIDERS as readonly string[]).includes(provider);
 const safeText = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+export function extractMoyaInbound(payload: unknown) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const event = payload as Record<string, unknown>;
+  const message = event.message && typeof event.message === 'object' ? event.message as Record<string, unknown> : {};
+  const text = typeof message.text === 'string' ? message.text : message.text && typeof message.text === 'object' ? (message.text as Record<string, unknown>).body : undefined;
+  return {
+    sender: safeText(event.from ?? event.sender ?? event.contact ?? message.from ?? message.user, 80).replace(/[^\w+@.:-]/g, ''),
+    body: safeText(event.text ?? text ?? event.body ?? message.image ?? message.file ?? message.attachment, 2048),
+    type: safeText(event.type ?? message.type, 30).toUpperCase() || 'TEXT',
+    eventId: safeText(event.eventId ?? event.id ?? event.messageId ?? message.id, 160) || null,
+  };
+}
 const hasSensitiveMoyaContent = (value: string) => /(?:\b\d[ -]?){13}\b|\b(?:password|otp|pin|cvv|cvc|card number|account number)\b|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|(?<!\d)(?:\+?27|0)\s?(?:\d[\s-]?){8,9}\d(?!\d)|geo:-?\d|aesgcm:\/\//i.test(value);
 const redactMoyaContent = (value: string) => value
   .replace(/(?:\b\d[ -]?){13}\b/g, '[ID details removed]')
@@ -66,12 +78,13 @@ export class ChatIntegrationService {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new BadRequestException('Expected a normalized message event.');
     const event = payload as Record<string, unknown>;
     const message = event.message && typeof event.message === 'object' ? event.message as Record<string, unknown> : {};
-    const sender = safeText(event.from ?? event.sender ?? event.contact ?? message.from, 80).replace(/[^\w+@.:-]/g, '');
+    const parsed = provider === 'moya' ? extractMoyaInbound(payload)! : null;
+    const sender = parsed?.sender ?? safeText(event.from ?? event.sender ?? event.contact ?? message.from, 80).replace(/[^\w+@.:-]/g, '');
     const messageText = typeof message.text === 'string' ? message.text : message.text && typeof message.text === 'object' ? (message.text as Record<string, unknown>).body : undefined;
-    const type = safeText(event.type ?? message.type, 30).toUpperCase() || 'TEXT';
-    const rawBody = event.text ?? messageText ?? event.body ?? message.image ?? message.file ?? message.attachment;
+    const type = parsed?.type ?? (safeText(event.type ?? message.type, 30).toUpperCase() || 'TEXT');
+    const rawBody = parsed?.body ?? event.text ?? messageText ?? event.body ?? message.image ?? message.file ?? message.attachment;
     const body = safeText(rawBody, provider === 'moya' ? 2048 : 4000) || (provider === 'moya' && type !== 'TEXT' ? `[${type} attachment received]` : '');
-    const eventId = safeText(event.eventId ?? event.id ?? event.messageId ?? message.id, 160) || null;
+    const eventId = parsed?.eventId ?? (safeText(event.eventId ?? event.id ?? event.messageId ?? message.id, 160) || null);
     if (!sender || !body) throw new BadRequestException('Message sender and text are required.');
     const storedBody = provider === 'moya' ? redactMoyaContent(body) : body;
     const stored = await this.storeMessage(provider, sender, storedBody, type, eventId, 'LIVE', 'INBOUND');

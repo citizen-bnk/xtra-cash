@@ -25,8 +25,10 @@ export class ChatPartnerWebhookController {
 
   @Public() @Post('status') @HttpCode(200)
   status(@Param('provider') provider: string, @Headers('authorization') authorization: string | undefined,
-    @Headers('x-chat-token') token: string | undefined, @Body() payload: unknown) {
-    this.chat.authorize(provider, authorization, token);
+    @Headers('x-chat-token') token: string | undefined, @Headers('moya-signature') signature: string | undefined,
+    @Req() request: RawBodyRequest<Request>, @Body() payload: unknown) {
+    if (provider === 'moya') this.chat.authorizeMoya(signature, request.rawBody, authorization, token);
+    else this.chat.authorize(provider, authorization, token);
     return this.chat.receiveStatus(provider, payload);
   }
 
