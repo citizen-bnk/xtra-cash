@@ -1,7 +1,7 @@
 import { GoogleAccess } from '../../src/GoogleAccess';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, Text, View } from 'react-native';
-import { Link, router } from 'expo-router';
+import { Link, router, useLocalSearchParams } from 'expo-router';
 import { useAuth, errorMessage } from '../../src/auth';
 import { Button, Card, ErrorText, Field, H1, Logo, Muted, Screen } from '../../src/ui';
 import { colors } from '../../src/theme';
@@ -10,7 +10,11 @@ type Details = { firstName: string; lastName: string; email: string; phone: stri
 
 export default function Register() {
   const { client, refreshMe } = useAuth();
-  const [f, setF] = useState<Details>({ firstName: '', lastName: '', email: '', phone: '', password: '', referralCode: '' });
+  const params = useLocalSearchParams<{ googleSignupToken?: string; googleEmail?: string; googleFirstName?: string; googleLastName?: string }>();
+  const googleSignupToken = typeof params.googleSignupToken === 'string' ? params.googleSignupToken : '';
+  const googleEmail = typeof params.googleEmail === 'string' ? params.googleEmail : '';
+  const isGoogleSignup = Boolean(googleSignupToken && googleEmail);
+  const [f, setF] = useState<Details>(() => ({ firstName: typeof params.googleFirstName === 'string' ? params.googleFirstName : '', lastName: typeof params.googleLastName === 'string' ? params.googleLastName : '', email: googleEmail, phone: '', password: '', referralCode: '' }));
   const [step, setStep] = useState<1 | 2>(1);
   const [showReferral, setShowReferral] = useState(false);
   const [agree, setAgree] = useState(false);
@@ -41,6 +45,12 @@ export default function Register() {
     setLoading(true);
     setError(null);
     try {
+      if (isGoogleSignup) {
+        await client.auth.completeGoogleSignup({ signupToken: googleSignupToken, firstName: f.firstName.trim(), lastName: f.lastName.trim(), phone: f.phone.replace(/\s/g, ''), consent: true });
+        await refreshMe();
+        router.replace('/kyc');
+        return;
+      }
       await client.auth.register({
         email: f.email.trim(),
         phone: f.phone.replace(/\s/g, ''),
@@ -66,24 +76,25 @@ export default function Register() {
         <View style={{ marginTop: 12, gap: 18 }}>
           <Logo />
           <View style={{ gap: 6 }}>
-            <Muted style={{ color: colors.brandDark, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>PERSONAL ACCOUNT · STEP {step} OF 2</Muted>
-            <H1>{step === 1 ? 'Let’s get started' : 'Secure your account'}</H1>
-            <Muted>{step === 1 ? 'Add your contact details. You can verify your profile next.' : 'Choose a password and review the account terms.'}</Muted>
+            <Muted style={{ color: colors.brandDark, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>{isGoogleSignup ? 'PERSONAL ACCOUNT' : `PERSONAL ACCOUNT · STEP ${step} OF 2`}</Muted>
+            <H1>{isGoogleSignup ? 'Finish your account' : step === 1 ? 'Let’s get started' : 'Secure your account'}</H1>
+            <Muted>{isGoogleSignup ? 'Add your mobile number and confirm the account terms.' : step === 1 ? 'Add your contact details. You can verify your profile next.' : 'Choose a password and review the account terms.'}</Muted>
           </View>
         </View>
 
-        {step === 1 && <GoogleAccess signup />}
-        <View accessibilityRole="progressbar" accessibilityValue={{ min: 1, max: 2, now: step }} style={{ flexDirection: 'row', gap: 6 }}>
+        {step === 1 && !isGoogleSignup && <GoogleAccess signup />}
+        {!isGoogleSignup && <View accessibilityRole="progressbar" accessibilityValue={{ min: 1, max: 2, now: step }} style={{ flexDirection: 'row', gap: 6 }}>
           <View style={{ flex: 1, height: 4, borderRadius: 99, backgroundColor: colors.brand }} />
           <View style={{ flex: 1, height: 4, borderRadius: 99, backgroundColor: step === 2 ? colors.brand : colors.line }} />
-        </View>
+        </View>}
 
-        {step === 1 ? (
+        {step === 1 || isGoogleSignup ? (
           <View style={{ gap: 14 }}>
             <Field label="First name" value={f.firstName} onChangeText={set('firstName')} autoComplete="given-name" autoCapitalize="words" returnKeyType="next" />
             <Field label="Surname" value={f.lastName} onChangeText={set('lastName')} autoComplete="family-name" autoCapitalize="words" returnKeyType="next" />
-            <Field label="Email address" value={f.email} onChangeText={set('email')} autoCapitalize="none" keyboardType="email-address" autoComplete="email" returnKeyType="next" />
+            {isGoogleSignup ? <Muted style={{ padding: 12, borderRadius: 12, overflow: 'hidden', backgroundColor: '#f5effa', color: colors.ink, fontWeight: '700' }}>Verified Google email · {f.email}</Muted> : <Field label="Email address" value={f.email} onChangeText={set('email')} autoCapitalize="none" keyboardType="email-address" autoComplete="email" returnKeyType="next" />}
             <Field label="Mobile number" hint="South African number, e.g. 082 123 4567" value={f.phone} onChangeText={set('phone')} keyboardType="phone-pad" autoComplete="tel" returnKeyType="done" />
+            {isGoogleSignup && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agree }} onPress={() => setAgree(value => !value)} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14, borderRadius: 14, borderWidth: 2, borderColor: agree ? colors.purple : '#756487', backgroundColor: agree ? '#f5effa' : colors.white }}><View style={{ width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: agree ? colors.purple : '#59446e', backgroundColor: agree ? colors.purple : colors.white, alignItems: 'center', justifyContent: 'center' }}>{agree ? <Text style={{ color: colors.white, fontWeight: '900' }}>✓</Text> : null}</View><Text style={{ flex: 1, color: colors.ink, fontSize: 14, lineHeight: 20 }}>I agree to the XTRA-CASH Terms &amp; Conditions and Privacy Policy and consent to creating my account.</Text></Pressable>}
           </View>
         ) : (
           <View style={{ gap: 14 }}>
@@ -121,7 +132,9 @@ export default function Register() {
         )}
 
         <ErrorText>{error}</ErrorText>
-        {step === 1 ? (
+        {isGoogleSignup ? (
+          <Button title="Create account and continue" onPress={submit} loading={loading} disabled={!agree || !f.firstName.trim() || !f.lastName.trim() || !f.phone.trim()} />
+        ) : step === 1 ? (
           <Button title="Continue" onPress={continueToSecurity} />
         ) : (
           <View style={{ gap: 10 }}>
@@ -130,9 +143,9 @@ export default function Register() {
           </View>
         )}
 
-        <Link href="/(auth)/login" style={{ textAlign: 'center', paddingVertical: 8 }}>
+        {!isGoogleSignup && <Link href="/(auth)/login" style={{ textAlign: 'center', paddingVertical: 8 }}>
           <Muted>Already have an account? <Muted style={{ fontWeight: '800', color: colors.ink }}>Sign in</Muted></Muted>
-        </Link>
+        </Link>}
         <Card style={{ backgroundColor: '#f5effa', borderColor: '#e2d4ee' }}>
           <Muted style={{ fontSize: 12, lineHeight: 17 }}>Your account is the starting point. Profile checks and any loan application happen separately, with their own explanations and consent.</Muted>
         </Card>

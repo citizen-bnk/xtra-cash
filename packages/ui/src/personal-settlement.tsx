@@ -83,7 +83,7 @@ export function PersonalSettlementView({
     [ack, setAck] = useState(false),
     [message, setMessage] = useState("");
   const [editOpen, setEditOpen] = useState(false), [editAmount, setEditAmount] = useState(''), [editTerm, setEditTerm] = useState(''), [editDays, setEditDays] = useState(''), [editPurpose, setEditPurpose] = useState('Other'), [editIncome, setEditIncome] = useState(''), [editExpenses, setEditExpenses] = useState('');
-  const [documentType, setDocumentType] = useState('BANK_STATEMENT'), [documentBusy, setDocumentBusy] = useState(false), [documentError, setDocumentError] = useState(''), [documentConsent, setDocumentConsent] = useState(false), [selectedDocument, setSelectedDocument] = useState<File | null>(null);
+  const [documentType, setDocumentType] = useState<'BANK_STATEMENT' | 'PROOF_OF_INCOME' | 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS'>('BANK_STATEMENT'), [documentBusy, setDocumentBusy] = useState(false), [documentError, setDocumentError] = useState(''), [documentConsent, setDocumentConsent] = useState(false), [selectedDocument, setSelectedDocument] = useState<File | null>(null);
   async function act(action: string, body: unknown = {}) {
     setBusy(true);
     setError("");
@@ -117,7 +117,7 @@ export function PersonalSettlementView({
   async function uploadApplicationDocument(file?: File) {
     if (!file) return;
     setDocumentBusy(true); setDocumentError('');
-    try { const form = new FormData(); form.set('file', file); form.set('type', documentType); form.set('consent', 'true'); await client.request('POST', `/personal-loans/applications/${applicationId}/documents`, form); data.reload(); }
+    try { await client.consumer.uploadVaultDocument(documentType, file, undefined, undefined, applicationId); data.reload(); }
     catch (e) { setDocumentError(e instanceof Error ? e.message : 'Could not attach this document'); }
     finally { setDocumentBusy(false); }
   }
@@ -224,7 +224,7 @@ export function PersonalSettlementView({
         {reviewer ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm"><strong>{formatZAR(d.application.amountCents)}</strong><span>{d.application.termMonths} months</span><span className="min-w-0 truncate text-muted">{d.application.purpose}</span><span className="ml-auto text-xs text-muted">{formatZAR(d.application.monthlyIncomeCents - d.application.monthlyExpensesCents)} disposable / month</span></div> : <dl className="grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-muted">Requested amount</dt><dd className="font-semibold">{formatZAR(d.application.amountCents)}</dd></div><div><dt className="text-muted">Repayment term</dt><dd className="font-semibold">{d.application.termMonths} months</dd></div><div><dt className="text-muted">Purpose</dt><dd className="font-semibold">{d.application.purpose}</dd></div><div><dt className="text-muted">Submitted</dt><dd className="font-semibold">{new Date(d.application.createdAt).toLocaleString('en-ZA')}</dd></div><div><dt className="text-muted">Monthly income used</dt><dd className="font-semibold">{formatZAR(d.application.monthlyIncomeCents)}</dd></div><div><dt className="text-muted">Monthly expenses used</dt><dd className="font-semibold">{formatZAR(d.application.monthlyExpensesCents)}</dd></div><div><dt className="text-muted">Application reference</dt><dd className="break-all font-mono text-xs">{d.application.id}</dd></div></dl>}
       </Card>
       </Modal>
-      <Modal open={!reviewer && panel === 'documents'} title="Submitted documents" onClose={() => setPanel(null)}><Card className="space-y-3"><div><h2 className="text-lg font-bold">Documents submitted for this application</h2><p className="text-sm text-muted">These files are saved in the applicant’s profile data vault and linked to this loan request.</p></div>{d.documents.map(doc => <div key={doc.id} className="rounded-xl border border-line p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold">{doc.originalName}</p><p className="text-xs text-muted">{doc.type.replaceAll('_',' ')} · {new Date(doc.createdAt).toLocaleDateString('en-ZA')} · {doc.status}</p></div><Button variant="secondary" onClick={() => void viewApplicationDocument(doc.id)}>View document</Button></div>{doc.processingNote && <p className="mt-2 text-sm text-muted">{doc.processingNote}</p>}{doc.reviews.map((review,i) => <p key={i} className="mt-2 text-xs text-muted">{review.status} · {new Date(review.createdAt).toLocaleString('en-ZA')}: {review.comment}</p>)}</div>)}{!d.documents.length && <Alert tone="blue">No documents have been attached to this application yet.</Alert>}{reviewStates.includes(d.application.status) && <div className="space-y-2"><div className="grid gap-2 sm:grid-cols-[1fr_1fr] sm:items-end"><Field label="Document type"><Select value={documentType} onChange={e=>setDocumentType(e.target.value)}><option value="BANK_STATEMENT">Bank statement</option><option value="PROOF_OF_INCOME">Proof of income</option><option value="ID_DOCUMENT">Identity document</option><option value="PROOF_OF_ADDRESS">Proof of address</option></Select></Field><Field label="Choose PDF, JPG or PNG"><input className="block w-full rounded-xl border border-line p-2 text-sm" type="file" accept="application/pdf,image/jpeg,image/png" disabled={documentBusy} onChange={e=>setSelectedDocument(e.target.files?.[0] ?? null)} /></Field></div><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={documentConsent} onChange={e=>setDocumentConsent(e.target.checked)} /><span>I confirm this file may be attached to this application and stored in the applicant’s profile data vault.</span></label><Button loading={documentBusy} disabled={!selectedDocument || !documentConsent} onClick={async()=>{await uploadApplicationDocument(selectedDocument ?? undefined);setSelectedDocument(null);setDocumentConsent(false);}}>Attach document</Button><p className="text-xs text-muted">Maximum 10 MB</p></div>}{documentBusy && <p className="text-sm text-muted">Adding file to this application and the profile vault…</p>}{documentError && <Alert tone="red">{documentError}</Alert>}</Card>
+      <Modal open={!reviewer && panel === 'documents'} title="Submitted documents" onClose={() => setPanel(null)}><Card className="space-y-3"><div><h2 className="text-lg font-bold">Documents submitted for this application</h2><p className="text-sm text-muted">These files are saved in the applicant’s profile data vault and linked to this loan request.</p></div>{d.documents.map(doc => <div key={doc.id} className="rounded-xl border border-line p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="font-semibold">{doc.originalName}</p><p className="text-xs text-muted">{doc.type.replaceAll('_',' ')} · {new Date(doc.createdAt).toLocaleDateString('en-ZA')} · {doc.status}</p></div><Button variant="secondary" onClick={() => void viewApplicationDocument(doc.id)}>View document</Button></div>{doc.processingNote && <p className="mt-2 text-sm text-muted">{doc.processingNote}</p>}{doc.reviews.map((review,i) => <p key={i} className="mt-2 text-xs text-muted">{review.status} · {new Date(review.createdAt).toLocaleString('en-ZA')}: {review.comment}</p>)}</div>)}{!d.documents.length && <Alert tone="blue">No documents have been attached to this application yet.</Alert>}{reviewStates.includes(d.application.status) && <div className="space-y-2"><div className="grid gap-2 sm:grid-cols-[1fr_1fr] sm:items-end"><Field label="Document type"><Select value={documentType} onChange={e=>setDocumentType(e.target.value as 'BANK_STATEMENT' | 'PROOF_OF_INCOME' | 'ID_DOCUMENT' | 'PROOF_OF_ADDRESS')}><option value="BANK_STATEMENT">Bank statement</option><option value="PROOF_OF_INCOME">Proof of income</option><option value="ID_DOCUMENT">Identity document</option><option value="PROOF_OF_ADDRESS">Proof of address</option></Select></Field><Field label="Choose PDF, JPG or PNG"><input className="block w-full rounded-xl border border-line p-2 text-sm" type="file" accept="application/pdf,image/jpeg,image/png" disabled={documentBusy} onChange={e=>setSelectedDocument(e.target.files?.[0] ?? null)} /></Field></div><label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={documentConsent} onChange={e=>setDocumentConsent(e.target.checked)} /><span>I confirm this file may be attached to this application and stored in the applicant’s profile data vault.</span></label><Button loading={documentBusy} disabled={!selectedDocument || !documentConsent} onClick={async()=>{await uploadApplicationDocument(selectedDocument ?? undefined);setSelectedDocument(null);setDocumentConsent(false);}}>Attach document</Button><p className="text-xs text-muted">Maximum 10 MB</p></div>}{documentBusy && <p className="text-sm text-muted">Adding file to this application and the profile vault…</p>}{documentError && <Alert tone="red">{documentError}</Alert>}</Card>
       </Modal>
       <Modal open={!reviewer && panel === 'activity'} title="Activity and tracking" onClose={() => setPanel(null)}><Card className="space-y-3"><h2 className="text-lg font-bold">Application activity</h2>{d.timeline.length ? d.timeline.map(event => <div key={event.id} className="border-l-2 border-brand/30 pl-3"><p className="text-xs text-muted">{new Date(event.createdAt).toLocaleString('en-ZA')} · {event.status}</p><p className="text-sm">{event.message}</p></div>) : <p className="text-sm text-muted">No updates yet.</p>}</Card>
       </Modal>
@@ -330,7 +330,7 @@ export function PersonalSettlementView({
               </Field>
               <div className="flex min-w-0 items-center gap-2 border-t border-line pt-3">
                 <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-[clamp(.65rem,2.8vw,.8rem)] leading-tight">
-                  <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="h-4 w-4 shrink-0 accent-brand-purple" />
+                  <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} aria-required="true" className="h-5 w-5 shrink-0 cursor-pointer accent-brand-purple focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-purple" />
                   <span>I agree to the loan terms</span>
                 </label>
                 <Button className="shrink-0 whitespace-nowrap px-3 text-[clamp(.68rem,2.9vw,.85rem)]" loading={busy} disabled={!ack || !password || !signature.image || signature.digest !== ag.digest || d.humanReviewPending || !d.configuration.agreementsEnabled || new Date(ag.expiresAt).getTime() <= Date.now()} onClick={() => act("accept", { digest: ag.digest, acknowledged: true, password, signature: signature.image })}>
@@ -448,6 +448,7 @@ export function WalletTransferView() {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [password, setPassword] = useState(""),
+    [channel, setChannel] = useState("EFT"),
     [bankCode, setBank] = useState(""),
     [accountNumber, setAccount] = useState(""),
     [accountType, setType] = useState("CURRENT"),
@@ -483,8 +484,8 @@ export function WalletTransferView() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Wallet and bank transfers"
-        subtitle="Transfer available wallet cash to your verified own-name bank account."
+        title="Withdraw wallet cash"
+        subtitle="Choose a South African payout channel. Manual payouts are reviewed by XTRA-CASH."
         actions={
           <Button variant="secondary" onClick={data.reload}>
             Refresh
@@ -496,24 +497,19 @@ export function WalletTransferView() {
         <div><p className="text-sm text-white/75">Available cash</p><p className="mt-1 text-3xl font-black tabular-nums">{formatZAR(d.availableCents)}</p></div>
         <div className="flex items-center justify-between border-t border-white/20 pt-3 text-sm"><span className="text-white/75">Reserved for bank transfers</span><strong className="tabular-nums">{formatZAR(d.heldCents)}</strong></div>
       </Card>
-      {!d.configuration.enabled && (
-        <Alert tone="amber">
-          Bank verification and EFT withdrawals are not active yet. Your wallet balance is available to view; transfers cannot be submitted until this service is enabled.
-        </Alert>
-      )}
-      {d.configuration.enabled && <>
+      {!d.configuration.enabled && <Alert tone="blue">Bank automation is not connected. You can still request a manual payout; funds stay reserved until the back office records the outcome.</Alert>}
       <Card className="space-y-3">
-        <h2 className="text-xl font-bold">Your bank accounts</h2>
+        <h2 className="text-xl font-bold">Payout destination</h2>
         {d.beneficiaries.map((b) => (
           <div
             key={b.id}
             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"
           >
             <span>
-              {b.bankCode} · ending {b.last4}
+              {(b.channel ?? 'EFT').replaceAll('_', ' ')} · {b.bankCode} · ending {b.last4}
             </span>
             <StatusBadge status={b.status} />
-            {b.status !== "VERIFIED" && (
+            {b.status !== "VERIFIED" && d.configuration.enabled && (b.channel ?? 'EFT') === 'EFT' && (
               <Button
                 size="sm"
                 disabled={!d.configuration.enabled}
@@ -527,12 +523,22 @@ export function WalletTransferView() {
             )}
           </div>
         ))}
-        <Field label="Bank">
+        <Field label="Payout method">
           <Select
-            value={bankCode}
-            disabled={!d.configuration.enabled}
-            onChange={(e) => setBank(e.target.value)}
+            value={channel}
+            onChange={(e) => { setChannel(e.target.value); setBank(''); setAccount(''); }}
           >
+            <option value="EFT">EFT · bank account</option>
+            <option value="PAYSHAP">PayShap · mobile + bank</option>
+            <option value="ABSA_CASHSEND">Absa CashSend</option>
+            <option value="FNB_EWALLET">FNB eWallet</option>
+            <option value="NEDBANK_SENDIMALI">Nedbank Send-iMali</option>
+            <option value="CAPITEC_CASHSEND">Capitec Cash Send</option>
+            <option value="STANDARD_BANK_INSTANT_MONEY">Standard Bank Instant Money</option>
+          </Select>
+        </Field>
+        {(channel === 'EFT' || channel === 'PAYSHAP') && <Field label="Bank">
+          <Select value={bankCode} onChange={(e) => setBank(e.target.value)}>
             <option value="">Select your bank</option>
             {banks.data?.map((b) => (
               <option key={b.code} value={b.code}>
@@ -540,9 +546,9 @@ export function WalletTransferView() {
               </option>
             ))}
           </Select>
-        </Field>
+        </Field>}
         {banks.error && <Alert tone="red">{banks.error}</Alert>}
-        <Field label="Your bank account number">
+        {channel === 'EFT' ? <Field label="Account number">
           <Input
             inputMode="numeric"
             autoComplete="off"
@@ -550,14 +556,16 @@ export function WalletTransferView() {
             maxLength={20}
             onChange={(e) => setAccount(e.target.value.replace(/\D/g, ""))}
           />
-        </Field>
-        <Field label="Account type">
+        </Field> : <Field label="Mobile number">
+          <Input inputMode="tel" autoComplete="tel" value={accountNumber} maxLength={16} placeholder="e.g. 082 123 4567" onChange={(e) => setAccount(e.target.value.replace(/[^+\d]/g, '').slice(0, 13))} />
+        </Field>}
+        {channel === 'EFT' && <Field label="Account type">
           <Select value={accountType} onChange={(e) => setType(e.target.value)}>
             <option value="CURRENT">Current</option>
             <option value="SAVINGS">Savings</option>
             <option value="TRANSMISSION">Transmission</option>
           </Select>
-        </Field>
+        </Field>}
         <Field label="Confirm account password">
           <Input
             type="password"
@@ -568,27 +576,22 @@ export function WalletTransferView() {
         </Field>
         <Button
           loading={busy}
-          disabled={
-            !d.configuration.enabled ||
-            !password ||
-            !bankCode ||
-            accountNumber.length < 6
-          }
+          disabled={!password || ((channel === 'EFT' || channel === 'PAYSHAP') && !bankCode) || (channel === 'EFT' ? accountNumber.length < 6 : accountNumber.length < 10)}
           onClick={() =>
             action("/wallet/beneficiaries", {
-              bankCode,
-              accountNumber,
-              accountType,
+              channel,
+              ...(bankCode ? { bankCode } : {}),
+              ...(channel === 'EFT' ? { accountNumber, accountType } : { mobile: accountNumber }),
               password,
             })
           }
         >
-          Verify my bank account
+          {d.configuration.enabled && channel === 'EFT' ? 'Verify bank account' : 'Save payout destination'}
         </Button>
       </Card>
       <Card className="space-y-3">
-        <h2 className="text-xl font-bold">Transfer to my bank</h2>
-        <Field label="Verified account">
+        <h2 className="text-xl font-bold">Request payout</h2>
+        <Field label="Saved destination">
           <Select
             value={beneficiaryId}
             onChange={(e) => {
@@ -598,10 +601,10 @@ export function WalletTransferView() {
           >
             <option value="">Choose your account</option>
             {d.beneficiaries
-              .filter((b) => b.status === "VERIFIED")
+              .filter((b) => d.configuration.enabled && (b.channel ?? 'EFT') === 'EFT' ? b.status === "VERIFIED" : ['PENDING', 'VERIFIED'].includes(b.status))
               .map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.bankCode} · ending {b.last4}
+                  {(b.channel ?? 'EFT').replaceAll('_', ' ')} · {b.bankCode} · ending {b.last4}
                 </option>
               ))}
           </Select>
@@ -616,9 +619,7 @@ export function WalletTransferView() {
           />
         </Field>
         <p className="text-sm text-muted">
-          Transfer fee charged by XTRA-CASH: R0.00 for this release. Bank
-          arrival depends on the supported rail and bank processing. Money is
-          reserved while processing.
+          {d.configuration.enabled ? 'The payout will be sent through the available banking connection.' : 'XTRA-CASH will verify and send this payout manually. The requested amount is reserved until the back office confirms it.'}
         </p>
         <Field label="Confirm account password">
           <Input
@@ -630,7 +631,6 @@ export function WalletTransferView() {
         </Field>
         <Button
           disabled={
-            !d.configuration.enabled ||
             !beneficiaryId ||
             !password ||
             !amount ||
@@ -648,10 +648,9 @@ export function WalletTransferView() {
             });
           }}
         >
-          Confirm {formatZAR(amount ?? 0)} transfer
+          {d.configuration.enabled ? 'Withdraw' : 'Request manual payout'} {formatZAR(amount ?? 0)}
         </Button>
       </Card>
-      </>}
       <Card>
         <h2 className="mb-3 font-bold">Recent money movements</h2>
         <div className="divide-y divide-line">
@@ -682,11 +681,33 @@ export function MoneyOperationsView() {
     c.request<{
       configuration: MoneyConfiguration;
       movements: MoneyMovement[];
+      manualWithdrawals: { id: string; userId: string; customerName: string; email: string | null; amountCents: number; createdAt: string; beneficiaryId: string | null; bankCode: string | null; last4: string | null }[];
       unresolved: number;
     }>("GET", "/money/operations"),
   );
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [selectedWithdrawal, setSelectedWithdrawal] = useState<{ id: string; amountCents: number; customerName: string } | null>(null),
+    [destination, setDestination] = useState<{ channel: string; bankCode: string; accountNumber: string | null; mobile: string | null; accountType: string | null } | null>(null),
+    [bankReference, setBankReference] = useState(""),
+    [manualNote, setManualNote] = useState("");
+  async function reveal(withdrawal: { id: string; amountCents: number; customerName: string }) {
+    setBusy(true); setError("");
+    try {
+      const details = await client.request<typeof destination>("GET", `/money/operations/${withdrawal.id}/destination`);
+      setDestination(details); setSelectedWithdrawal(withdrawal); setBankReference(""); setManualNote("");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not retrieve payout details."); }
+    finally { setBusy(false); }
+  }
+  async function decideManual(outcome: "PAID" | "FAILED") {
+    if (!selectedWithdrawal) return;
+    setBusy(true); setError("");
+    try {
+      await client.request("POST", `/money/operations/${selectedWithdrawal.id}/manual-withdrawal`, { outcome, bankReference: outcome === "PAID" ? bankReference : undefined, note: manualNote });
+      setSelectedWithdrawal(null); setDestination(null); data.reload(); reconciliation.reload();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not update the withdrawal."); }
+    finally { setBusy(false); }
+  }
   async function process() {
     setBusy(true);
     setError("");
@@ -754,6 +775,10 @@ export function MoneyOperationsView() {
           >
             Check queued instructions with provider
           </Button>
+          {!!data.data.manualWithdrawals?.length && <Card className="space-y-0 p-0">
+            <div className="border-b border-line px-4 py-3"><h2 className="font-extrabold">Manual withdrawals</h2><p className="text-xs text-muted">Requests awaiting an external payout. Reveal destination only when processing a transfer.</p></div>
+            {data.data.manualWithdrawals.map(item => <div key={item.id} className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 last:border-0"><div className="min-w-0 flex-1"><b className="block truncate text-sm">{item.customerName}</b><span className="block truncate text-xs text-muted">{item.bankCode || 'Payout destination'} · ending {item.last4 || '••••'} · {new Date(item.createdAt).toLocaleDateString('en-ZA')}</span></div><b className="text-sm tabular-nums">{formatZAR(item.amountCents)}</b><Button size="sm" variant="secondary" disabled={busy} onClick={() => void reveal(item)}>Review</Button></div>)}
+          </Card>}
           {data.data.movements.map((m) => (
             <Card key={m.id}>
               <div className="flex flex-wrap justify-between gap-2">
@@ -771,6 +796,14 @@ export function MoneyOperationsView() {
               )}
             </Card>
           ))}
+          <Modal open={!!selectedWithdrawal} onClose={() => { setSelectedWithdrawal(null); setDestination(null); }} title="Manual wallet withdrawal" footer={<><Button variant="secondary" onClick={() => { setSelectedWithdrawal(null); setDestination(null); }}>Close</Button><Button variant="danger" loading={busy} disabled={manualNote.trim().length < 3} onClick={() => void decideManual("FAILED")}>Return funds</Button><Button loading={busy} disabled={manualNote.trim().length < 3 || bankReference.trim().length < 4} onClick={() => void decideManual("PAID")}>Record paid</Button></>}>
+            <div className="space-y-3 text-sm"><p><b>{selectedWithdrawal?.customerName}</b> · {selectedWithdrawal && formatZAR(selectedWithdrawal.amountCents)}</p>
+              {!destination ? <p className="text-muted">Loading secure payout details…</p> : <div className="rounded-xl bg-slate-50 p-3"><p><b>Channel:</b> {destination.channel.replaceAll('_', ' ')}</p><p><b>Bank / service:</b> {destination.bankCode}</p>{destination.accountNumber && <p><b>Account:</b> {destination.accountNumber} · {destination.accountType}</p>}{destination.mobile && <p><b>Mobile:</b> {destination.mobile}</p>}</div>}
+              <Field label="External payment reference"><Input value={bankReference} onChange={e => setBankReference(e.target.value)} placeholder="Required when paid" /></Field>
+              <Field label="Processing note"><Textarea value={manualNote} onChange={e => setManualNote(e.target.value)} rows={3} maxLength={500} placeholder="Record what was verified or why it failed" /></Field>
+              {error && <Alert tone="red">{error}</Alert>}
+            </div>
+          </Modal>
         </>
       )}
     </div>

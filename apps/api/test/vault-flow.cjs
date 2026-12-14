@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { drizzle } = require('drizzle-orm/pglite');
-const { migrate } = require('drizzle-orm/pglite/migrator');
+const { readMigrationFiles } = require('drizzle-orm/migrator');
 const { eq } = require('drizzle-orm');
 const { Test } = require('@nestjs/testing');
 const request = require('supertest');
@@ -18,7 +18,9 @@ const { configureApp } = require('../dist/setup');
 
 async function main() {
   const pg = new PGlite(), db = drizzle(pg, { schema });
-  await migrate(db, { migrationsFolder: path.join(__dirname, '../drizzle') });
+  for (const migration of readMigrationFiles({ migrationsFolder: path.join(__dirname, '../drizzle') })) {
+    for (const statement of migration.sql) await pg.exec(statement);
+  }
   await db.insert(schema.platformSettings).values({ key: 'applicantProbationDays', value: 30 });
   const module = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider('DB_BUNDLE').useValue({ db, pool: { end: () => pg.close() } }).compile();
   const app = module.createNestApplication({ rawBody: true, logger: false });
@@ -41,6 +43,14 @@ async function main() {
     await upload('PROOF_OF_ADDRESS').expect(201);
     await upload('BANK_STATEMENT', '2026-07-01', '2026-10-01').expect(201);
     const ready = await upload('PROOF_OF_INCOME').expect(201);
+    const largePdf = Buffer.alloc(3_200_000); Buffer.from('%PDF-1.7').copy(largePdf);
+    const multipart = (await http().post('/personal-loans/vault/uploads').set(auth).send({ type: 'BANK_STATEMENT', originalName: 'large-statement.pdf', mimeType: 'application/pdf', totalBytes: largePdf.length }).expect(201)).body;
+    for (let index = 0; index < multipart.partCount; index++) {
+      const start = index * 800_000, part = largePdf.subarray(start, Math.min(largePdf.length, start + 800_000));
+      await http().post(`/personal-loans/vault/uploads/${multipart.id}/parts/${index}`).set(auth).attach('file', part, { filename: `statement-${index}.part`, contentType: 'application/octet-stream' }).expect(201);
+    }
+    const assembled = await http().post(`/personal-loans/vault/uploads/${multipart.id}/complete`).set(auth).send({}).expect(201);
+    assert.equal(assembled.body.documents.some(document => document.originalName === 'large-statement.pdf'), true);
     assert.equal(ready.body.eligible, true); assert.equal(ready.body.eligibilityBasis, 'FAST_TRACK_EVIDENCE');
     const submitted = await http().post('/personal-loans/applications').set(auth).send(requestBody).expect(201);
     assert.equal(submitted.body.vaultSnapshot.eligibilityBasis, 'FAST_TRACK_EVIDENCE');
@@ -50,8 +60,8 @@ async function main() {
     assert.equal(located.body.pillars.fraud.homeBase.sampleCount, 1);
     const samples = await db.select().from(schema.vaultLocationSamples).where(eq(schema.vaultLocationSamples.userId, registration.body.user.id));
     assert.equal(samples.length, 1); assert(!samples[0].locationEncrypted.includes('-26.1076'));
-    assert.equal((await db.select().from(schema.vaultProcessingJobs)).length, 4);
-    console.log('PASS: probation gate, four-evidence fast track, durable processing jobs, privacy-limited loan snapshot and encrypted opt-in location sample.');
+    assert.equal((await db.select().from(schema.vaultProcessingJobs)).length, 5);
+    console.log('PASS: probation gate, four-evidence fast track, chunked PDF upload, durable processing jobs, privacy-limited loan snapshot and encrypted opt-in location sample.');
   } finally { await app.close(); }
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });

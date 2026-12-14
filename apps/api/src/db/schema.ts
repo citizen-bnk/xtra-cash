@@ -662,6 +662,8 @@ export {
   vaultFacts,
   vaultLocationSamples,
   vaultProcessingJobs,
+  vaultUploadSessions,
+  vaultUploadParts,
   vaultApplicationValidations,
 } from '../personal-loans/vault.schema';
 export const paydayTraining = pgTable('payday_training', {
@@ -720,4 +722,26 @@ export const paydayStatements = pgTable('payday_statements', {
 export const paydayStatementAwards = pgTable('payday_statement_awards', {
   id: id(), statementId: text('statement_id').notNull().references(() => paydayStatements.id),
   awardId: text('award_id').notNull().unique().references(() => paydayAwards.id),
+});
+
+export const activityNotifications = pgTable('activity_notifications', {
+  id: id(),
+  userId: text('user_id').notNull().references(() => users.id),
+  eventKey: text('event_key').notNull(),
+  applicationId: text('application_id'),
+  title: text('title').notNull(),
+  body: text('body').notNull(),
+  path: text('path').notNull(),
+  cta: text('cta').notNull(),
+  owner: text('owner').notNull(),
+  readAt: ts('read_at'),
+  createdAt: createdAt(),
+}, t => [uniqueIndex('activity_notifications_user_event').on(t.userId, t.eventKey), index('activity_notifications_user_created').on(t.userId, t.createdAt)]);
+
+export const customerProfilePhotos = pgTable('customer_profile_photos', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  jpeg: bytea('jpeg').notNull(),
+  source: text('source').notNull().default('USER_UPLOAD'),
+  verificationStatus: text('verification_status').notNull().default('UNVERIFIED'),
+  sourceDocumentId: text('source_document_id'),
 });

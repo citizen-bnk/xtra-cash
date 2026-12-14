@@ -62,7 +62,8 @@
 .sq-id-sample { justify-self:start; margin-top:-7px; }
 .sq-checkbox { display:flex; gap:9px; align-items:flex-start; font-size:12px; line-height:1.43; padding:11px 12px; border:1px solid var(--line); border-radius:12px; background:#fff; }
 .sq-root input[type=checkbox],.sq-root input[type=radio] { width:17px; height:17px; margin:0; flex:none; accent-color:#7626a0; }
-.sq-checkbox input { margin-top:1px!important; }
+.sq-checkbox input { width:20px; height:20px; flex:0 0 20px; margin:1px 0 0!important; accent-color:#7414b8; cursor:pointer; }
+.sq-checkbox:focus-within { outline:2px solid #7414b8; outline-offset:2px; }
 .sq-offer { padding:14px 16px; display:grid; gap:4px; position:relative; color:#fff; background:radial-gradient(ellipse at 100% 0%,#8d2a9e,transparent 75%),linear-gradient(110deg,#321250,#572284); border-radius:18px; }
 .sq-offer span,.sq-payment-total small { letter-spacing:.105em; font-size:9px; font-weight:800; }
 .sq-offer strong,.sq-payment-total strong,.sq-success strong { font-family:var(--font-fredoka),Arial,sans-serif; font-size:38px; font-weight:630; line-height:1.02; }

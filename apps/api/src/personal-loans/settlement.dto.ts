@@ -32,10 +32,17 @@ export const acceptInput = z
   .strict();
 export const beneficiaryInput = z
   .object({
-    bankCode: z.string().regex(/^[A-Za-z0-9_-]{2,40}$/),
-    accountNumber: z.string().regex(/^\d{6,20}$/),
-    accountType: z.enum(["CURRENT", "SAVINGS", "TRANSMISSION"]),
+    channel: z.enum(['EFT', 'PAYSHAP', 'ABSA_CASHSEND', 'FNB_EWALLET', 'NEDBANK_SENDIMALI', 'CAPITEC_CASHSEND', 'STANDARD_BANK_INSTANT_MONEY']).default('EFT'),
+    bankCode: z.string().regex(/^[A-Za-z0-9_-]{2,40}$/).optional(),
+    accountNumber: z.string().regex(/^\d{6,20}$/).optional(),
+    mobile: z.string().regex(/^(\+27|0)[6-8]\d{8}$/).optional(),
+    accountType: z.enum(["CURRENT", "SAVINGS", "TRANSMISSION"]).optional(),
     password: z.string().min(1).max(128),
+  }).superRefine((v, ctx) => {
+    const bankTransfer = v.channel === 'EFT' || v.channel === 'PAYSHAP';
+    if (bankTransfer && !v.bankCode) ctx.addIssue({ code: 'custom', path: ['bankCode'], message: 'Select a bank.' });
+    if (v.channel === 'EFT' && (!v.accountNumber || !v.accountType)) ctx.addIssue({ code: 'custom', path: ['accountNumber'], message: 'Enter your account number and type.' });
+    if (v.channel !== 'EFT' && !v.mobile) ctx.addIssue({ code: 'custom', path: ['mobile'], message: 'Enter a South African mobile number.' });
   })
   .strict();
 export const withdrawInput = z
@@ -46,6 +53,13 @@ export const withdrawInput = z
     password: z.string().min(1).max(128),
   })
   .strict();
+export const manualWithdrawalDecision = z.object({
+  outcome: z.enum(['PAID', 'FAILED']),
+  bankReference: z.string().trim().min(4).max(100).optional(),
+  note: z.string().trim().min(3).max(500),
+}).strict().superRefine((v, ctx) => {
+  if (v.outcome === 'PAID' && !v.bankReference) ctx.addIssue({ code: 'custom', path: ['bankReference'], message: 'Enter the confirmed bank or payment reference.' });
+});
 export const updateReview = z
   .object({ message: z.string().trim().min(3).max(500) })
   .strict();

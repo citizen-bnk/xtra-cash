@@ -9,8 +9,9 @@ CREATE TABLE IF NOT EXISTS lender_support_sessions (
   revoked_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS lender_support_sessions_expiry_idx ON lender_support_sessions(expires_at);
-
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS vault_document_reviews (
   id text PRIMARY KEY,
   application_id text NOT NULL REFERENCES personal_loan_applications(id) ON DELETE CASCADE,
@@ -21,8 +22,9 @@ CREATE TABLE IF NOT EXISTS vault_document_reviews (
   reviewer_user_id text NOT NULL REFERENCES users(id),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS vault_document_review_app_doc_created ON vault_document_reviews(application_id, document_id, created_at);
-
+--> statement-breakpoint
 -- Repair legacy applicant profiles where loan data was saved only on the application.
 -- The newest application is the source for previously missing self-declared finances.
 WITH latest_applications AS (

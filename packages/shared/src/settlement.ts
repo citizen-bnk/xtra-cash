@@ -69,6 +69,7 @@ export interface WalletState {
     last4: string;
     status: string;
     verifiedAt: string | null;
+    channel?: string;
   }[];
   movements: MoneyMovement[];
 }

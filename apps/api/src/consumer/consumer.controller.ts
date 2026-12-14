@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { CurrentUser, type AuthUser } from '../common/auth';
 import { InjectDb } from '../common/db.module';
 import { Db } from '../db/client';
-import { affiliateProfiles, commissions, lenderOrgs, users } from '../db/schema';
+import { affiliateProfiles, commissions, customerProfilePhotos, lenderOrgs, users } from '../db/schema';
 import { sanitizeUser } from '../common/pagination';
 import { KycService } from './kyc.service';
 import { CreditService } from './credit.service';
@@ -49,6 +49,15 @@ export class ConsumerController {
     return new StreamableFile(result.rows[0].jpeg, { type: 'image/jpeg' });
   }
 
+  @Get('profile-photo/status')
+  async profilePhotoStatus(@CurrentUser() actor: AuthUser) {
+    const [photo] = await this.db.select({
+      source: customerProfilePhotos.source,
+      verificationStatus: customerProfilePhotos.verificationStatus,
+    }).from(customerProfilePhotos).where(eq(customerProfilePhotos.userId, actor.id)).limit(1);
+    return photo ?? null;
+  }
+
   @Post('profile-photo')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 512 * 1024 } }))
   async saveProfilePhoto(@CurrentUser() actor: AuthUser, @UploadedFile() file?: Express.Multer.File) {
@@ -56,8 +65,8 @@ export class ConsumerController {
     if (!file || file.mimetype !== 'image/jpeg' || file.buffer.subarray(0, 3).toString('hex') !== 'ffd8ff') {
       throw new BadRequestException('Choose a valid JPEG profile photo.');
     }
-    await this.db.execute(sql`INSERT INTO customer_profile_photos(user_id,jpeg) VALUES(${actor.id},${file.buffer})
-      ON CONFLICT (user_id) DO UPDATE SET jpeg=excluded.jpeg`);
+    await this.db.insert(customerProfilePhotos).values({ userId: actor.id, jpeg: file.buffer, source: 'USER_UPLOAD', verificationStatus: 'UNVERIFIED', sourceDocumentId: null })
+      .onConflictDoUpdate({ target: customerProfilePhotos.userId, set: { jpeg: file.buffer, source: 'USER_UPLOAD', verificationStatus: 'UNVERIFIED', sourceDocumentId: null } });
     return { saved: true };
   }
 

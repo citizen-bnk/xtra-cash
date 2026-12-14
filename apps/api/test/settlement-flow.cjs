@@ -5,11 +5,12 @@ const assert = require("node:assert/strict"),
   { createHmac } = require("node:crypto");
 const { PGlite } = require("@electric-sql/pglite"),
   { drizzle } = require("drizzle-orm/pglite"),
-  { migrate } = require("drizzle-orm/pglite/migrator"),
+  { readMigrationFiles } = require("drizzle-orm/migrator"),
   { eq, sql } = require("drizzle-orm");
 const { Test } = require("@nestjs/testing"),
   { ThrottlerStorage } = require("@nestjs/throttler"),
   request = require("supertest");
+const { hash } = require("bcryptjs");
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "isolated-settlement-test-secret-32";
 process.env.IDENTITY_ENCRYPTION_KEY = "isolated-dedicated-encryption-key-32";
@@ -29,11 +30,20 @@ const { AppModule } = require("../dist/app.module"),
 const { makeSaId } = require("@xtra/shared");
 const password = "Private-Test-Password-123!";
 let eventSequence = 0;
+const signatureBytes = Buffer.alloc(220);
+Buffer.from("89504e470d0a1a0a", "hex").copy(signatureBytes);
+signatureBytes.writeUInt32BE(1, 16); signatureBytes.writeUInt32BE(1, 20);
+const signature = `data:image/png;base64,${signatureBytes.toString("base64")}`;
 async function main() {
   const pg = new PGlite(),
     db = drizzle(pg, { schema });
-  await migrate(db, { migrationsFolder: path.join(__dirname, "../drizzle") });
+  // PGlite's prepared-query path rejects migrations containing several SQL
+  // statements. Run the exact Drizzle SQL via raw exec, as production Postgres accepts it.
+  for (const migration of readMigrationFiles({ migrationsFolder: path.join(__dirname, "../drizzle") })) {
+    for (const statement of migration.sql) await pg.exec(statement);
+  }
   await db.insert(schema.platformSettings).values({key:'personalLoanRouting',value:{mode:'APPLICANT',automation:'OFF',maxLenders:1,geography:'PRODUCT_AREA',radiusKm:25,version:0}});
+  await db.insert(schema.platformSettings).values({key:'applicantProbationDays',value:0});
   const real = new MoneyConnector(),
     calls = [];
   let providerError = false,
@@ -83,21 +93,13 @@ async function main() {
     bearer = (t) => ({ Authorization: "Bearer " + t });
   try {
     console.log("Settlement: fixtures and disabled banking gates");
-    const register = async (email, phone, type = "CONSUMER") =>
-      (
-        await http()
-          .post("/auth/register")
-          .send({
-            email,
-            phone,
-            password,
-            firstName: "Isolated",
-            lastName: "Applicant",
-            accountType: type,
-            ...(type === "LENDER" ? { lenderName: email } : {}),
-          })
-          .expect(201)
-      ).body;
+    const register = async (email, phone, type = "CONSUMER") => {
+      if (type === "CONSUMER") return (await http().post("/auth/register").send({ email, phone, password, firstName: "Isolated", lastName: "Applicant", accountType: type, consent: true }).expect(201)).body;
+      // Lender onboarding is invite-only in production; create isolated fixtures directly.
+      const [user] = await db.insert(schema.users).values({ email, phone: `+27${phone.slice(1)}`, passwordHash: await hash(password, 10), firstName: "Isolated", lastName: "Lender", roles: ["LENDER"], referralCode: `T${email.slice(0, 7).replace(/[^a-z]/gi, "").toUpperCase()}` }).returning();
+      await db.insert(schema.lenderOrgs).values({ ownerUserId: user.id, name: email, contactEmail: email, contactPhone: `+27${phone.slice(1)}` });
+      return { user, ...(await app.get(AuthService).issueTokens(user)) };
+    };
     const c = await register("consumer@settlement.invalid", "0820000021"),
       other = await register("other@settlement.invalid", "0820000022"),
       l = await register("lender@settlement.invalid", "0820000023", "LENDER"),
@@ -135,6 +137,7 @@ async function main() {
       })
       .where(eq(schema.lenderOrgs.ownerUserId, l.user.id))
       .returning();
+    await db.execute(sql`UPDATE lender_orgs SET fee_commitment_required=false WHERE id=${org.id}`);
     await db
       .update(schema.lenderOrgs)
       .set({ accreditationStatus: "ACCREDITED", ncrNumber: "NCRCP-OTHER" })
@@ -195,15 +198,11 @@ async function main() {
       monthlyExpensesCents: 500000,
       consent: true,
       idempotencyKey: "settlement-app-001",
-      offerId: offer.id,
     };
-    const application = (
-      await http()
-        .post("/personal-loans/applications")
-        .set(bearer(c.accessToken))
-        .send(input)
-        .expect(201)
-    ).body;
+    const applicationResponse = await http().post("/personal-loans/applications").set(bearer(c.accessToken)).send(input);
+    if (applicationResponse.status !== 201) console.error('Application fixture failed:', applicationResponse.status, applicationResponse.body);
+    assert.equal(applicationResponse.status, 201);
+    const application = applicationResponse.body;
     const route = "/personal-loans/applications/" + application.id;
     await http().get(route).set(bearer(other.accessToken)).expect(404);
     await http()
@@ -238,7 +237,7 @@ async function main() {
       .post(route + "/approve")
       .set(bearer(outsider.accessToken))
       .send(approval)
-      .expect(404);
+      .expect(403);
     await http()
       .post(route + "/approve")
       .set(bearer(staff))
@@ -271,23 +270,23 @@ async function main() {
     await http()
       .post(route + "/accept")
       .set(bearer(c.accessToken))
-      .send({ digest: approved.digest, acknowledged: true, password })
+      .send({ digest: approved.digest, acknowledged: true, signature: signature, password })
       .expect(503);
     process.env.PERSONAL_AGREEMENTS_ENABLED = "true";
     await http()
       .post(route + "/accept")
       .set(bearer(c.accessToken))
-      .send({ digest: "0".repeat(64), acknowledged: true, password })
+      .send({ digest: "0".repeat(64), acknowledged: true, signature: signature, password })
       .expect(409);
     await http()
       .post(route + "/accept")
       .set(bearer(c.accessToken))
-      .send({ digest: approved.digest, acknowledged: true, password: "wrong" })
+      .send({ digest: approved.digest, acknowledged: true, signature: signature, password: "wrong" })
       .expect(401);
     await http()
       .post(route + "/accept")
       .set(bearer(c.accessToken))
-      .send({ digest: approved.digest, acknowledged: true, password })
+      .send({ digest: approved.digest, acknowledged: true, signature: signature, password })
       .expect(201);
     await http()
       .post(route + "/fund")
@@ -526,7 +525,7 @@ async function main() {
     const secondApplication = (await http().post('/personal-loans/applications').set(bearer(c.accessToken)).send({...input,amountCents:50000,idempotencyKey:'settlement-funding-failure'}).expect(201)).body;
     const failureRoute='/personal-loans/applications/'+secondApplication.id;
     const secondOffer=(await http().post(failureRoute+'/approve').set(bearer(staff)).send(approval).expect(201)).body;
-    await http().post(failureRoute+'/accept').set(bearer(c.accessToken)).send({digest:secondOffer.digest,acknowledged:true,password}).expect(201);
+    await http().post(failureRoute+'/accept').set(bearer(c.accessToken)).send({digest:secondOffer.digest,acknowledged:true,signature:signature,password}).expect(201);
     const secondFunding=(await http().post(failureRoute+'/fund').set(bearer(staff2)).send({}).expect(201)).body;
     const fundingFailure=event(secondFunding,'FAILED');await hook(fundingFailure);await hook(fundingFailure);
     assert.equal((await http().get(failureRoute).set(bearer(c.accessToken)).expect(200)).body.application.status,'FUNDING_FAILED');
@@ -552,6 +551,26 @@ async function main() {
       .get("/money/operations")
       .set(bearer(c.accessToken))
       .expect(403);
+    // A manual South African payout channel remains usable when banking automation is off.
+    process.env.MONEY_PROGRAMME_ENABLED = "false";
+    const manualDestination = (await http().post("/wallet/beneficiaries")
+      .set(bearer(c.accessToken)).send({ channel: "PAYSHAP", bankCode: "FNB", mobile: "0820000021", password }).expect(201)).body;
+    assert.equal(manualDestination.status, "PENDING");
+    const manualRequest = (await http().post("/wallet/withdrawals").set(bearer(c.accessToken))
+      .send({ beneficiaryId: manualDestination.id, amountCents: 10000, clientKey: "manual-withdrawal-test-001", password }).expect(201)).body;
+    assert.equal(manualRequest.status, "MANUAL_REVIEW");
+    wallet = (await http().get("/wallet").set(bearer(c.accessToken)).expect(200)).body;
+    assert.equal(wallet.availableCents, 90000); assert.equal(wallet.heldCents, 10000);
+    const pendingManual = (await http().get("/money/operations").set(bearer(staff2)).expect(200)).body.manualWithdrawals;
+    assert.ok(pendingManual.some(x => x.id === manualRequest.id));
+    const manualDetails = (await http().get(`/money/operations/${manualRequest.id}/destination`).set(bearer(staff2)).expect(200)).body;
+    assert.equal(manualDetails.channel, "PAYSHAP"); assert.equal(manualDetails.mobile, "0820000021");
+    await http().post(`/money/operations/${manualRequest.id}/manual-withdrawal`).set(bearer(staff2))
+      .send({ outcome: "PAID", bankReference: "TEST-PAYSHAP-0001", note: "Manually sent and matched to the payout instruction." }).expect(201);
+    wallet = (await http().get("/wallet").set(bearer(c.accessToken)).expect(200)).body;
+    assert.equal(wallet.availableCents, 90000); assert.equal(wallet.heldCents, 0);
+    const manualReconciliation = (await http().get('/money/reconciliation').set(bearer(staff2)).expect(200)).body;
+    assert.equal(manualReconciliation.trialBalanceCents, 0); assert.deepEqual(manualReconciliation.walletMismatches, []); assert.deepEqual(manualReconciliation.reservationMismatches, []);
     assert.equal((await db.select().from(schema.loans)).length, 1);
     console.log(
       "PASS: settlement approval, immutable agreement, disabled gates, two-person funding, signed callbacks, one loan/credit, beneficiary ownership, holds, idempotency, unknown outcome, payout return/failure, access controls and balanced ledger.",

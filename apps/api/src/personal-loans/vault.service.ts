@@ -1,22 +1,30 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { and, desc, eq, gte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lt, or } from 'drizzle-orm';
 import { InjectDb } from '../common/db.module';
 import { Db } from '../db/client';
-import { applicationVaultDocuments, lenderOrgs, personalLoanApplications, personalVerifications, users, vaultDocumentReviews } from '../db/schema';
+import { activityNotifications, applicationVaultDocuments, customerProfilePhotos, lenderOrgs, personalLoanApplications, personalVerifications, users, vaultDocumentReviews } from '../db/schema';
 import { SettingsService } from '../common/settings.service';
 import { AuditService } from '../common/audit.service';
 import type { AuthUser } from '../common/auth';
-import { encryptIdentity } from '../auth/identity-crypto';
+import { decryptIdentity, encryptIdentity } from '../auth/identity-crypto';
 import { FILE_STORAGE } from '../integrations/integrations.module';
 import type { FileStorage } from '../integrations/storage';
 import { Inject } from '@nestjs/common';
-import { applicantVaults, vaultApplicationValidations, vaultDocuments, vaultLocationSamples, vaultProcessingJobs, type VaultDocumentType, type VaultPillar } from './vault.schema';
+import { applicantVaults, vaultApplicationValidations, vaultDocuments, vaultFacts, vaultLocationSamples, vaultProcessingJobs, vaultUploadParts, vaultUploadSessions, type VaultDocumentType, type VaultPillar } from './vault.schema';
 import type { CompleteVaultValidationDto, StartVaultValidationDto, VaultLocationDto } from './vault.dto';
 import { applicationLenderAccess } from './lender-ai.schema';
+import { analyzeVaultDocument } from './vault-document-analysis';
+import { cloudVisionCredential } from './google-cloud-auth';
 
 const DAY = 86_400_000;
 const ACCEPTED_MIME = ['application/pdf', 'image/jpeg', 'image/png'];
+function decodeExtraction(value: Record<string, unknown> | null | undefined) {
+  if (!value) return null;
+  if (value.encrypted !== true || typeof value.ciphertext !== 'string') return value;
+  try { return JSON.parse(decryptIdentity(value.ciphertext)) as Record<string, unknown>; }
+  catch { return null; }
+}
 
 @Injectable()
 export class VaultService {
@@ -74,7 +82,7 @@ export class VaultService {
       this.db.select({ document: vaultDocuments }).from(applicationVaultDocuments).innerJoin(vaultDocuments, eq(vaultDocuments.id, applicationVaultDocuments.documentId)).where(eq(applicationVaultDocuments.applicationId, applicationId)).orderBy(desc(vaultDocuments.createdAt)).then(rows => rows.map(r => r.document)),
       this.db.select().from(vaultDocumentReviews).where(eq(vaultDocumentReviews.applicationId, applicationId)).orderBy(desc(vaultDocumentReviews.createdAt)),
     ]);
-    const evidence = docs.map(d => ({ id: d.id, type: d.type, name: d.originalName, status: d.status, processingNote: d.processingNote, createdAt: d.createdAt }));
+    const evidence = docs.map(d => ({ id: d.id, type: d.type, name: d.originalName, status: d.status, processingNote: d.processingNote, extracted: decodeExtraction(d.extracted), createdAt: d.createdAt }));
     return { application: { id: app.id, status: app.status, amountCents: app.amountCents, termMonths: app.termMonths }, pillars: status.pillars,
       documents: evidence.map(d => ({ ...d, reviews: reviews.filter(r => r.documentId === d.id) })) };
   }
@@ -135,7 +143,7 @@ export class VaultService {
     const linked = await this.db.select({ document: vaultDocuments }).from(applicationVaultDocuments)
       .innerJoin(vaultDocuments, eq(vaultDocuments.id, applicationVaultDocuments.documentId))
       .where(eq(applicationVaultDocuments.applicationId, applicationId));
-    return linked.map(({ document }) => ({ id: document.id, type: document.type, originalName: document.originalName, status: document.status, processingNote: document.processingNote, createdAt: document.createdAt }));
+    return linked.map(({ document }) => ({ id: document.id, type: document.type, originalName: document.originalName, status: document.status, processingNote: document.processingNote, extracted: decodeExtraction(document.extracted), createdAt: document.createdAt }));
   }
 
   async applicationDocumentFile(actor: AuthUser, applicationId: string, documentId: string) {
@@ -189,6 +197,86 @@ export class VaultService {
     return user;
   }
 
+  async processPendingDocuments(limit = 4) {
+    const credential = await cloudVisionCredential();
+    if (!credential) return { processed: 0, configured: false, waiting: true };
+    let processed = 0;
+    for (let index = 0; index < Math.max(1, Math.min(10, limit)); index++) {
+      const claimed = await this.db.transaction(async tx => {
+        const [job] = await tx.select().from(vaultProcessingJobs)
+          .where(and(
+            or(
+              and(inArray(vaultProcessingJobs.status, ['AWAITING_PROVIDER', 'FAILED']), lt(vaultProcessingJobs.attempts, 3)),
+              and(eq(vaultProcessingJobs.status, 'PROCESSING'), lt(vaultProcessingJobs.startedAt, new Date(Date.now() - 5 * 60_000)), lt(vaultProcessingJobs.attempts, 3)),
+            ),
+          ))
+          .orderBy(asc(vaultProcessingJobs.createdAt)).limit(1).for('update', { skipLocked: true });
+        if (!job) return null;
+        const [document] = await tx.select().from(vaultDocuments).where(eq(vaultDocuments.id, job.documentId)).limit(1);
+        if (!document) {
+          await tx.update(vaultProcessingJobs).set({ status: 'FAILED', attempts: job.attempts + 1, errorCode: 'DOCUMENT_MISSING', completedAt: new Date() }).where(eq(vaultProcessingJobs.id, job.id));
+          return null;
+        }
+        await tx.update(vaultProcessingJobs).set({ status: 'PROCESSING', attempts: job.attempts + 1, startedAt: new Date(), errorCode: null }).where(eq(vaultProcessingJobs.id, job.id));
+        return { job, document };
+      });
+      if (!claimed) break;
+      try {
+        const file = await this.storage.get(claimed.document.storageKey);
+        const mime = file.subarray(0, 5).toString() === '%PDF-' ? 'application/pdf' : file.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png' : 'image/jpeg';
+        const result = await analyzeVaultDocument(credential, claimed.document.type, mime, file);
+        await this.db.transaction(async tx => {
+          if (result.portraitJpeg) {
+            const [saved] = await tx.insert(customerProfilePhotos).values({
+              userId: claimed.document.userId, jpeg: result.portraitJpeg,
+              source: 'ID_DOCUMENT', verificationStatus: 'UNVERIFIED', sourceDocumentId: claimed.document.id,
+            }).onConflictDoNothing().returning({ userId: customerProfilePhotos.userId });
+            result.extraction.portrait!.saved = !!saved;
+          }
+          await tx.update(vaultDocuments).set({
+            status: 'EXTRACTED', extracted: { encrypted: true, ciphertext: encryptIdentity(JSON.stringify(result.extraction)) },
+            processingNote: 'Extraction complete. Review the details in your secure vault; they are not verified.', processedAt: new Date(),
+          }).where(eq(vaultDocuments.id, claimed.document.id));
+          await tx.update(vaultProcessingJobs).set({ status: 'COMPLETED', completedAt: new Date(), errorCode: null }).where(eq(vaultProcessingJobs.id, claimed.job.id));
+          for (const [key, value] of Object.entries(result.extraction.fields)) {
+            if (value === null || value === '') continue;
+            const pillar: VaultPillar = claimed.document.type === 'BANK_STATEMENT' ? 'RISK' : claimed.document.type === 'PROOF_OF_INCOME' ? 'INCOME' : 'ID';
+            await tx.insert(vaultFacts).values({ userId: claimed.document.userId, pillar, key, value: { encrypted: true, ciphertext: encryptIdentity(JSON.stringify(value)) }, confidenceBps: result.extraction.confidenceBps, verified: 0, sourceDocumentId: claimed.document.id });
+          }
+          await tx.insert(activityNotifications).values({
+            userId: claimed.document.userId, eventKey: 'vault-document-processed:' + claimed.document.id,
+            title: 'Document summary ready', body: 'We finished reading your file. Sign in to review the extracted details and correct anything that does not match.', path: '/app/data-vault', cta: 'Review details', owner: 'Applicant',
+          }).onConflictDoNothing();
+          await this.audit.log(null, 'vault.document_extraction_completed', 'vault_document', claimed.document.id, {
+            type: claimed.document.type, confidenceBps: result.extraction.confidenceBps,
+            reviewRequired: true, portraitDetected: result.extraction.portrait?.detected ?? false,
+          }, tx);
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'ANALYSIS_FAILED';
+        const safeCode = /^VISION_HTTP_\d{3}$/.test(message) ? message : ['DOCUMENT_TEXT_NOT_FOUND', 'PDF_PAGE_LIMIT'].includes(message) ? message : 'ANALYSIS_FAILED';
+        const processingNote = message === 'PDF_PAGE_LIMIT'
+          ? 'This PDF is longer than 15 pages. Split the statement into shorter PDFs and upload the parts.'
+          : 'We could not read this file automatically. It is safely stored. Check that the image is clear or that the PDF is readable, then upload a clearer copy if needed.';
+        const notificationBody = message === 'PDF_PAGE_LIMIT'
+          ? 'Your PDF is safely stored, but it is longer than we can scan at once. Split it into shorter files and upload the parts.'
+          : 'Your file is safely stored, but we could not read it. Open your vault to review the next step.';
+        await this.db.transaction(async tx => {
+          await tx.update(vaultProcessingJobs).set({ status: 'FAILED', completedAt: new Date(), errorCode: safeCode }).where(eq(vaultProcessingJobs.id, claimed.job.id));
+          await tx.update(vaultDocuments).set({ status: 'REVIEW_REQUIRED', processingNote, processedAt: new Date() }).where(eq(vaultDocuments.id, claimed.document.id));
+          await tx.insert(activityNotifications).values({
+            userId: claimed.document.userId, eventKey: 'vault-document-attention:' + claimed.document.id,
+            title: message === 'PDF_PAGE_LIMIT' ? 'Split this statement into shorter files' : 'Document needs a clearer copy', body: notificationBody,
+            path: '/app/data-vault', cta: 'Review document', owner: 'Applicant',
+          }).onConflictDoNothing();
+          await this.audit.log(null, 'vault.document_extraction_needs_review', 'vault_document', claimed.document.id, { type: claimed.document.type, errorCode: safeCode }, tx);
+        });
+      }
+      processed++;
+    }
+    return { processed, configured: true, waiting: false };
+  }
+
   private async syncLegacyVerificationDocuments(userId: string) {
     const verification = await this.db.query.personalVerifications.findFirst({ where: eq(personalVerifications.userId, userId) });
     if (!verification) return;
@@ -215,10 +303,11 @@ export class VaultService {
     const [vault, verification, documents, settings] = await Promise.all([
       this.db.query.applicantVaults.findFirst({ where: eq(applicantVaults.userId, userId) }),
       this.db.query.personalVerifications.findFirst({ where: eq(personalVerifications.userId, userId) }),
-      this.db.select({ id: vaultDocuments.id, type: vaultDocuments.type, originalName: vaultDocuments.originalName, status: vaultDocuments.status, processingNote: vaultDocuments.processingNote, createdAt: vaultDocuments.createdAt, observedFrom: vaultDocuments.observedFrom, observedTo: vaultDocuments.observedTo }).from(vaultDocuments).where(eq(vaultDocuments.userId, userId)).orderBy(desc(vaultDocuments.createdAt)),
+      this.db.select({ id: vaultDocuments.id, type: vaultDocuments.type, originalName: vaultDocuments.originalName, status: vaultDocuments.status, processingNote: vaultDocuments.processingNote, extracted: vaultDocuments.extracted, createdAt: vaultDocuments.createdAt, observedFrom: vaultDocuments.observedFrom, observedTo: vaultDocuments.observedTo }).from(vaultDocuments).where(eq(vaultDocuments.userId, userId)).orderBy(desc(vaultDocuments.createdAt)),
       this.settings.get(),
     ]);
-    const newest = (type: VaultDocumentType) => documents.find((d) => d.type === type);
+    const decodedDocuments = documents.map(doc => ({ ...doc, extracted: decodeExtraction(doc.extracted) }));
+    const newest = (type: VaultDocumentType) => decodedDocuments.find((d) => d.type === type);
     const identity = verification ? { status: verification.status, updatedAt: verification.createdAt } : newest('ID_DOCUMENT');
     const address = verification ? { status: verification.status, updatedAt: verification.createdAt } : newest('PROOF_OF_ADDRESS');
     const bank = newest('BANK_STATEMENT');
@@ -235,8 +324,8 @@ export class VaultService {
     const fastTrackReady = required.every((item) => item.supplied);
     const eligible = probationComplete || fastTrackReady;
     const idVerified = verification?.status === 'VERIFIED';
-    const statementProcessed = bank?.status === 'PROCESSED';
-    const incomeProcessed = income?.status === 'PROCESSED';
+    const statementProcessed = bank?.status === 'PROCESSED' || bank?.status === 'EXTRACTED';
+    const incomeProcessed = income?.status === 'PROCESSED' || income?.status === 'EXTRACTED';
     return {
       eligible,
       eligibilityBasis: probationComplete ? 'PROBATION_COMPLETE' : fastTrackReady ? 'FAST_TRACK_EVIDENCE' : 'PROBATION',
@@ -249,7 +338,7 @@ export class VaultService {
         fraud: { status: vault?.fraudStatus ?? 'MONITORING', score: vault?.fraudScore ?? null, homeBase: vault?.homeBaseModel ?? { sampleCount: 0, confidenceBps: 0, addressConsistent: null } },
       },
       locationMonitoring: { enabled: !!vault?.locationConsentAt && !vault.locationConsentRevokedAt, consentAt: vault?.locationConsentAt ?? null },
-      documents,
+      documents: decodedDocuments,
     };
   }
 
@@ -322,6 +411,44 @@ export class VaultService {
       await this.audit.log(actor, 'vault.document_received', 'vault_document', document.id, { type, sizeBytes: file.size }, tx);
     });
     return this.status(actor.id);
+  }
+
+  async startUpload(actor: AuthUser, input: { type: VaultDocumentType; originalName: string; mimeType: string; totalBytes: number; applicationId?: string; consent?: string; observedFrom?: string; observedTo?: string }) {
+    if (!ACCEPTED_MIME.includes(input.mimeType) || !Number.isInteger(input.totalBytes) || input.totalBytes < 1 || input.totalBytes > 10_000_000) throw new BadRequestException('Use a PDF, JPG or PNG under 10 MB.');
+    if (input.applicationId && input.consent !== 'true') throw new BadRequestException('Confirm consent to attach this document to the application.');
+    if (input.applicationId) await this.editableApplication(actor, input.applicationId);
+    const partCount = Math.ceil(input.totalBytes / 800_000);
+    if (partCount > 13) throw new BadRequestException('This file is too large to upload securely.');
+    const observedFrom = input.observedFrom ? new Date(input.observedFrom) : null;
+    const observedTo = input.observedTo ? new Date(input.observedTo) : null;
+    if ((observedFrom && Number.isNaN(observedFrom.getTime())) || (observedTo && Number.isNaN(observedTo.getTime()))) throw new BadRequestException('Check the optional statement dates.');
+    const [session] = await this.db.insert(vaultUploadSessions).values({ userId: actor.id, applicationId: input.applicationId ?? null, type: input.type, originalName: input.originalName.trim().slice(0, 200) || 'evidence', mimeType: input.mimeType, totalBytes: input.totalBytes, partCount, consent: input.consent === 'true' ? 1 : 0, observedFrom, observedTo, expiresAt: new Date(Date.now() + 60 * 60_000) }).returning({ id: vaultUploadSessions.id, partCount: vaultUploadSessions.partCount, expiresAt: vaultUploadSessions.expiresAt });
+    await this.audit.log(actor, 'vault.upload_started', 'vault_upload', session.id, { type: input.type, sizeBytes: input.totalBytes, partCount });
+    return session;
+  }
+
+  async uploadPart(actor: AuthUser, id: string, partNumber: number, file: Express.Multer.File) {
+    const session = await this.db.query.vaultUploadSessions.findFirst({ where: and(eq(vaultUploadSessions.id, id), eq(vaultUploadSessions.userId, actor.id)) });
+    if (!session || session.expiresAt <= new Date()) throw new NotFoundException('This upload has expired. Start again.');
+    if (!Number.isInteger(partNumber) || partNumber < 0 || partNumber >= session.partCount || !file?.buffer || file.size < 1 || file.size > 900_000) throw new BadRequestException('Upload part is missing or outside the allowed size.');
+    const contentHash = createHash('sha256').update(file.buffer).digest('hex');
+    await this.db.insert(vaultUploadParts).values({ sessionId: id, partNumber, content: file.buffer, sizeBytes: file.size, contentHash }).onConflictDoUpdate({ target: [vaultUploadParts.sessionId, vaultUploadParts.partNumber], set: { content: file.buffer, sizeBytes: file.size, contentHash, createdAt: new Date() } });
+    return { uploaded: true, partNumber, partCount: session.partCount };
+  }
+
+  async completeUpload(actor: AuthUser, id: string) {
+    const session = await this.db.query.vaultUploadSessions.findFirst({ where: and(eq(vaultUploadSessions.id, id), eq(vaultUploadSessions.userId, actor.id)) });
+    if (!session || session.expiresAt <= new Date()) throw new NotFoundException('This upload has expired. Start again.');
+    const parts = await this.db.select().from(vaultUploadParts).where(eq(vaultUploadParts.sessionId, id)).orderBy(asc(vaultUploadParts.partNumber));
+    if (parts.length !== session.partCount || parts.some((part, index) => part.partNumber !== index) || parts.reduce((sum, part) => sum + part.sizeBytes, 0) !== session.totalBytes) throw new BadRequestException('Some file parts did not arrive. Retry the upload.');
+    const buffer = Buffer.concat(parts.map(part => Buffer.from(part.content)));
+    if (buffer.length !== session.totalBytes) throw new BadRequestException('The uploaded file could not be reconstructed. Retry.');
+    const file = { originalname: session.originalName, mimetype: session.mimeType, size: buffer.length, buffer } as Express.Multer.File;
+    const status = session.applicationId
+      ? await this.uploadForApplication(actor, session.applicationId, session.type, session.consent === 1 ? 'true' : 'false', file)
+      : await this.upload(actor, session.type, file, session.observedFrom?.toISOString(), session.observedTo?.toISOString());
+    await this.db.delete(vaultUploadSessions).where(and(eq(vaultUploadSessions.id, id), eq(vaultUploadSessions.userId, actor.id)));
+    return status;
   }
 
   async setLocationConsent(actor: AuthUser, enabled: boolean) {
