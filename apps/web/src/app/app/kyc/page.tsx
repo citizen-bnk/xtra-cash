@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { EMPLOYMENT_LABELS, EmploymentStatus, formatZAR, parseSaId, PROVINCES } from '@xtra/shared';
+import { SaIdDetails } from '@/components/SaIdDetails';
 import { Alert, Button, Card, Field, Input, Loading, MoneyInput, PageHeader, Select, StatusBadge, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 export default function KycPage() {
@@ -54,6 +55,7 @@ export default function KycPage() {
           <Field label="South African ID number" error={id && !id.valid ? id.reason : undefined} hint={profile.data?.identityNumber ? 'Reused from your account; identity changes need support.' : '13 digits'}>
             {profile.data?.identityNumber && id?.valid ? <p className="rounded-xl bg-surface p-3 text-sm">Document ending {idNumber.slice(-4)}</p> : <Input inputMode="numeric" maxLength={13} value={idNumber} onChange={(e) => setIdNumber(e.target.value.replace(/\D/g, ''))} disabled={k?.status === 'VERIFIED'} required />}
           </Field>
+          <SaIdDetails value={idNumber} />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Province">
               <Select value={province} onChange={(e) => setProvince(e.target.value)}>
@@ -104,3 +106,4 @@ export default function KycPage() {
     </div>
   );
 }
+

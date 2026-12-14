@@ -51,6 +51,7 @@ export class OfferAssistantService {
       const { generateText, Output, gateway } = await loadAiSdk();
       stage = 'generate-draft';
       const schema = assistantSchema(caps);
+      const fallbackModels = (process.env.OFFER_ASSISTANT_FALLBACK_MODELS || 'openai/gpt-4.1-mini,google/gemini-3.8-flash').split(',').map(value => value.trim()).filter(value => value && value !== model).slice(0, 3);
       const template = { message: 'Explain the proposal and trade-offs.', advertisingArea: null, draft: {
         productType: 'PERSONAL', name: 'Example offer', description: 'Example description',
         monthlyInterestRateBps: Math.min(200, caps.maxRateBps), termMonths: 3, initiationFeeCents: 0,
@@ -60,6 +61,7 @@ export class OfferAssistantService {
       } };
       result = await generateText({
         model: gateway(model),
+        providerOptions: { gateway: { models: fallbackModels } },
         output: Output.object({ schema }),
         instructions: `You are XTRA-CASH's offer planning assistant for a South African microlender.
 Return ONLY a JSON object matching this schema, with every required field and no Markdown fences: ${JSON.stringify(z.toJSONSchema(schema))}.
@@ -107,3 +109,4 @@ Use employmentStatuses=[] and provinces=[] unless the lender explicitly requests
     return { id: generation.id, model, message, draft, example, advertisingArea: output.advertisingArea, ...reach };
   }
 }
+
