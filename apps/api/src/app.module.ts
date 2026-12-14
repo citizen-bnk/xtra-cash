@@ -23,6 +23,7 @@ import { RestaurantModule } from './restaurant/restaurant.module';
 
 import { LaunchControlsController, LaunchFeatureGuard } from './common/launch-controls';
 import { ChatIntegrationModule } from './chat-integration/chat-integration.module';
+import { AnalyticsController } from './common/analytics.controller';
 
 @Module({
   imports: [
@@ -43,7 +44,7 @@ import { ChatIntegrationModule } from './chat-integration/chat-integration.modul
     RestaurantModule,
     ChatIntegrationModule,
   ],
-  controllers: [HealthController, JobsController, LaunchControlsController],
+  controllers: [HealthController, JobsController, LaunchControlsController, AnalyticsController],
   providers: [
     { provide: APP_INTERCEPTOR, useClass: ActivityInterceptor },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
@@ -53,3 +54,4 @@ import { ChatIntegrationModule } from './chat-integration/chat-integration.modul
   ],
 })
 export class AppModule {}
+

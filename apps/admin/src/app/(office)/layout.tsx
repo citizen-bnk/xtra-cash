@@ -23,7 +23,7 @@ import {
   Zap,
   MessagesSquare,
 } from 'lucide-react';
-import { AppShell, Loading, useApi, useAuth, type NavItem } from '@xtra/ui';
+import { AppShell, Loading, UsageTracker, useApi, useAuth, type NavItem } from '@xtra/ui';
 
 export default function OfficeLayout({ children }: { children: React.ReactNode }) {
   const { me, loading, logout } = useAuth();
@@ -59,6 +59,7 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
     { href: '/guarantees', group: 'Lending', label: 'Guarantee requests', icon: FileStack, feature: 'guarantees' },
     { href: '/billing', group: 'Money & payments', label: 'Billing prices', icon: ScrollText },
     { href: '/reports', group: 'Money & payments', label: 'Revenue & ledger', icon: ScrollText },
+    { href: '/analytics', group: 'Platform', label: 'Platform usability', icon: Activity },
     { href: '/transactions', group: 'Money & payments', label: 'Card transactions', icon: Activity, feature: 'accountActivity' },
     { href: '/billers', group: 'Money & payments', label: 'Biller network', icon: FileStack, feature: 'billPayments' },
     { href: '/payroll', group: 'Partners & payroll', label: 'Payroll integrations', icon: Landmark, feature: 'payday' },
@@ -94,7 +95,9 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
         router.replace('/login');
       }}
     >
+      <UsageTracker area={me!.roles.includes('SUPER_ADMIN') ? 'SUPER_ADMIN' : 'ADMIN'} screen={`${me!.roles.includes('SUPER_ADMIN') ? 'super_admin' : 'admin'}.${pathname.split('/').filter(Boolean)[0] ?? 'dashboard'}`} />
       <div className="xc-admin-content">{children}</div>
     </AppShell>
   );
 }
+

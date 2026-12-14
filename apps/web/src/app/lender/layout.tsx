@@ -1,5 +1,5 @@
 'use client';
-import { BadgeCheck, Banknote, FileStack, LayoutDashboard, Tags } from 'lucide-react';
+import { Activity, BadgeCheck, Banknote, FileStack, LayoutDashboard, Tags } from 'lucide-react';
 import { RequireRole } from '@/lib/guard';
 import { PortalShell } from '@/components/PortalShell';
 import type { NavItem } from '@xtra/ui';
@@ -13,6 +13,7 @@ const NAV: NavItem[] = [
   { href: '/lender/campaigns', label: 'Nearby campaigns', short: 'Campaigns', icon: Tags, feature: 'nearbyStores' },
   { href: '/lender/loans', label: 'Loan book', short: 'Loans', icon: FileStack, feature: 'personalLoans' },
   { href: '/lender/applications', label: 'Loan applications', short: 'Applications', icon: FileStack, feature: 'personalLoans' },
+  { href: '/lender/usage', label: 'Performance insights', icon: Activity, feature: 'personalLoans' },
   { href: '/lender/ai', label: 'XTRA-Lender-AI', short: 'Lender AI', icon: Tags, feature: 'personalLoans' },
 ];
 
@@ -31,3 +32,4 @@ export default function LenderLayout({ children }: { children: React.ReactNode }
     </RequireRole>
   );
 }
+
