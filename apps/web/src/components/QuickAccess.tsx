@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Alert, Button, Field, Input, PasswordResetLink, useAuth } from '@xtra/ui';
 import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, IdCard, LockKeyhole, Mail, Phone, UserRound } from 'lucide-react';
 import { GoogleAccess } from './GoogleAccess';
+import { SaIdDetails } from './SaIdDetails';
 import { ADMIN_URL, homeFor } from '@/lib/config';
 
 export function safeNext(value: string | null, fallback = '/app') {
@@ -66,7 +67,7 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
       <form onSubmit={submit} className="space-y-4">
         {stage === 1 && <>
           <Field label="Full Names"><IconInput icon={UserRound}><Input autoComplete="name" value={fullName} onChange={e => setFullName(e.target.value)} required maxLength={120} placeholder="Full names" /></IconInput></Field>
-          <Field label="South African ID Number" hint="Your ID will prefill the identity check after registration."><IconInput icon={IdCard}><Input inputMode="numeric" autoComplete="off" value={idNumber} onChange={e => setIdNumber(e.target.value.replace(/\D/g, '').slice(0, 13))} required maxLength={13} placeholder="13 digit ID number" /></IconInput></Field>
+          <Field label="South African ID Number" hint="Your ID will prefill the identity check after registration."><IconInput icon={IdCard}><Input inputMode="numeric" autoComplete="off" value={idNumber} onChange={e => setIdNumber(e.target.value.replace(/\D/g, '').slice(0, 13))} required maxLength={13} placeholder="13 digit ID number" /></IconInput></Field><SaIdDetails value={idNumber} />
           <Field label="Email Address (Optional)"><IconInput icon={Mail}><Input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} maxLength={254} placeholder="Email address" /></IconInput></Field>
           <Field label="Mobile Number"><IconInput icon={Phone}><Input type="tel" inputMode="tel" autoComplete="tel" value={mobile} onChange={e => setMobile(e.target.value)} required maxLength={24} placeholder="Mobile number" /></IconInput></Field>
         </>}
@@ -96,3 +97,4 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
 
 function IconInput({ icon: Icon, children }: { icon: typeof UserRound; children: React.ReactNode }) { return <span className="relative block [&>input]:h-12 [&>input]:rounded-xl [&>input]:border-[#d5c9e0] [&>input]:bg-white [&>input]:pl-11 [&>input]:pr-10 [&>input]:text-sm [&>input]:placeholder:text-slate-400"><Icon className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-[#6d5c7c]" />{children}</span>; }
 function PasswordRule({ ok, children }: { ok: boolean; children: React.ReactNode }) { return <li className="flex items-center gap-1.5"><Check className={`h-3.5 w-3.5 ${ok ? 'text-emerald-600' : 'text-slate-300'}`} />{children}</li>; }
+

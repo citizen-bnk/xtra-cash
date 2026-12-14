@@ -44,7 +44,7 @@ export function OfferAssistant({ onReview, onManual }: { onReview: (draft: Offer
           <div ref={end} />
         </div>
         {messages.length === 1 && <div className="my-4 flex flex-wrap gap-2">{goals.map(g => <button key={g} disabled={busy} onClick={() => send(g)} className="rounded-full border border-line px-3 py-2 text-xs font-medium hover:border-brand hover:bg-brand-soft">{g}<ArrowUpRight className="ml-1 inline h-3 w-3" /></button>)}</div>}
-        {error && <div className="my-3"><Alert tone="amber">{error}</Alert></div>}
+        {error && <div className="my-3 space-y-2"><Alert tone="amber">The AI co-pilot could not respond. Your message is still here; you can retry or continue with the offer form.</Alert><Button variant="secondary" size="sm" onClick={onManual}><FilePenLine className="h-4 w-4" /> Continue with offer form</Button></div>}
         <form onSubmit={e => { e.preventDefault(); send(); }} className="mt-4 flex items-end gap-2 rounded-2xl border border-line bg-surface p-2 focus-within:ring-2 focus-within:ring-brand/20">
           <textarea aria-label="Message to lending assistant" placeholder="e.g. A 6-month personal loan with lower arrears risk…" value={text} onChange={e => setText(e.target.value)} maxLength={2000} rows={2} className="min-h-12 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
           <Button aria-label="Send message" type="submit" loading={busy} disabled={!text.trim()} className="h-10 w-10 px-0"><ArrowUp className="h-4 w-4" /></Button>
@@ -69,3 +69,4 @@ export function OfferAssistant({ onReview, onManual }: { onReview: (draft: Offer
   </section>;
 }
 function Metric({ label, value }: { label: string; value: React.ReactNode }) { return <div><div className="text-xs text-muted">{label}</div><div className="mt-1 font-semibold">{value}</div></div>; }
+
