@@ -13,7 +13,7 @@ export default function KycPage() {
   const [reason, setReason] = useState('');
   const decide = useAction(async (userId: string, approve: boolean, why?: string) => {
     await client.admin.kycDecision(userId, approve, why);
-    toast(approve ? 'Approved — virtual card issued' : 'Rejected');
+    toast(approve ? 'Identity approved — wallet access is available; card issuing is separate' : 'Rejected');
     setDecision(null);
     setReason('');
     queue.reload();
@@ -48,7 +48,7 @@ export default function KycPage() {
         />
       )}
       <Modal open={!!decision} onClose={() => setDecision(null)} title={decision?.approve ? 'Approve verification?' : 'Reject KYC'}>
-        {decision?.approve ? <Alert tone="blue">Confirm the identity review is complete. Approval may issue the user’s virtual card.</Alert> : <Field label="Reason (shown to the user)"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Explain the discrepancy and what the applicant should do." /></Field>}
+        {decision?.approve ? <Alert tone="blue">Confirm the identity review is complete. This approves the customer profile; a wallet remains available even when card issuing is inactive.</Alert> : <Field label="Reason (shown to the user)"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Explain the discrepancy and what the applicant should do." /></Field>}
         {decide.error && <Alert tone="red">{decide.error}</Alert>}
         <div className="mt-4 flex justify-end gap-2"><Button variant="secondary" onClick={() => setDecision(null)}>Cancel</Button><Button variant={decision?.approve ? 'primary' : 'danger'} disabled={!decision?.approve && reason.trim().length < 3} loading={decide.loading} onClick={() => decision && decide.run(decision.userId, decision.approve, decision.approve ? undefined : reason.trim())}>{decision?.approve ? 'Approve verification' : 'Reject with reason'}</Button></div>
       </Modal>

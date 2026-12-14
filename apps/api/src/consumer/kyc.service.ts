@@ -9,7 +9,6 @@ import type { CreditBureau } from '../integrations/credit-bureau';
 import { CommissionService } from '../affiliate/commission.service';
 import { AuditService } from '../common/audit.service';
 import type { AuthUser } from '../common/auth';
-import { CardsService } from './cards.service';
 import { KycDto } from './consumer.dto';
 import { decryptIdentity } from '../auth/identity-crypto';
 
@@ -19,7 +18,6 @@ export class KycService {
     @InjectDb() private db: Db,
     @Inject(CREDIT_BUREAU) private bureau: CreditBureau,
     private commissions: CommissionService,
-    private cards: CardsService,
     private audit: AuditService,
   ) {}
 
@@ -87,13 +85,12 @@ export class KycService {
     return profile;
   }
 
-  /** Called on automatic or manual verification: first card + affiliate activation commission. */
+  /** KYC approval activates the consumer profile; card issuing is an independent, optional service. */
   async onVerified(userId: string, conn: DbOrTx) {
     const u = await conn.query.users.findFirst({ where: eq(users.id, userId) });
     if (u && !u.roles.includes('CONSUMER')) {
       await conn.update(users).set({ roles: [...u.roles, 'CONSUMER'] }).where(eq(users.id, userId));
     }
-    await this.cards.ensureCard(userId, conn);
     await this.commissions.award(conn, { sourceUserId: userId, type: 'CONSUMER_ACTIVATION', eventId: userId });
   }
 

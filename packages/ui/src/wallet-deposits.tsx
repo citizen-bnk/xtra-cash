@@ -8,13 +8,14 @@ import { useApi, useAuth } from './api';
 import { CelebrationEffects } from './celebration-effects';
 import { Alert, Button, Card, Field, Input, Modal, MoneyInput, StatusBadge } from './components';
 
-type Deposit = { id: string; amount_cents: number; reference: string; status: string; note?: string; first_name?: string; last_name?: string };
-export type WalletTopUpSuccess = { title: string; amountCents: number; reference: string; message: string };
+type Deposit = { id: string; amount_cents: number; reference: string; proof_reference?: string; proof_received?: boolean; proof_count?: number; status: string; note?: string; first_name?: string; last_name?: string };
+export type WalletTopUpSuccess = { title: string; amountCents: number; reference: string; proofReference?: string; proofInbox?: string; message: string };
 type Method = 'EFT' | 'CARD' | 'BANK' | 'DEBIT_CHECK' | 'PAYSHAP';
 type WalletDetails = {
   bankDetails: string | null;
   depositReference: string;
   referenceSource: string;
+  proofInbox?: string;
   deposits: Deposit[];
 };
 type BankOption = { code: string; name: string };
@@ -46,6 +47,8 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
   const [success, setSuccess] = useState(false);
   const [successAmount, setSuccessAmount] = useState(0);
   const [successReference, setSuccessReference] = useState('');
+  const [successProofReference, setSuccessProofReference] = useState('');
+  const [successInbox, setSuccessInbox] = useState('pop@xtra-cash.com');
   const [successTitle, setSuccessTitle] = useState('Request ready');
   const [successMessage, setSuccessMessage] = useState('');
   const [bankModal, setBankModal] = useState(false);
@@ -95,9 +98,12 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
       const created = await client.request<Deposit>('POST', '/me/wallet/deposits', { amountCents: dueCents, clientKey: key.current, termsAccepted: true, termsVersion: '1.0-2026-12-11' });
       setSuccessAmount(created.amount_cents);
       setSuccessReference(created.reference);
+      setSuccessProofReference(created.proof_reference || '');
+      setSuccessInbox(data.data?.proofInbox || 'pop@xtra-cash.com');
       setSuccessTitle('EFT request created');
-      setSuccessMessage('Funds stay pending until XTRA-CASH confirms receipt.');
-      if (onCompleteRef.current) onCompleteRef.current({ title: 'EFT request created', amountCents: created.amount_cents, reference: created.reference, message: 'Funds stay pending until XTRA-CASH confirms receipt.' });
+      const proofMessage = 'Funds remain pending until the bank confirms the transfer. This may take up to 24 hours.';
+      setSuccessMessage(proofMessage);
+      if (onCompleteRef.current) onCompleteRef.current({ title: 'EFT request created', amountCents: created.amount_cents, reference: created.reference, proofReference: created.proof_reference, proofInbox: data.data?.proofInbox || 'pop@xtra-cash.com', message: proofMessage });
       else setSuccess(true);
       void data.reload();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not create your deposit request.'); }
@@ -143,13 +149,13 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
           <input type="checkbox" checked={addTenPercent} onChange={event => setAddTenPercent(event.target.checked)} className="h-5 w-5 shrink-0 cursor-pointer accent-brand-purple focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-purple" />
           <span>Add 10% to your request</span>
         </label>
-        {pendingCents > 0 && <PendingSummary pending={pending} amountCents={pendingCents} expanded={pendingExpanded} onToggle={() => setPendingExpanded(value => !value)} />}
+        {pendingCents > 0 && <PendingSummary pending={pending} amountCents={pendingCents} proofInbox={data.data?.proofInbox} expanded={pendingExpanded} onToggle={() => setPendingExpanded(value => !value)} />}
         <Button className="w-full whitespace-nowrap text-[clamp(.75rem,3.2vw,.95rem)]" disabled={dueCents < 100 || totalToPayCents > 10000000} onClick={next}>Continue · {formatWholeZAR(totalToPayCents)}</Button>
       </Card>
     </>}
 
     {step === 2 && <div className="space-y-2.5">
-      {pendingCents > 0 && <PendingSummary pending={pending} amountCents={pendingCents} expanded={pendingExpanded} onToggle={() => setPendingExpanded(value => !value)} />}
+      {pendingCents > 0 && <PendingSummary pending={pending} amountCents={pendingCents} proofInbox={data.data?.proofInbox} expanded={pendingExpanded} onToggle={() => setPendingExpanded(value => !value)} />}
       <div className="grid grid-cols-5 gap-1 rounded-2xl bg-brand-soft/50 p-1">
         {methods.map(({ key: item, label, icon: Icon }) => <button type="button" key={item} aria-pressed={method === item} onClick={() => { setMethod(item); setDetailsExpanded(false); setError(''); }} className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-bold ${method === item ? 'bg-white text-brand-dark shadow-sm' : 'text-muted'}`}><Icon className="h-4 w-4" />{label}</button>)}
       </div>
@@ -204,6 +210,7 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
         <p className="mt-2 text-lg font-black text-ink">Success</p>
       {successAmount > 0 && <p className="mt-1 text-sm font-bold text-brand-purple">{formatWholeZAR(successAmount)}</p>}
         {successReference && <p className="mt-1 text-xs font-semibold text-ink">Reference {successReference}</p>}
+        {successTitle === 'EFT request created' && successReference && <p className="mt-1 break-all text-xs font-semibold text-ink">Proof: {successInbox || 'pop@xtra-cash.com'} · subject {successProofReference}</p>}
         <p className="mt-1 text-xs text-muted">{successMessage}</p>
       </div>
     </Modal>
@@ -222,15 +229,16 @@ export function WalletTopUpCelebration({ success, onClose }: { success: WalletTo
       <p className="mt-2 text-lg font-black text-ink">Success</p>
       {success.amountCents > 0 && <p className="mt-1 text-sm font-bold text-brand-purple">{formatWholeZAR(success.amountCents)}</p>}
       {success.reference && <p className="mt-1 text-xs font-semibold text-ink">Reference {success.reference}</p>}
+      {success.proofReference && <p className="mt-1 break-all text-xs font-semibold text-ink">Email proof to {success.proofInbox || 'pop@xtra-cash.com'} · subject {success.proofReference}</p>}
       <p className="mt-1 text-xs text-muted">{success.message}</p>
     </div>}
   </Modal>;
 }
 
-function PendingSummary({ pending, amountCents, expanded, onToggle }: { pending: Deposit[]; amountCents: number; expanded: boolean; onToggle: () => void }) {
+function PendingSummary({ pending, amountCents, proofInbox, expanded, onToggle }: { pending: Deposit[]; amountCents: number; proofInbox?: string; expanded: boolean; onToggle: () => void }) {
   return <div className="rounded-xl border border-line bg-white px-3 py-2">
     <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex w-full min-w-0 items-center gap-2 text-left text-xs"><Banknote className="h-4 w-4 shrink-0 text-amber-600" /><span className="min-w-0 flex-1 truncate font-semibold">Previous pending</span><strong className="shrink-0 tabular-nums">{formatWholeZAR(amountCents)}</strong><ChevronDown className={`h-4 w-4 shrink-0 text-muted transition-transform ${expanded ? 'rotate-180' : ''}`} /></button>
-    {expanded && <div className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-line pt-2">{pending.map(item => <div key={item.id} className="flex min-w-0 justify-between gap-3 text-[11px] text-muted"><span className="truncate">{item.reference}</span><span className="shrink-0 tabular-nums">{formatWholeZAR(item.amount_cents)}</span></div>)}</div>}
+    {expanded && <div className="mt-2 max-h-36 space-y-2 overflow-y-auto border-t border-line pt-2">{pending.map(item => <div key={item.id} className="space-y-1 text-[11px] text-muted"><div className="flex min-w-0 justify-between gap-3"><span className="truncate">EFT ref · {item.reference}</span><span className="shrink-0 tabular-nums">{formatWholeZAR(item.amount_cents)}</span></div>{item.proof_reference && <p>Proof · {item.proof_received ? 'received' : `email ${proofInbox || 'pop@xtra-cash.com'} · subject ${item.proof_reference}`}</p>}</div>)}</div>}
   </div>;
 }
 
@@ -244,6 +252,7 @@ export function WalletDepositQueue() {
   const [selected, setSelected] = useState('');
   const [bankReference, setBankReference] = useState('');
   const [note, setNote] = useState('');
+  const [proofs, setProofs] = useState<{ id: string; name: string; source: string; created_at: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function decide(action: 'CONFIRM' | 'REJECT') {
@@ -254,13 +263,24 @@ export function WalletDepositQueue() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not update the deposit.'); }
     finally { setBusy(false); }
   }
+  async function openReview(id: string) {
+    setSelected(id); setBankReference(''); setNote(''); setError(''); setProofs([]);
+    try { setProofs(await client.request<{ id: string; name: string; source: string; created_at: string }[]>('GET', `/money/wallet/deposits/${id}/proofs`)); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not load proof files.'); }
+  }
+  async function openProof(depositId: string, proofId: string) {
+    try { const blob = await client.blob(`/money/wallet/deposits/${depositId}/proofs/${proofId}`); const url = URL.createObjectURL(blob); window.open(url, '_blank', 'noopener'); setTimeout(() => URL.revokeObjectURL(url), 60_000); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not open proof file.'); }
+  }
   return <Card className="space-y-3"><h2 className="text-lg font-bold">Wallet deposits</h2>
     {(error || data.error) && <Alert tone="red">{error || data.error}</Alert>}
     {data.data?.length === 0 && <p className="text-sm text-muted">No deposits to review.</p>}
     {data.data?.map(item => <div key={item.id} className="space-y-2 border-t border-line py-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>{item.first_name} {item.last_name} · {item.reference} · {formatZAR(item.amount_cents)}</span>
-        {item.status === 'PENDING' ? <Button type="button" size="sm" variant="secondary" onClick={() => { setSelected(item.id);setBankReference('');setNote('');setError(''); }}>Review</Button> : <StatusBadge status={item.status}/>}</div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>{item.first_name} {item.last_name} · {item.reference} · {formatZAR(item.amount_cents)}{item.proof_count ? ` · ${item.proof_count} proof file(s)` : ''}</span>
+        {item.status === 'PENDING' ? <Button type="button" size="sm" variant="secondary" onClick={() => void openReview(item.id)}>Review</Button> : <StatusBadge status={item.status}/>}</div>
       {selected === item.id && <div className="grid gap-3 rounded-xl bg-surface p-3">
+        <div className="space-y-1 text-xs"><p className="font-semibold">Bank reference · {item.reference}</p>{item.proof_reference && <p>Proof code · {item.proof_reference} · {proofs.length ? 'proof received' : 'waiting for email'}</p>}</div>
+        {proofs.map(proof => <button key={proof.id} type="button" onClick={() => void openProof(item.id, proof.id)} className="flex items-center justify-between rounded-lg border border-line bg-white px-3 py-2 text-left text-xs"><span className="truncate">{proof.name}</span><span className="ml-3 shrink-0 font-semibold text-brand-purple">View</span></button>)}
         <Field label="Bank transaction reference"><Input value={bankReference} maxLength={150} onChange={event => setBankReference(event.target.value)} /></Field>
         <Field label="Receipt or rejection note"><Input value={note} maxLength={1000} onChange={event => setNote(event.target.value)} /></Field>
         <div className="flex flex-wrap gap-2"><Button loading={busy} disabled={note.trim().length < 3 || bankReference.trim().length < 3} onClick={() => void decide('CONFIRM')}>Confirm receipt and credit</Button><Button variant="secondary" disabled={busy || note.trim().length < 3} onClick={() => void decide('REJECT')}>Reject</Button></div>

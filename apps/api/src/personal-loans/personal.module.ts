@@ -1,4 +1,4 @@
-import { AccountWalletController, WalletDepositAdminController, WalletDepositSettingsController, AccountWalletService } from './account-wallet';
+import { AccountWalletController, WalletDepositAdminController, WalletDepositSettingsController, WalletDepositProofWebhookController, AccountWalletService } from './account-wallet';
 import { ActivityNotificationModule } from './activity-notifications';
 import { PersonalCheckoutController } from "./checkout";
 import { Module } from "@nestjs/common";
@@ -41,7 +41,7 @@ import { WalletTransfersController, WalletTransfersService } from './wallet-tran
 @Module({
   imports: [ConsumerModule, LenderModule, MarketingModule, ActivityNotificationModule],
   controllers: [
-    AccountWalletController, WalletDepositAdminController, WalletDepositSettingsController,
+    AccountWalletController, WalletDepositAdminController, WalletDepositSettingsController, WalletDepositProofWebhookController,
     WalletTransfersController,
     PersonalCheckoutController, DisbursementProofController,
     PersonalGuaranteesController,
