@@ -65,4 +65,19 @@ export class ChatIntegrationAdminController {
   moyaLiveTest(@CurrentUser() actor: AuthUser, @Body() body: { to?: string; message?: string }) {
     return this.chat.sendMoyaTest(actor, body?.to ?? '', body?.message ?? '');
   }
+
+  @Post('conversations/:id/reply') @HttpCode(200)
+  reply(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: { message?: string }) {
+    return this.chat.replyAsHuman(actor, id, body?.message ?? '');
+  }
+
+  @Post('conversations/:id/takeover') @HttpCode(200)
+  takeover(@CurrentUser() actor: AuthUser, @Param('id') id: string) {
+    return this.chat.setMoyaConversationMode(actor, id, 'HUMAN_ACTIVE');
+  }
+
+  @Post('conversations/:id/resume-ai') @HttpCode(200)
+  resumeAi(@CurrentUser() actor: AuthUser, @Param('id') id: string) {
+    return this.chat.setMoyaConversationMode(actor, id, 'OPEN');
+  }
 }
