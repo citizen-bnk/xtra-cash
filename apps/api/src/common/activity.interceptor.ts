@@ -10,6 +10,7 @@ export class ActivityInterceptor implements NestInterceptor {
 
   intercept(context: ExecutionContext, next: CallHandler) {
     const request = context.switchToHttp().getRequest();
+    if (request.path === '/analytics/screen') return next.handle();
     const actor = request.user as AuthUser | undefined;
     if (!actor?.id) return next.handle();
     const requestId = randomUUID();
@@ -34,3 +35,4 @@ export class ActivityInterceptor implements NestInterceptor {
     );
   }
 }
+

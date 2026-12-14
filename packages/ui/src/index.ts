@@ -12,6 +12,8 @@ export * from './loan-competition';
 export * from './lender-review';
 export * from './lender-capacity';
 export * from './personal-guarantees';
+export * from './usage-tracker';
+export * from './environment-banner';
 
 export * from './wallet-deposits';
 
@@ -19,3 +21,4 @@ export * from './launch-status';
 export * from './celebration-effects';
 export { WalletCollectionAction } from './wallet-collection';
 export { WebPushSettings } from './web-push-settings';
+

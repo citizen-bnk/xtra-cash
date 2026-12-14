@@ -5,7 +5,7 @@ import { RequireRole } from '@/lib/guard';
 import { MarketingLocationObserver } from '@/components/MarketingLocationObserver';
 import { CustomerBottomNav } from '@/components/CustomerBottomNav';
 import { CustomerHeader } from '@/components/CustomerHeader';
-import { useLaunchStatus } from '@xtra/ui';
+import { UsageTracker, useLaunchStatus } from '@xtra/ui';
 import type { LaunchFeature } from '@xtra/shared';
 
 function featureForPath(pathname: string): LaunchFeature | undefined {
@@ -43,6 +43,7 @@ export default function ConsumerLayout({ children }: { children: React.ReactNode
   return (
     <RequireRole roles={['CONSUMER', 'AFFILIATE', 'LENDER', 'ADMIN', 'SUPER_ADMIN']} signedOutRoute={pathname.startsWith("/app/applications/") || ["/app/pay", "/app/wallet"].includes(pathname) ? "/login" : "/onboarding"}>
       <MarketingLocationObserver />
+      <UsageTracker area="CUSTOMER" screen={`app.${pathname.split('/').filter(Boolean)[1] ?? 'home'}`} />
       <div className={`xc-app-theme xc-customer-app min-h-[100dvh] ${immersiveAssistant ? '' : 'pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))]'} ${immersiveHome || immersiveAssistant ? '' : 'bg-[#f5f0fa]'}`}>
         {!immersiveHome && !immersiveProfile && !immersiveAssistant && <CustomerHeader />}
         <main key={pathname} className={immersiveAssistant ? 'h-[100dvh]' : immersiveHome ? 'min-h-[100dvh]' : immersiveProfile ? 'min-h-[calc(100dvh-5rem)] animate-fade-in' : 'xc-customer-surface mx-auto min-h-[calc(100dvh-8rem)] max-w-5xl px-4 py-5 animate-fade-in sm:px-5 lg:py-6'}>
@@ -53,3 +54,4 @@ export default function ConsumerLayout({ children }: { children: React.ReactNode
     </RequireRole>
   );
 }
+
