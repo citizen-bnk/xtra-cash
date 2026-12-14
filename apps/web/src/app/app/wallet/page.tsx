@@ -3,18 +3,19 @@
 import { MerchantPayments } from '../../../components/merchant-payments';
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowDownLeft, ArrowUpRight, Banknote, ChevronDown, ChevronRight, Clock3, MoreHorizontal, Plus, QrCode, ReceiptText, RefreshCw, Wallet } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Banknote, Check, ChevronDown, ChevronRight, Clock3, Copy, MoreHorizontal, Plus, QrCode, ReceiptText, RefreshCw, Share2, Wallet } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
 import { Alert, BottomSheet, Button, Card, Modal, StatusBadge, WalletTopUp, WalletTopUpCelebration, WalletTransferView, useApi, useAuth, useLaunchStatus, type WalletTopUpSuccess } from '@xtra/ui';
 import { SpendingPowerBreakdown } from '@/components/SpendingPowerBreakdown';
 
 type Deposit = { id: string; amount_cents: number; reference: string; status: string; created_at: string; note?: string; decided_at?: string | null };
+type WalletDetails = { walletCents: number; availableBalanceCents: number; pendingCents: number; walletBalanceCents: number; deposits: Deposit[]; bankDetails: string | null };
 type WalletTransfer = { id: string; reference: string; amount_cents: number; created_at: string; direction: 'SENT' | 'RECEIVED'; other_party: string };
 type Sheet = 'top-up' | 'transfer' | 'merchant' | 'more' | 'history' | 'bank-link' | null;
 
 export default function WalletPage() {
   const { me } = useAuth();
-  const wallet = useApi(c => c.request<{ walletCents: number; availableBalanceCents: number; pendingCents: number; walletBalanceCents: number; deposits: Deposit[] }>('GET', '/me/wallet/deposits'), [me?.id]);
+  const wallet = useApi(c => c.request<WalletDetails>('GET', '/me/wallet/deposits'), [me?.id]);
   const spending = useApi(c => c.consumer.balance(), [me?.id]);
   const transfers = useApi(c => c.request<WalletTransfer[]>('GET', '/me/wallet/transfers'), [me?.id]);
   const launch = useLaunchStatus();
@@ -23,6 +24,7 @@ export default function WalletPage() {
   const [expanded, setExpanded] = useState<'deposits' | 'payments' | null>('payments');
   const [topUpSuccess, setTopUpSuccess] = useState<WalletTopUpSuccess | null>(null);
   const [selectedDeposit, setSelectedDeposit] = useState<Deposit | null>(null);
+  const [shareStatus, setShareStatus] = useState<'idle' | 'shared' | 'copied' | 'error'>('idle');
   useEffect(() => {
     const url = new URL(window.location.href);
     const requestId = url.searchParams.get('linkBankRequest');
@@ -43,6 +45,26 @@ export default function WalletPage() {
   const available = wallet.data?.availableBalanceCents ?? total;
   const pending = wallet.data?.pendingCents ?? 0;
   const deposits = wallet.data?.deposits ?? [];
+  const pendingDeposit = selectedDeposit?.status === 'PENDING';
+  const depositPaymentText = selectedDeposit && wallet.data?.bankDetails
+    ? `XTRA-CASH wallet deposit\nAmount: ${formatZAR(selectedDeposit.amount_cents)}\nReference: ${selectedDeposit.reference}\n\n${wallet.data.bankDetails}`
+    : '';
+  async function shareDepositDetails() {
+    if (!depositPaymentText) return;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'XTRA-CASH deposit details', text: depositPaymentText });
+        setShareStatus('shared');
+      } else {
+        await navigator.clipboard.writeText(depositPaymentText);
+        setShareStatus('copied');
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      try { await navigator.clipboard.writeText(depositPaymentText); setShareStatus('copied'); }
+      catch { setShareStatus('error'); }
+    }
+  }
   const payments = transfers.data ?? [];
   const title = sheet === 'top-up' ? 'Add funds' : sheet === 'bank-link' ? 'Link bank account' : sheet === 'transfer' ? 'Bank transfer' : sheet === 'merchant' ? 'Pay merchant' : sheet === 'history' ? 'Wallet activity' : 'More wallet actions';
   const actionTile = (icon: ReactNode, label: string, onClick: () => void, disabled = false) => <button type="button" disabled={disabled} onClick={onClick} className="flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#eadcf3] bg-white px-2 py-2 text-xs font-bold text-[#42145f] shadow-sm transition hover:border-[#a617d3] hover:bg-[#fbf6ff] disabled:opacity-55"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f4e7fb] text-[#8200c5]">{icon}</span>{label}{disabled && <span className="text-[9px] font-semibold text-amber-800">Coming soon</span>}</button>;
@@ -99,8 +121,10 @@ export default function WalletPage() {
       </div>}
     </BottomSheet>
     <WalletTopUpCelebration success={topUpSuccess} onClose={() => setTopUpSuccess(null)} />
-    <Modal open={!!selectedDeposit} onClose={() => setSelectedDeposit(null)} title="Top-up details">
-      {selectedDeposit && <div className="space-y-3 text-sm"><div className="flex items-center justify-between rounded-xl bg-[#f8f2fc] p-3"><span className="text-muted">Amount</span><strong className="text-lg">{formatZAR(selectedDeposit.amount_cents)}</strong></div><Detail label="Status"><StatusBadge status={selectedDeposit.status} /></Detail><Detail label="Reference">{selectedDeposit.reference}</Detail><Detail label="Requested">{new Date(selectedDeposit.created_at).toLocaleString('en-ZA')}</Detail>{selectedDeposit.decided_at && <Detail label="Updated">{new Date(selectedDeposit.decided_at).toLocaleString('en-ZA')}</Detail>}{selectedDeposit.note && <Detail label="Note">{selectedDeposit.note}</Detail>}</div>}
+    <Modal open={!!selectedDeposit} onClose={() => { setSelectedDeposit(null); setShareStatus('idle'); }} title="Top-up details">
+      {selectedDeposit && <div className="space-y-3 text-sm"><div className="flex items-center justify-between rounded-xl bg-[#f8f2fc] p-3"><span className="text-muted">Amount</span><strong className="text-lg">{formatZAR(selectedDeposit.amount_cents)}</strong></div><Detail label="Status"><StatusBadge status={selectedDeposit.status} /></Detail><Detail label="Reference">{selectedDeposit.reference}</Detail><Detail label="Requested">{new Date(selectedDeposit.created_at).toLocaleString('en-ZA')}</Detail>{selectedDeposit.decided_at && <Detail label="Updated">{new Date(selectedDeposit.decided_at).toLocaleString('en-ZA')}</Detail>}{selectedDeposit.note && <Detail label="Note">{selectedDeposit.note}</Detail>}
+        {pendingDeposit && <div className="space-y-2 rounded-xl border border-violet-100 bg-[#fbf7ff] p-3"><div className="flex items-center gap-2 font-bold text-[#42145f]"><Banknote size={17} /> EFT payment details</div>{wallet.data?.bankDetails ? <><p className="whitespace-pre-wrap text-xs leading-relaxed text-ink">{wallet.data.bankDetails}</p><p className="text-xs text-muted">Use this request’s reference so we can match your payment.</p><Button type="button" variant="secondary" className="w-full" onClick={() => void shareDepositDetails()}>{shareStatus === 'copied' ? <Check className="mr-1.5 h-4 w-4" /> : shareStatus === 'shared' ? <Check className="mr-1.5 h-4 w-4" /> : <Share2 className="mr-1.5 h-4 w-4" />}{shareStatus === 'copied' ? 'Details copied' : shareStatus === 'shared' ? 'Shared' : 'Share bank details'}<Copy className="ml-auto h-3.5 w-3.5 opacity-60" /></Button>{shareStatus === 'error' && <p role="status" className="text-xs text-red-700">Could not share details. Please try again.</p>}</> : <p className="text-xs text-muted">Bank payment details are temporarily unavailable. Please try again later.</p>}</div>}
+      </div>}
     </Modal>
   </section>;
 }
