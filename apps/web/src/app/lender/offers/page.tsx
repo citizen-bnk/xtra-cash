@@ -1,8 +1,9 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, Sparkles, Users } from 'lucide-react';
 import { bpsToPercent, EMPLOYMENT_LABELS, EmploymentStatus, formatZAR, PROVINCES, quoteLoan, type LoanOffer, type OfferInput } from '@xtra/shared';
 import { Alert, Button, Card, cx, Empty, Field, Input, Loading, Modal, MoneyInput, PageHeader, RecordActions, RecordLine, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { FeeCommitmentSlider } from '@/components/FeeCommitmentSlider';
 import { OfferAssistant } from '@/components/OfferAssistant';
 import { LenderCapacity } from '@xtra/ui';
 import { LocationTargetPicker } from '@/components/LocationTargetPicker';
@@ -55,15 +56,8 @@ export default function OffersPage() {
   const activeOffers = offers.data.filter(o => o.active);
   if (activationBlocked) return <div id="fee-commitment" className="space-y-4">
     <h1 className="text-xl font-bold">Offer setup</h1>
-    <Card className="space-y-3">
-      <h2 className="font-bold">Platform commitment pending</h2>
-      <p className="text-sm text-muted">{commitment.data?.commitmentCents != null
-        ? formatZAR(commitment.data.commitmentCents)+' · Reference '+commitment.data.agreementReference
-        : 'Your commitment will be prepared when lender funds are confirmed.'}</p>
-      <p className="text-sm">Finance must confirm the commitment before offers can go live.</p>
-      {paymentInfo.data?.bankDetails && <p className="whitespace-pre-line rounded-xl bg-surface p-3 text-sm">{paymentInfo.data.bankDetails}</p>}
-      <a href="/lender/funds" className="inline-block rounded-lg bg-brand-purple px-4 py-2 font-semibold text-white">View funding</a>
-    </Card>
+    <FeeCommitmentSlider />
+    <a href="/lender/funds" className="inline-block rounded-lg bg-brand-purple px-4 py-2 font-semibold text-white">View funding</a>
   </div>;
 
   return (
@@ -141,11 +135,32 @@ function Kv({ k, v }: { k: string; v: React.ReactNode }) {
 function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { offer: LoanOffer | null; draft: OfferInput | null; activationBlocked: boolean; onClose: () => void; onSaved: () => void }) {
   const { client } = useAuth();
   const caps = useApi((c) => c.lender.fundingInstructions());
-  const capacity = useApi(c => c.request<{availableCents:number; bnplLimit:number|null; personalLimit:number|null}>('GET','/lender/capacity'));
+  const capacity = useApi(c => c.request<{availableCents:number; bnplLimit:number|null; personalLimit:number|null; bnplCommitted:number; personalCommitted:number}>('GET','/lender/capacity'));
   const [f, setF] = useState<OfferInput>(() => offer ? { ...blank, ...offer, description: offer.description ?? '' } : draft ? { ...blank, ...draft } : { ...blank });
+  const initialized = useRef(false);
   const [reach, setReach] = useState<{ eligibleConsumers: number; totalConsumers: number } | null>(null);
-  const amountMax = Math.max(5000, Math.min(10000000, capacity.data?.availableCents ?? 5000));
-  const slider = (key: keyof OfferInput, label: string, min: number, max: number, step: number, format: (n:number)=>string) => <BoundedSlider label={label} value={Number(f[key] ?? min)} min={min} max={max} step={step} format={format} onChange={value=>setF(previous=>({...previous,[key]:value}))}/>;
+  const allocation = f.productType === 'BNPL' ? (capacity.data?.bnplLimit ?? 0)-(capacity.data?.bnplCommitted ?? 0) : (capacity.data?.personalLimit ?? 0)-(capacity.data?.personalCommitted ?? 0);
+  const amountMax = Math.max(5000, Math.min(10000000, capacity.data?.availableCents ?? 0, allocation));
+  const slider = (key: keyof OfferInput, label: string, min: number, max: number, step: number, format: (n:number)=>string) => <BoundedSlider label={label} value={Number(f[key] ?? min)} min={min} max={max} step={step} format={format} inputScale={key.endsWith('Cents') || key==='monthlyInterestRateBps' ? 100 : 1} onChange={value=>setF(previous=>{
+    const next={...previous,[key]:value};
+    next.maxAmountPerUserCents=Math.min(amountMax,Math.max(next.minAmountCents,next.maxAmountPerUserCents));
+    next.minAmountCents=Math.min(next.minAmountCents,next.maxAmountPerUserCents);
+    next.minMonthlyIncomeCents=Math.max(next.minMonthlyIncomeCents,next.maxAmountPerUserCents*(next.incomeMultiple ?? 0));
+    return next;
+  })}/>;
+  useEffect(() => {
+    if (initialized.current || !capacity.data || !caps.data) return;
+    initialized.current = true;
+    setF(previous => {
+      const limit = Math.max(5000, Math.min(10000000, capacity.data!.availableCents,
+        previous.productType === 'BNPL' ? (capacity.data!.bnplLimit ?? 0)-(capacity.data!.bnplCommitted ?? 0) : (capacity.data!.personalLimit ?? 0)-(capacity.data!.personalCommitted ?? 0)));
+      const maximum = Math.min(limit, previous.maxAmountPerUserCents);
+      return { ...previous, maxAmountPerUserCents: maximum, minAmountCents: Math.min(previous.minAmountCents, maximum),
+        monthlyInterestRateBps: Math.min(previous.monthlyInterestRateBps, caps.data!.maxRateBps),
+        monthlyServiceFeeCents: Math.min(previous.monthlyServiceFeeCents, caps.data!.maxMonthlyServiceFeeCents),
+        minMonthlyIncomeCents: Math.max(previous.minMonthlyIncomeCents, maximum*(previous.incomeMultiple ?? 0)) };
+    });
+  }, [capacity.data, caps.data]);
   const toggle = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   useEffect(() => {
@@ -180,10 +195,16 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
     example = null;
   }
 
+  if (!capacity.data || !caps.data) return <Modal open onClose={onClose} title="Offer limits">{capacity.error || caps.error || "Loading limits�"}</Modal>;
   return (
     <Modal open onClose={onClose} title={offer ? 'Edit offer' : 'New offer'}>
       <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
-        <Field label="Product"><select className="h-10 w-full rounded-xl border border-line px-3 text-sm" value={f.productType} onChange={e => setF({ ...f, productType: e.target.value as 'BNPL' | 'PERSONAL', welcomeOnly: e.target.value === 'BNPL' && (f.welcomeOnly ?? false) })}><option value="BNPL">BNPL · card purchases</option><option value="PERSONAL">Personal loan · application & review</option></select></Field>
+        <Field label="Product"><select className="h-10 w-full rounded-xl border border-line px-3 text-sm" value={f.productType} onChange={e => {
+          const productType=e.target.value as 'BNPL'|'PERSONAL';
+          const available=Math.max(0,Math.min(capacity.data?.availableCents ?? 0, productType==='BNPL' ? (capacity.data?.bnplLimit ?? 0)-(capacity.data?.bnplCommitted ?? 0) : (capacity.data?.personalLimit ?? 0)-(capacity.data?.personalCommitted ?? 0)));
+          const maximum=Math.max(5000,Math.min(f.maxAmountPerUserCents,available));
+          setF({...f,productType, maxAmountPerUserCents:maximum, minAmountCents:Math.min(f.minAmountCents,maximum), welcomeOnly:productType==='BNPL' && (f.welcomeOnly ?? false)});
+        }}><option value="BNPL">BNPL · card purchases</option><option value="PERSONAL">Personal loan · application & review</option></select></Field>
         <Field label="Offer name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Everyday Xtra" /></Field>
         {f.productType === 'BNPL' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={f.welcomeOnly ?? false} onChange={e => setF({ ...f, welcomeOnly: e.target.checked })} /> Welcome offer · first loan only</label>}
         <div className="grid grid-cols-2 gap-3">
@@ -210,7 +231,7 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
         <div className="text-xs font-bold uppercase tracking-wide text-muted">Who you lend to</div>
         {slider('incomeMultiple','Income multiple',0,20,1,n=>n+'×')}
         <div className="grid grid-cols-2 gap-3">
-          {slider('minMonthlyIncomeCents','Min monthly income',0,100000000,10000,n=>formatZAR(n,{decimals:false}))}
+          {slider('minMonthlyIncomeCents','Min monthly income',f.incomeMultiple ? Math.min(100000000,f.maxAmountPerUserCents*f.incomeMultiple) : 0,100000000,10000,n=>formatZAR(n,{decimals:false}))}
           {slider('minCreditScore','Min credit score',0,999,1,String)}
           {slider('minAge','Min age',18,f.maxAge,1,String)}
           {slider('maxAge','Max age',f.minAge,100,1,String)}
@@ -241,7 +262,7 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
       </div>
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button loading={save.loading} disabled={!f.name} onClick={() => save.run()}>Save offer</Button>
+        <Button loading={save.loading} disabled={f.name.trim().length<2 || allocation<5000 || f.maxAmountPerUserCents>amountMax || f.minMonthlyIncomeCents>100000000} onClick={() => save.run()}>Save offer</Button>
       </div>
     </Modal>
   );

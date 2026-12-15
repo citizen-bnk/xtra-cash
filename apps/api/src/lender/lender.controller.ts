@@ -8,7 +8,7 @@ import { LenderCapacityDto } from './lender.dto';
 import { SettingsService } from '../common/settings.service';
 import { CriteriaDto, DocumentDto, FeeCommitmentForecastDto, FundingDto, LenderOrgDto, OfferDto, SubmitAccreditationDto, UpdateOfferDto } from './lender.dto';
 import { OfferAssistantService } from './offer-assistant.service';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, Min, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { Throttle } from '@nestjs/throttler';
 class AssistantMessageDto {
@@ -20,6 +20,7 @@ class AssistantDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(12) @ValidateNested({ each: true }) @Type(() => AssistantMessageDto) messages: AssistantMessageDto[];
 }
 
+class CommitmentIncreaseDto { @IsInt() @Min(1) amountCents: number; }
 class CapacityGoalDto { @IsIn(['GROW_BOOK','RETURNS','LIQUIDITY','WELCOME']) goal: 'GROW_BOOK'|'RETURNS'|'LIQUIDITY'|'WELCOME'; }
 @Roles('LENDER')
 @Controller('lender')
@@ -42,6 +43,11 @@ export class LenderController {
   async feeCommitment(@CurrentUser() user: AuthUser) {
     const org = await this.lender.orgFor(user.id);
     return this.lender.feeCommitment(org.id);
+  }
+
+  @Put('fee-commitment/amount')
+  increaseCommitment(@CurrentUser() user: AuthUser, @Body() dto: CommitmentIncreaseDto) {
+    return this.lender.increaseFeeCommitment(user, dto.amountCents);
   }
 
   @Post('fee-commitment/forecast')

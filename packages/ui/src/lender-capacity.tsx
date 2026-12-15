@@ -24,7 +24,7 @@ export function LenderCapacity({ path }: { path: string }) {
   const capacity = useApi(c => c.request<Capacity>('GET', path), [path]);
   if (capacity.error) return <Alert tone="red">{capacity.error}</Alert>;
   if (!capacity.data) return null;
-  return <CapacityEditor key={path} value={capacity.data} path={path} onSaved={() => void capacity.reload()} />;
+  return <CapacityEditor key={path+JSON.stringify(capacity.data)} value={capacity.data} path={path} onSaved={() => void capacity.reload()} />;
 }
 
 function CapacityEditor({ value, path, onSaved }: { value: Capacity; path: string; onSaved: () => void }) {
@@ -50,11 +50,11 @@ function CapacityEditor({ value, path, onSaved }: { value: Capacity; path: strin
     <details>
       <summary className="cursor-pointer font-bold text-ink">Funding allocations {value.configured ? '· Active' : '· Set limits'}</summary>
       <div className="mt-3 space-y-3">
-        <p className="text-sm text-ink">Lender funds available {formatZAR(value.availableCents)}</p>
+        <p className="text-sm text-ink">Lender funds available {formatZAR(value.availableCents)} � Unallocated {formatZAR(Math.max(0,budget-limits.bnplLimit-limits.personalLimit-limits.guaranteeLimit))}</p>
         {path==='/lender/capacity' && <div className="space-y-2 rounded-xl border border-line bg-surface p-3">
           <label className="block text-sm font-semibold">Lending goal<select value={goal} onChange={e=>{setGoal(e.target.value);setSuggestion(null);}} className="mt-1 h-10 w-full rounded-xl border border-line bg-white px-3"><option value="GROW_BOOK">Grow loan book</option><option value="RETURNS">Grow returns</option><option value="LIQUIDITY">Protect liquidity</option><option value="WELCOME">Grow welcome BNPL</option></select></label>
           <Button size="sm" variant="secondary" loading={advise.loading} onClick={()=>advise.run()}>Get advisor recommendation</Button>
-          {suggestion && <div className="space-y-2"><p className="text-xs text-muted">{suggestion.source==='ai'?'AI recommendation':'Guided suggestion'} · BNPL {formatZAR(suggestion.limits.bnplLimit,{decimals:false})} · Personal {formatZAR(suggestion.limits.personalLimit,{decimals:false})}</p><Button size="sm" onClick={()=>{setLimits(previous=>({...suggestion.limits,guaranteeLimit:previous.guaranteeLimit}));setSuggestion(null);}}>Apply to sliders</Button></div>}
+          {suggestion && <div className="space-y-2"><p className="text-xs text-muted">{suggestion.source==='ai'?'AI recommendation':'Guided suggestion'} · BNPL {formatZAR(suggestion.limits.bnplLimit,{decimals:false})} · Personal {formatZAR(suggestion.limits.personalLimit,{decimals:false})}</p><Button size="sm" onClick={()=>{setLimits(previous=>{const g=previous.guaranteeLimit; const b=Math.min(Math.max(value.bnplCommitted,suggestion.limits.bnplLimit),Math.max(value.bnplCommitted,budget-g-value.personalCommitted)); const p=Math.min(Math.max(value.personalCommitted,suggestion.limits.personalLimit),Math.max(value.personalCommitted,budget-g-b)); return {bnplLimit:b,personalLimit:p,guaranteeLimit:g,bnplCustomerLimit:Math.min(b,suggestion.limits.bnplCustomerLimit)};});setSuggestion(null);}}>Apply to sliders</Button></div>}
           {advise.error && <Alert tone="red">{advise.error}</Alert>}
         </div>}
         <div className="grid gap-3 sm:grid-cols-2">

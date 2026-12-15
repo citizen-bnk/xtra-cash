@@ -2,74 +2,38 @@
 
 import { useState } from 'react';
 import { formatZAR } from '@xtra/shared';
-import { Alert, Button, Card, Field, Input, MoneyInput, Textarea, useAction, useApi, useAuth } from '@xtra/ui';
+import { Alert, Button, Card, Field, Input, useAction, useApi, useAuth } from '@xtra/ui';
 
-type Commitment = {
-  required: boolean;
-  projectedFeesCents: number | null;
-  commitmentCents: number | null;
-  commitmentRateBps: number | null;
-  agreementReference: string | null;
-  forecastBasis: string | null;
-  paidAt: string | null;
-};
+type Commitment = { required: boolean; commitmentCents: number | null; commitmentRateBps: number | null; agreementReference: string | null; paidAt: string | null };
 
 export function FeeCommitment({ lenderId }: { lenderId: string }) {
-  const path = `/admin/lenders/${lenderId}/fee-commitment`;
-  const commitment = useApi(c => c.request<Commitment>('GET', path), [path]);
-  if (commitment.error) return <Alert tone="red">{commitment.error}</Alert>;
-  if (!commitment.data) return null;
-  return <FeeCommitmentDetails
-    key={JSON.stringify(commitment.data)}
-    value={commitment.data}
-    path={path}
-    onSaved={() => void commitment.reload()}
-  />;
+  const path = '/admin/lenders/' + lenderId + '/fee-commitment';
+  const data = useApi(c => c.request<Commitment>('GET', path));
+  if (data.error) return <Alert tone="red">{data.error}</Alert>;
+  if (!data.data?.required) return null;
+  return <Details key={JSON.stringify(data.data)} value={data.data} path={path} reload={()=>void data.reload()} />;
 }
 
-function FeeCommitmentDetails({ value, path, onSaved }: { value: Commitment; path: string; onSaved: () => void }) {
+function Details({ value, path, reload }: { value: Commitment; path: string; reload: ()=>void }) {
   const { client } = useAuth();
-  const [projected, setProjected] = useState(value.projectedFeesCents ?? 0);
-  const [agreement, setAgreement] = useState(value.agreementReference ?? '');
-  const [forecast, setForecast] = useState(value.forecastBasis ?? '');
-  const [reference, setReference] = useState('');
-  const [received, setReceived] = useState(0);
-  const save = useAction(async () => {
-    await client.request('PUT', path, { projectedFeesCents: projected, agreementReference: agreement, forecastBasis: forecast });
-    onSaved();
+  const [reference,setReference] = useState('');
+  const [verified,setVerified] = useState(false);
+  const confirm = useAction(async()=>{
+    await client.request('POST', path+'/payment', {paymentReference: reference, amountCents: value.commitmentCents});
+    reload();
   });
-  const confirm = useAction(async () => {
-    await client.request('POST', `${path}/payment`, { paymentReference: reference, amountCents: received });
-    onSaved();
-  });
-
-  return <Card>
-    <details>
-      <summary className="cursor-pointer font-bold">
-        Platform fee commitment Â· {value.paidAt ? 'Paid' : value.commitmentCents !== null ? formatZAR(value.commitmentCents) + ' due' : 'Awaiting forecast'}
-      </summary>
-      <div className="mt-3 space-y-3">
-        <p className="text-sm text-ink">{value.required ? 'Required for offer activation.' : 'This lender predates the activation requirement.'}</p>
-        {value.paidAt ? <p className="break-words text-sm text-ink">Agreement {value.agreementReference} Â· {formatZAR(value.projectedFeesCents ?? 0)} projected over three months</p> : <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Projected fees over three months"><MoneyInput cents={projected} onCents={c => setProjected(c ?? 0)} /></Field>
-            <Field label="Signed agreement reference"><Input value={agreement} maxLength={120} onChange={e => setAgreement(e.target.value)} /></Field>
-          </div>
-          <Field label="Forecast basis"><Textarea value={forecast} maxLength={1000} onChange={e => setForecast(e.target.value)} /></Field>
-          <div className="flex flex-wrap items-center gap-3">
-            <strong className="text-sm">{(value.commitmentRateBps ?? 300)/100}% commitment Â· {formatZAR(Math.max(1,Math.round(projected * (value.commitmentRateBps ?? 300) / 10000)))}</strong>
-            <Button size="sm" loading={save.loading} disabled={projected < 100 || agreement.trim().length < 3 || forecast.trim().length < 10 || confirm.loading} onClick={() => save.run()}>Save commitment</Button>
-          </div>
-          {value.commitmentCents !== null && <div className="space-y-3 border-t border-line pt-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Amount received"><MoneyInput cents={received} onCents={c => setReceived(c ?? 0)} /></Field>
-              <Field label="Verified bank payment reference"><Input value={reference} maxLength={120} onChange={e => setReference(e.target.value)} /></Field>
-            </div>
-            <Button size="sm" loading={confirm.loading} disabled={received !== value.commitmentCents || reference.trim().length < 3 || save.loading} onClick={() => confirm.run()}>Confirm payment</Button>
-          </div>}
+  return <Card><details>
+    <summary className="cursor-pointer font-bold">Platform fee commitment · {value.paidAt?'Paid':value.commitmentCents == null?'Awaiting funding':formatZAR(value.commitmentCents)+' pending'}</summary>
+    <div className="mt-3 space-y-3">
+      {value.commitmentCents != null && <>
+        <p className="text-sm text-muted">Reference · {value.agreementReference}</p>
+        {!value.paidAt && <>
+          <Field label="Bank payment reference"><Input value={reference} maxLength={120} onChange={e=>setReference(e.target.value)}/></Field>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/> I verified this payment in the bank account</label>
+          <Button size="sm" loading={confirm.loading} disabled={!verified || reference.trim().length<3} onClick={()=>confirm.run()}>Confirm payment</Button>
         </>}
-        {(save.error || confirm.error) && <Alert tone="red">{save.error || confirm.error}</Alert>}
-      </div>
-    </details>
-  </Card>;
+      </>}
+      {confirm.error && <Alert tone="red">{confirm.error}</Alert>}
+    </div>
+  </details></Card>;
 }

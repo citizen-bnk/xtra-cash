@@ -1,6 +1,13 @@
 # Deploying XTRA-CASH on Vercel
 
-Everything runs on **Vercel**, as three projects built from this one repository. Every push to `main` redeploys all three to production; pull requests get preview deployments.
+Everything runs on **Vercel** from this repository. Production and UAT each have separate API, web and admin projects. Both sets track `main` through the Git integration. A push to `main` can deploy both environments in parallel.
+
+| Environment | API | Customer and lender portal | Back office |
+|---|---|---|---|
+| Production | https://api.xtra-cash.com | https://xtra-cash.com | https://admin.xtra-cash.com |
+| UAT | https://xtra-cash-uat-api.vercel.app | https://xtra-cash-uat-web.vercel.app | https://xtra-cash-uat-admin.vercel.app |
+
+UAT uses separate project settings and a separate database. For a tested release, deploy the candidate commit to the UAT projects first, verify all three deployments and the UAT API health response, then merge that same commit into `main`. Verify both sets of deployments afterward. Automatic Git deployment alone does not enforce a UAT approval gate. Keep real payments and external integrations disabled in UAT.
 
 | Vercel project | Root Directory | What it is |
 |---|---|---|

@@ -82,19 +82,12 @@ export function OfferAssistant({ onReview, onManual, onPlan }: { onReview: (draf
             <Metric label="Maximum" value={formatZAR(draft.draft.maxAmountPerUserCents)} />
           </div>
           <div className="mt-4 space-y-3 rounded-2xl border border-line bg-white p-3">
-            <BoundedSlider label="Monthly interest" value={draft.draft.monthlyInterestRateBps} min={0} max={caps.data?.maxRateBps ?? 0} step={1} format={bpsToPercent} onChange={n=>updateDraft('monthlyInterestRateBps',n)}/>
+            <BoundedSlider label="Monthly interest" value={draft.draft.monthlyInterestRateBps} min={0} max={caps.data?.maxRateBps ?? 0} step={1} format={bpsToPercent} inputScale={100} onChange={n=>updateDraft('monthlyInterestRateBps',n)}/>
             <BoundedSlider label="Term (months)" value={draft.draft.termMonths} min={1} max={24} onChange={n=>updateDraft('termMonths',n)} format={String}/>
             <BoundedSlider label="Maximum per customer" value={draft.draft.maxAmountPerUserCents} min={draft.draft.minAmountCents} max={Math.max(draft.draft.minAmountCents,Math.min(10000000,available))} step={100} onChange={n=>updateDraft('maxAmountPerUserCents',n)} format={n=>formatZAR(n,{decimals:false})}/>
           </div>
           {draft.example && <div className="mt-5 rounded-2xl border border-line bg-white p-4 text-sm"><p className="font-semibold">Example on {formatZAR(draft.example.principalCents)}</p><p className="mt-2">{draft.draft.termMonths} × {formatZAR(draft.example.monthlyInstallmentCents)}</p><p className="text-muted">Total repayment {formatZAR(draft.example.totalRepayableCents)}</p><div className="mt-3 border-t border-line pt-3"><p className="text-xs text-muted">Lender surplus after platform share</p><b>{formatZAR(draft.example.lenderRevenueCents)}</b><p className="mt-1 text-xs text-muted">Before funding, operating costs and credit losses. At a hypothetical 5% loss of principal: {formatZAR(draft.example.lenderRevenueCents - Math.round(draft.example.principalCents * .05))}.</p></div></div>}
           <p className="my-4 text-xs text-muted">{draft.eligibleConsumers} of {draft.totalConsumers} verified shoppers meet the criteria, before affordability. This is a scenario, not a profit forecast.</p>
-          {<div className="mb-3 rounded-xl border border-line bg-white p-3">
-            <BoundedSlider label="Monthly lending target" value={monthlyTarget ?? 0} min={0} max={Math.min(1000000000,available)} step={100} onChange={setMonthlyTarget}/>
-            <Button className="mt-2" size="sm" variant="secondary" disabled={!monthlyTarget || monthlyTarget < 5000} loading={planBusy} onClick={() => void createFeePlan()}>Set fee plan</Button>
-            {planResult && <p className="mt-2 text-xs text-emerald-800">3-month fee estimate {formatZAR(planResult.projectedFeesCents)} · commitment {formatZAR(planResult.commitmentCents)} · ref {planResult.trackingRef}</p>}
-            {planError && <p className="mt-2 text-xs text-red-700">{planError}</p>}
-            <p className="mt-1 text-[10px] text-muted">Estimate only. Payment still needs to reach XTRA-CASH and be confirmed before activation.</p>
-          </div>}
           <Button onClick={() => onReview({ ...draft.draft!, locationTarget })} className="w-full">Review offer <ArrowUpRight className="h-4 w-4" /></Button>
         </> : <><Badge tone="brand">Built around your book</Badge><h3 className="mt-3 text-lg font-bold">Better lending starts with a better plan.</h3><p className="mt-2 text-sm leading-relaxed text-muted">Explore pricing, loan periods and lending limits together. Your assistant explains the trade-offs, then prepares a draft for your review.</p><div className="mt-6 space-y-4"><Metric label="Available to lend" value={book.data ? formatZAR(book.data.availableCents) : '—'} /><Metric label="Active loans" value={book.data?.activeLoans ?? '—'} /><Metric label="Loans in arrears" value={book.data ? `${book.data.loansInArrears} of ${book.data.activeLoans}` : '—'} /></div><p className="mt-6 text-xs text-muted">Nothing is changed or published without you saving it.</p></>}
       </aside>

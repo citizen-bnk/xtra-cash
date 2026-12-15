@@ -433,17 +433,39 @@ export class LenderService {
       agreementReference: string | null;
       forecastBasis: string | null;
       paidAt: string | null;
+      availableCents: number;
+      minimumCommitmentCents: number | null;
     }>(sql`
       SELECT l.fee_commitment_required AS required, c.projected_fees_cents AS "projectedFeesCents",
         c.commitment_cents AS "commitmentCents", c.agreement_reference AS "agreementReference",
         c.commitment_rate_bps AS "commitmentRateBps",
-        c.forecast_basis AS "forecastBasis", c.paid_at AS "paidAt"
+        c.forecast_basis AS "forecastBasis", c.paid_at AS "paidAt", l.available_cents AS "availableCents",
+        CASE WHEN c.lender_id IS NULL THEN NULL ELSE greatest(1, round(c.projected_fees_cents::numeric * c.commitment_rate_bps / 10000)::integer) END AS "minimumCommitmentCents"
       FROM lender_orgs l LEFT JOIN lender_fee_commitments c ON c.lender_id = l.id
       WHERE l.id = ${lenderId}
     `);
     const commitment = result.rows[0];
     if (!commitment) throw new NotFoundException('Lender not found');
     return commitment;
+  }
+
+  async increaseFeeCommitment(actor: AuthUser, amountCents: number) {
+    const org = await this.orgFor(actor.id);
+    if (!Number.isSafeInteger(amountCents) || amountCents < 1)
+      throw new BadRequestException('Enter a valid commitment amount.');
+    return this.db.transaction(async tx => {
+      const [locked] = await tx.select().from(lenderOrgs).where(eq(lenderOrgs.id, org.id)).for('update');
+      if (!locked) throw new NotFoundException('Lender not found');
+      const current = await this.feeCommitment(org.id, tx);
+      if (current.paidAt || current.commitmentCents == null)
+        throw new BadRequestException('A pending commitment is required.');
+      if (amountCents < current.commitmentCents || amountCents > locked.availableCents)
+        throw new BadRequestException('The commitment can only increase up to the available lender funds.');
+      await tx.execute(sql`UPDATE lender_fee_commitments SET requested_commitment_cents = ${amountCents}
+        WHERE lender_id = ${org.id} AND paid_at IS NULL`);
+      await this.audit.log(actor, 'lender.fee_commitment_increased', 'lender', org.id, { amountCents }, tx);
+      return this.feeCommitment(org.id, tx);
+    });
   }
 
   async recordFeeCommitment(actor: AuthUser, id: string, dto: FeeCommitmentDto) {
@@ -555,6 +577,9 @@ export class LenderService {
     if (dto.minAmountCents !== undefined && dto.maxAmountPerUserCents !== undefined && dto.minAmountCents > dto.maxAmountPerUserCents) {
       throw new BadRequestException('Minimum amount must not exceed the maximum per consumer');
     }
+    if (dto.incomeMultiple && typeof dto.maxAmountPerUserCents === 'number' && typeof (dto as any).minMonthlyIncomeCents === 'number'
+      && (dto as any).minMonthlyIncomeCents < dto.maxAmountPerUserCents * Number(dto.incomeMultiple))
+      throw new BadRequestException('Minimum income must cover the selected offer limit and income multiple.');
     if (dto.minAge !== undefined && dto.maxAge !== undefined && dto.minAge > dto.maxAge) throw new BadRequestException('minAge must be ≤ maxAge');
     if (dto.repaymentDays && dto.productType === 'BNPL') throw new BadRequestException('Short-term repayment dates are available for personal-loan offers only.');
   }
