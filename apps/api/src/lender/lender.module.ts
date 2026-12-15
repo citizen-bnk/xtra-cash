@@ -1,3 +1,5 @@
+import { PartnerCompliance, PartnerComplianceController } from './partner-compliance';
+import { LenderLogos, LenderLogoController, OfficeLogoController } from './lender-logo';
 import { LenderAgencyContracts, LenderAgencyContractController, OfficeAgencyContractController } from './agency-contract';
 import { Module } from '@nestjs/common';
 import { ConsumerModule } from '../consumer/consumer.module';
@@ -10,8 +12,8 @@ import { LenderOnboarding, LenderOnboardingController } from './onboarding';
 
 @Module({
   imports: [ConsumerModule, PaydayModule],
-  controllers: [LenderController, LenderOnboardingController, LenderAgencyContractController, OfficeAgencyContractController],
-  providers: [LenderService, OfferAssistantService, LenderOnboarding, LenderAgencyContracts],
+  controllers: [PartnerComplianceController, LenderLogoController, OfficeLogoController, LenderController, LenderOnboardingController, LenderAgencyContractController, OfficeAgencyContractController],
+  providers: [PartnerCompliance, LenderLogos, LenderService, OfferAssistantService, LenderOnboarding, LenderAgencyContracts],
   exports: [LenderService],
 })
 export class LenderModule {}

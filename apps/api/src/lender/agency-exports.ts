@@ -14,13 +14,20 @@ export async function validateContractText(values: string[]) {
   }
 }
 
-export async function makeAgencyPdf(lines: string[]) {
+type Brand = { name:string; logo?:Buffer };
+export async function makeAgencyPdf(lines: string[], brand?:Brand) {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   let page = pdf.addPage([595.28,841.89]);
+  const logo = brand?.logo ? await pdf.embedPng(brand.logo) : undefined;
+  const header = (p:typeof page) => {
+    if (logo) { const scale=Math.min(120/logo.width,32/logo.height); p.drawImage(logo,{x:49,y:800,width:logo.width*scale,height:logo.height*scale}); }
+    else if (brand) p.drawText(brand.name,{font,size:10,x:49,y:812});
+  };
+  header(page);
   let y=789;
   const draw = (line: string, size: number) => {
-    if (y < 55) { page = pdf.addPage([595.28,841.89]); y=789; }
+    if (y < 55) { page = pdf.addPage([595.28,841.89]); header(page); y=789; }
     if (line) page.drawText(line,{font,size,x:49,y,color:rgb(.105,.15,.29)});
     y-=size+5;
   };
@@ -51,11 +58,11 @@ const crc32 = (bytes:Buffer) => {
 };
 
 // Small uncompressed OOXML package using only fixed, internal part names.
-function zip(entries: Record<string,string>) {
+function zip(entries: Record<string,string|Buffer>) {
   const local:Buffer[]=[], central:Buffer[]=[];
   let offset=0;
   for (const [file,markup] of Object.entries(entries)) {
-    const name=Buffer.from(file), data=Buffer.from(markup), crc=crc32(data);
+    const name=Buffer.from(file), data=typeof markup === 'string' ? Buffer.from(markup) : markup, crc=crc32(data);
     const l=Buffer.alloc(30), c=Buffer.alloc(46);
     l.writeUInt32LE(0x04034b50);l.writeUInt16LE(20,4);l.writeUInt16LE(0x21,12);
     l.writeUInt32LE(crc,14);l.writeUInt32LE(data.length,18);l.writeUInt32LE(data.length,22);l.writeUInt16LE(name.length,26);
@@ -68,11 +75,22 @@ function zip(entries: Record<string,string>) {
   return Buffer.concat([...local,...central,end]);
 }
 
-export function makeAgencyDocx(lines:string[]) {
+export function makeAgencyDocx(lines:string[], brand?:Brand) {
+  const width=brand?.logo?.readUInt32BE(16) || 120, height=brand?.logo?.readUInt32BE(20) || 32;
+  const scale=Math.min(120/width,32/height);
+  const cx=Math.round(width*scale*9525), cy=Math.round(height*scale*9525);
+  const headerParts:Record<string,string|Buffer> = brand ? {
+    'word/_rels/document.xml.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/></Relationships>',
+    'word/header1.xml':'<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:r>'+
+      (brand.logo ? `<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="Lender logo"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="0" name="Lender logo"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImage"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>` : '<w:t>'+xml(brand.name)+'</w:t>')+'</w:r></w:p></w:hdr>',
+    ...(brand.logo ? {'word/media/lender.png':brand.logo,
+      'word/_rels/header1.xml.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdImage" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/lender.png"/></Relationships>'} : {}),
+  } : {};
   return zip({
-    '[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    ...headerParts,
+    '[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' + (brand ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Default Extension="png" ContentType="image/png"/>' : '') + '</Types>',
     '_rels/.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
-    'word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+
-      lines.map((line,i)=>'<w:p><w:r>'+(i===0?'<w:rPr><w:b/><w:sz w:val="30"/></w:rPr>':'')+'<w:t xml:space="preserve">'+xml(line)+'</w:t></w:r></w:p>').join('')+'</w:body></w:document>',
+    'word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'+
+      lines.map((line,i)=>'<w:p><w:r>'+(i===0?'<w:rPr><w:b/><w:sz w:val="30"/></w:rPr>':'')+'<w:t xml:space="preserve">'+xml(line)+'</w:t></w:r></w:p>').join('')+(brand ? '<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/></w:sectPr>' : '')+'</w:body></w:document>',
   });
 }

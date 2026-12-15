@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Circle, FileUp } from 'lucide-react';
 import { DOCUMENT_LABELS, DocumentType, formatZAR, REQUIRED_DOCUMENTS, type LenderOrg } from '@xtra/shared';
-import { AgencyContract, Alert, Button, Card, Field, Input, Loading, PageHeader, StatusBadge, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { PartnerChecklist, LogoEditor, AgencyContract, Alert, Button, Card, Field, Input, Loading, PageHeader, StatusBadge, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 import { openBlob } from '@/components/PortalShell';
 
 import { AccreditationGuide } from './AccreditationGuide';
@@ -79,7 +79,8 @@ export default function AccreditationPage() {
       </Card>
       {o.reviewNotes && <Alert tone={o.accreditationStatus === 'ACCREDITED' ? 'green' : 'amber'} title="Notes from compliance">{o.reviewNotes}</Alert>}
 
-      {o.agencyOnboarding && <AgencyContract />}
+      {o.agencyOnboarding && <><PartnerChecklist entityKey={o.id} /><AgencyContract /></>}
+      <LogoEditor />
       {!o.agencyOnboarding && canGuide && <Button variant="secondary" onClick={()=>setGuided(true)}>{setup ? 'Continue setup' : 'Update documents'}</Button>}
       {!o.agencyOnboarding && (guided ?? canGuide) && (canGuide || ['UNDER_REVIEW', 'ACCREDITED'].includes(o.accreditationStatus)) && <AccreditationGuide key={o.id} org={o} onClose={()=>setGuided(false)} onChange={org.reload} />}
       <details open={o.agencyOnboarding || guided === false || !canGuide} className="space-y-4">

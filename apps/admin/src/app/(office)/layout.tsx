@@ -50,6 +50,7 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
     { href: '/developers', group: 'Partners & payroll', label: 'XTRA-API developers', icon: CodeXml },
     { href: '/kyc', group: 'People & access', label: 'KYC review', icon: UserCheck, badge: s?.kycPending },
     { href: '/lenders', group: 'Lending', label: 'Credit Mall lenders', icon: Store, badge: s?.lendersPendingReview, feature: 'personalLoans' },
+    { href: '/partner-compliance', group: 'Lending', label: 'Provider compliance', icon: Landmark },
     { href: '/marketplace', group: 'Lending', label: 'Loan marketplace', icon: Tags, feature: 'personalLoans' },
     { href: '/money', group: 'Money & payments', label: 'Wallet funding & EFT', icon: Banknote, feature: 'walletTopups' },
     { href: '/funding', group: 'Money & payments', label: 'Lender funding', icon: Banknote, badge: s?.fundingPending, feature: 'personalLoans' },

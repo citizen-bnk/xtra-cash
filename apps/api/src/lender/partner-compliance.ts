@@ -1,0 +1,397 @@
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, HttpCode, Injectable, NotFoundException, Param, Post, Put, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
+import { InjectDb } from '../common/db.module';
+import { AuditService } from '../common/audit.service';
+import type { Db, DbOrTx } from '../db/client';
+import { lenderOrgs, users } from '../db/schema';
+import { eq } from 'drizzle-orm';
+import { makeAgencyPdf, makeAgencyDocx, validateContractText } from './agency-exports';
+import { Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { encryptIdentity, decryptIdentity } from '../auth/identity-crypto';
+
+const keys = ['COMPANY_INTAKE','PROVISIONAL_APPROVAL','PRIMARY_CONTACT_CHECK','DIRECTOR_CHECK','NCR_PROOF','STEP3_ISSUED','STEP3_SIGNED','STEP3_RETURNED','STEP3_ACCEPTED','SANDBOX_FORM','SANDBOX_API_ACCESS','SANDBOX_TESTS','ENTITY_ROLES_CONFIRMED','LENDER_ACCOUNT_APPROVED','PAYMENT_SERVICES_APPROVED','OPERATOR_REVIEW'] as const;
+const states = ['NOT_STARTED','REQUESTED','SUBMITTED','CONFIRMED','DECLINED','NOT_REQUIRED'] as const;
+const reference = z.string().trim().min(3).max(150).regex(/^[a-zA-Z0-9 ._:/-]+$/);
+const taskInput = z.object({ key:z.string().refine(k=>keys.includes(k as typeof keys[number]) || /^PERSON_[A-F0-9]{32}$/.test(k)), status:z.enum(states), evidence:reference.optional(), assignee:z.string().trim().max(100).regex(/^[a-zA-Z .'-]*$/).optional() }).strict();
+const memberInput = z.object({email:z.string().email().max(254),access:z.enum(['VIEWER','EDITOR'])}).strict();
+const personInput = z.object({ name:z.string().trim().min(2).max(100).regex(/^[a-zA-Z .'-]+$/), role:z.enum(['PRIMARY_CONTACT','DIRECTOR','OTHER']), email:z.string().email().max(254) }).strict();
+const caseInput = z.object({ reference }).strict();
+const reviewInput = z.object({summary:z.string().trim().min(10).max(1000),verified:z.literal(true)}).strict();
+const inboxInput = z.object({ optInReference:reference, providerAcceptanceReference:reference }).strict();
+const draftInput = z.object({ to:z.string().email().max(254), subject:z.string().trim().min(3).max(160), body:z.string().trim().min(3).max(4000), replyToId:z.string().uuid().optional() }).strict();
+const parse = <T>(schema:z.ZodType<T>, value:unknown):T => {
+ const r=schema.safeParse(value); if(!r.success) throw new BadRequestException('Check the selected values and references.'); return r.data;
+};
+const clean = (s:string) => !s.includes('://') && !/www[.]|\b\d{4,}\b|[\u0000-\u0008\u000b\u000c\u000e-\u001f]|liveness|one.time|verification code|password|bank account|identity number|id number|biometric/i.test(s);
+const domain = () => 'partners.xtra-cash.com';
+function transportReady() {
+ return process.env.PARTNER_INBOX_ENABLED === 'true' && process.env.PARTNER_RESEND_API_KEY &&
+  process.env.PARTNER_RESEND_WEBHOOK_SECRET && process.env.PARTNER_INBOX_DOMAIN_VERIFIED === 'true';
+}
+function portal(name:'VERIFLOW'|'CLICK2PAY') {
+ try {
+  const u=new URL(process.env[name+'_PORTAL_URL'] ?? '');
+  const hosts=(process.env[name+'_PORTAL_HOSTS'] ?? '').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
+  return u.protocol==='https:' && !u.username && !u.password && !u.search && !u.hash && hosts.includes(u.hostname.toLowerCase()) ? u.toString() : null;
+ } catch { return null; }
+}
+type Case = { id:string; entity_key:string; lender_id:string|null; provider_reference:string|null; tasks:Record<string,{status:string;evidence?:string;assignee?:string;personRole?:string;userId?:string;by:string;at:string}>; inbox_address:string|null; inbox_enabled:boolean; inbox_opt_in_ref:string|null; inbox_provider_ref:string|null };
+@Injectable()
+export class PartnerCompliance {
+ constructor(@InjectDb() private db:Db, private audit:AuditService) {}
+ private async access(actor:AuthUser, key:string, tx:DbOrTx=this.db) {
+  if(actor.supportSessionId) throw new ForbiddenException('Use your own account for partner compliance.');
+  const office=actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN');
+  if(key==='PLATFORM') { if(!office) throw new ForbiddenException(); return {name:'XTRA-CASH',id:null}; }
+  if(!/^[a-f0-9-]{36}$/i.test(key)) throw new NotFoundException();
+  const [org]=await tx.select().from(lenderOrgs).where(eq(lenderOrgs.id,key));
+  if(!org || !org.agencyOnboarding) throw new NotFoundException();
+  const member=office || org.ownerUserId===actor.id ? true : !!(await tx.execute(sql`SELECT 1 FROM partner_inbox_members m
+   JOIN partner_compliance_cases c ON c.id=m.case_id WHERE c.lender_id=${org.id} AND m.user_id=${actor.id}`)).rows.length;
+  if(!member) throw new NotFoundException();
+  return {name:org.name,id:org.id};
+ }
+ private office(actor:AuthUser) {
+  if(actor.supportSessionId || !actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN')) throw new ForbiddenException();
+ }
+ private async ensure(actor:AuthUser,key:string,tx:DbOrTx) {
+  const org=await this.access(actor,key,tx);
+  await tx.execute(sql`INSERT INTO partner_compliance_cases(id,entity_key,lender_id) VALUES(${randomUUID()},${key},${org.id}) ON CONFLICT(entity_key) DO NOTHING`);
+  const c=(await tx.execute<Case>(sql`SELECT * FROM partner_compliance_cases WHERE entity_key=${key} FOR UPDATE`)).rows[0]!;
+  return c;
+ }
+ async read(actor:AuthUser,key:string) {
+  const org=await this.access(actor,key);
+  const c=(await this.db.execute<Case>(sql`SELECT * FROM partner_compliance_cases WHERE entity_key=${key}`)).rows[0];
+  const messages=c ? (await this.db.execute(sql`SELECT id,direction,sender,recipient,subject,body,thread_ref,status,created_at,sent_at
+    FROM partner_correspondence WHERE case_id=${c.id} ORDER BY created_at DESC LIMIT 100`)).rows : [];
+  const owner=org.id ? (await this.db.select({owner:lenderOrgs.ownerUserId}).from(lenderOrgs).where(eq(lenderOrgs.id,org.id)))[0]?.owner : null;
+  const membership=c ? (await this.db.execute<{access:string}>(sql`SELECT access FROM partner_inbox_members WHERE case_id=${c.id} AND user_id=${actor.id}`)).rows[0] : null;
+  const office=actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN');
+  if(owner!==actor.id && !office && membership) {
+   return {entity:org.name,key,inboxOnly:true,canManageMembers:false,canDraft:membership.access==='EDITOR',
+    members:[],case:c?{inbox_address:c.inbox_address,inbox_enabled:c.inbox_enabled,tasks:{},provider_reference:null}:null,
+    messages:messages.filter((m:any)=>m.direction!=='INBOUND'||m.status==='REVIEWED'),keys:[],states:[],portals:{veriflow:null,click2pay:null},
+    transportReady:false,reviewReady:false,agencySigned:false,livePayments:false};
+  }
+  const t=c?.tasks ?? {};
+  const confirmed=(k:string)=>t[k]?.status==='CONFIRMED';
+  const signed=key==='PLATFORM' || !!(await this.db.execute(sql`SELECT 1 FROM lender_agency_contracts c
+   WHERE c.lender_id=${key} AND c.superseded_at IS NULL AND
+   (SELECT count(*) FROM lender_agency_signatures s WHERE s.contract_id=c.id)=2 LIMIT 1`)).rows.length;
+  const people=Object.entries(t).filter(([k])=>k.startsWith('PERSON_')).map(([,v])=>v);
+  const peopleComplete=people.some(p=>p.personRole==='PRIMARY_CONTACT') &&
+   (t.DIRECTOR_CHECK?.status==='NOT_REQUIRED'||people.some(p=>p.personRole==='DIRECTOR')) && people.every(p=>p.status==='CONFIRMED');
+  const required=['COMPANY_INTAKE','PROVISIONAL_APPROVAL','PRIMARY_CONTACT_CHECK','DIRECTOR_CHECK','NCR_PROOF',
+   'STEP3_ISSUED','STEP3_SIGNED','STEP3_RETURNED','STEP3_ACCEPTED','ENTITY_ROLES_CONFIRMED','OPERATOR_REVIEW',
+   ...(key==='PLATFORM'?[]:['LENDER_ACCOUNT_APPROVED','PAYMENT_SERVICES_APPROVED'])];
+  const ready=signed && peopleComplete && !!c?.provider_reference && required.every(k=>confirmed(k) || (['DIRECTOR_CHECK','NCR_PROOF'].includes(k) && t[k]?.status==='NOT_REQUIRED'));
+  const members=c && owner===actor.id ? (await this.db.execute(sql`SELECT m.user_id,m.access,u.email FROM partner_inbox_members m JOIN users u ON u.id=m.user_id WHERE m.case_id=${c.id}`)).rows : [];
+  return { entity:org.name, key, inboxOnly:false, canManageMembers:owner===actor.id, canDraft:!!actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN')||owner===actor.id||membership?.access==='EDITOR',
+   members, case:c ?? null, messages, keys:[...keys,...Object.keys(t).filter(k=>k.startsWith('PERSON_'))], states, portals:{veriflow:portal('VERIFLOW'),click2pay:portal('CLICK2PAY')},
+   transportReady:!!transportReady(), reviewReady:ready, agencySigned:signed, livePayments:false };
+ }
+ async cover(actor:AuthUser,key:string,format:string) {
+  if(format!=='pdf' && format!=='docx') throw new NotFoundException();
+  const org=await this.access(actor,key);
+  const office=actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN');
+  if(org.id && !office && !(await this.db.select({owner:lenderOrgs.ownerUserId}).from(lenderOrgs).where(eq(lenderOrgs.id,org.id))).some(x=>x.owner===actor.id))
+   throw new ForbiddenException();
+  const row=org.id ? (await this.db.execute<{png:Buffer}>(sql`SELECT v.png FROM lender_logo_versions v JOIN lender_orgs l
+    ON l.active_logo_version=v.id AND l.id=v.lender_id WHERE l.id=${org.id}`)).rows[0] : undefined;
+  const lines=['Provider document cover sheet',org.name,'Prepared by XTRA-CASH on behalf of the named entity.',
+   'This cover sheet does not alter or replace any official provider, NCR or bank form.'];
+  await validateContractText(lines);
+  const brand={name:org.name,logo:row?Buffer.from(row.png):undefined};
+  return format==='pdf' ? makeAgencyPdf(lines,brand) : makeAgencyDocx(lines,brand);
+ }
+ async mine(actor:AuthUser) {
+  if(actor.supportSessionId) throw new ForbiddenException();
+  return (await this.db.execute(sql`SELECT DISTINCT l.id,l.name FROM lender_orgs l
+   LEFT JOIN partner_compliance_cases c ON c.lender_id=l.id LEFT JOIN partner_inbox_members m ON m.case_id=c.id
+   WHERE l.agency_onboarding AND (l.owner_user_id=${actor.id} OR m.user_id=${actor.id})`)).rows;
+ }
+ async member(actor:AuthUser,key:string,input:unknown,remove=false) {
+  if(actor.supportSessionId || !actor.authenticatedAt || Math.floor(Date.now()/1000)-actor.authenticatedAt>300 || !actor.sessionId)
+   throw new ForbiddenException('Sign in again before changing inbox access.');
+  const d=parse(memberInput,input);
+  return this.db.transaction(async tx=>{
+   const org=await this.access(actor,key,tx);
+   if(!org.id) throw new ForbiddenException();
+   const [l]=await tx.select().from(lenderOrgs).where(eq(lenderOrgs.id,org.id)).for('update');
+   if(l?.ownerUserId!==actor.id) throw new ForbiddenException('Only the lender owner can grant inbox access.');
+   const c=await this.ensure(actor,key,tx);
+   const [u]=await tx.select().from(users).where(eq(users.email,d.email.toLowerCase()));
+   if(!u || u.status!=='ACTIVE' || u.id===actor.id) throw new BadRequestException('Choose another active registered account.');
+   if(remove) await tx.execute(sql`DELETE FROM partner_inbox_members WHERE case_id=${c.id} AND user_id=${u.id}`);
+   else await tx.execute(sql`INSERT INTO partner_inbox_members(case_id,user_id,access,granted_by) VALUES(${c.id},${u.id},${d.access},${actor.id})
+    ON CONFLICT(case_id,user_id) DO UPDATE SET access=excluded.access,granted_by=excluded.granted_by`);
+   await this.audit.log(actor,remove?'partner.member_revoked':'partner.member_granted','partner_case',c.id,{userId:u.id,access:d.access},tx);
+   return {saved:true};
+  });
+ }
+ async updateReference(actor:AuthUser,key:string,input:unknown) {
+  this.office(actor); const data=parse(caseInput,input);
+  return this.db.transaction(async tx=>{
+   const c=await this.ensure(actor,key,tx);
+   const duplicate=(await tx.execute(sql`SELECT 1 FROM partner_compliance_cases WHERE provider_reference=${data.reference} AND id<>${c.id}`)).rows.length;
+   if(duplicate) throw new BadRequestException('This provider reference belongs to another entity.');
+   if(c.provider_reference && c.provider_reference!==data.reference) throw new BadRequestException('Create a new review before changing an established provider case.');
+   await tx.execute(sql`UPDATE partner_compliance_cases SET provider_reference=${data.reference},updated_at=now() WHERE id=${c.id}`);
+   await this.audit.log(actor,'partner.case_reference','partner_case',c.id,{entity:key},tx);
+   return {saved:true};
+  });
+ }
+ async task(actor:AuthUser,key:string,input:unknown) {
+  this.office(actor); const d=parse(taskInput,input);
+  if(d.status!=='NOT_STARTED' && !d.evidence) throw new BadRequestException('Record a non-sensitive evidence reference.');
+  if(d.status==='NOT_REQUIRED' && !['DIRECTOR_CHECK','NCR_PROOF'].includes(d.key)) throw new BadRequestException('This step requires explicit confirmation.');
+  return this.db.transaction(async tx=>{
+   const c=await this.ensure(actor,key,tx);
+   if(!c.provider_reference) throw new BadRequestException('Add this entity\'s provider case reference first.');
+   if(d.key.startsWith('PERSON_') && !c.tasks[d.key]) throw new NotFoundException();
+   if(d.key.startsWith('PERSON_') && d.assignee && d.assignee!==c.tasks[d.key]?.assignee) throw new BadRequestException('Named verification identity cannot be changed.');
+   const tasks={...c.tasks,[d.key]:{...c.tasks[d.key],status:d.status,evidence:d.evidence,assignee:d.assignee??c.tasks[d.key]?.assignee,by:actor.id,at:new Date().toISOString()}};
+   await tx.execute(sql`UPDATE partner_compliance_cases SET tasks=${JSON.stringify(tasks)}::jsonb,updated_at=now() WHERE id=${c.id}`);
+   if(d.key.startsWith('PERSON_') && d.status==='CONFIRMED') await tx.execute(sql`UPDATE partner_verification_handoffs SET encrypted_url=NULL WHERE case_id=${c.id} AND task_key=${d.key} AND opened_at IS NULL`);
+   await this.audit.log(actor,'partner.task_reviewed','partner_case',c.id,{key:d.key,status:d.status,evidence:d.evidence},tx);
+   return {saved:true};
+  });
+ }
+ async addPerson(actor:AuthUser,key:string,input:unknown) {
+  this.office(actor); const d=parse(personInput,input);
+  return this.db.transaction(async tx=>{
+   const c=await this.ensure(actor,key,tx);
+   if(!c.provider_reference) throw new BadRequestException('Record the company case first.');
+   const [user]=await tx.select().from(users).where(eq(users.email,d.email.toLowerCase()));
+   if(!user || user.status!=='ACTIVE') throw new BadRequestException('Choose an active XTRA-CASH account for this person.');
+   const taskKey='PERSON_'+randomUUID().replace(/-/g,'').toUpperCase();
+   const tasks={...c.tasks,[taskKey]:{status:'REQUESTED',assignee:d.name,personRole:d.role,userId:user.id,by:actor.id,at:new Date().toISOString()}};
+   await tx.execute(sql`UPDATE partner_compliance_cases SET tasks=${JSON.stringify(tasks)}::jsonb,updated_at=now() WHERE id=${c.id}`);
+   await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+    VALUES(${user.id},${'partner-check:'+taskKey},'Personal verification requested',
+     'Check your own email for the provider verification request. Do not share verification links or codes.',
+     '/app/profile','Open profile','Account')`);
+   await this.audit.log(actor,'partner.person_assigned','partner_case',c.id,{taskKey,role:d.role,userId:user.id},tx);
+   return {key:taskKey};
+  });
+ }
+ async handoff(actor:AuthUser,key:string,input:unknown) {
+  this.office(actor);
+  const d=parse(z.object({taskKey:z.string().regex(/^PERSON_[A-F0-9]{32}$/),url:z.string().url().max(2048)}).strict(),input);
+  let url:URL;
+  try { url=new URL(d.url); } catch { throw new BadRequestException('Enter a valid provider link.'); }
+  const hosts=(process.env.VERIFLOW_PORTAL_HOSTS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+  if(url.protocol!=='https:'||url.username||url.password||url.port||!hosts.includes(url.hostname.toLowerCase()))
+   throw new BadRequestException('Use an approved VeriFlow HTTPS host.');
+  if(!process.env.IDENTITY_ENCRYPTION_KEY || process.env.IDENTITY_ENCRYPTION_KEY.length<32)
+   throw new ServiceUnavailableException('Configure the document encryption key before sending verification links.');
+  return this.db.transaction(async tx=>{
+   const c=await this.ensure(actor,key,tx), person=c.tasks[d.taskKey];
+   if(!person?.userId || person.status==='CONFIRMED') throw new BadRequestException('Select an outstanding named verification.');
+   await tx.execute(sql`UPDATE partner_verification_handoffs SET encrypted_url=NULL WHERE case_id=${c.id} AND task_key=${d.taskKey} AND opened_at IS NULL`);
+   const id=randomUUID();
+   await tx.execute(sql`INSERT INTO partner_verification_handoffs(id,case_id,task_key,user_id,encrypted_url,expires_at,created_by)
+    VALUES(${id},${c.id},${d.taskKey},${person.userId},${encryptIdentity(d.url)},now()+interval '24 hours',${actor.id})`);
+   await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+    VALUES(${person.userId},${'partner-handoff:'+id},'Private verification link ready',
+     'Sign in to open your personal verification link. It expires in 24 hours.',
+     '/app/partner-verification','Open verification','Account')`);
+   await this.audit.log(actor,'partner.handoff_created','partner_case',c.id,{taskKey:d.taskKey,handoffId:id},tx);
+   return {created:true};
+  });
+ }
+ async myHandoffs(actor:AuthUser) {
+  if(actor.supportSessionId) throw new ForbiddenException();
+  return (await this.db.execute(sql`SELECT h.id,h.expires_at FROM partner_verification_handoffs h
+   WHERE h.user_id=${actor.id} AND h.encrypted_url IS NOT NULL AND h.expires_at>now() ORDER BY h.created_at DESC`)).rows;
+ }
+ async openHandoff(actor:AuthUser,id:string) {
+  if(actor.supportSessionId||!actor.sessionId||!actor.authenticatedAt||Math.floor(Date.now()/1000)-actor.authenticatedAt>300)
+   throw new ForbiddenException('Sign in again to open your private verification.');
+  if(!z.string().uuid().safeParse(id).success) throw new NotFoundException();
+  return this.db.transaction(async tx=>{
+   const row=(await tx.execute<{encrypted_url:string;case_id:string}>(sql`SELECT encrypted_url,case_id FROM partner_verification_handoffs
+    WHERE id=${id} AND user_id=${actor.id} AND encrypted_url IS NOT NULL AND expires_at>now() FOR UPDATE`)).rows[0];
+   if(!row) throw new NotFoundException('This verification link has expired or was already opened.');
+   const url=decryptIdentity(row.encrypted_url);
+   const target=new URL(url),hosts=(process.env.VERIFLOW_PORTAL_HOSTS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+   if(target.protocol!=='https:'||target.username||target.password||target.port||!hosts.includes(target.hostname.toLowerCase())) throw new BadRequestException('This provider link is no longer approved.');
+   await tx.execute(sql`UPDATE partner_verification_handoffs SET encrypted_url=NULL,opened_at=now() WHERE id=${id}`);
+   await this.audit.log(actor,'partner.handoff_opened','partner_case',row.case_id,{handoffId:id},tx);
+   return {url};
+  });
+ }
+ async enableInbox(actor:AuthUser,key:string,input:unknown) {
+  this.office(actor); const d=parse(inboxInput,input);
+  if(key==='PLATFORM') throw new BadRequestException('Partner inboxes are for lender entities.');
+  return this.db.transaction(async tx=>{
+   const c=await this.ensure(actor,key,tx), org=await this.access(actor,key,tx);
+   if(!transportReady()) throw new ServiceUnavailableException('Verify the partner domain and configure the mail transport first.');
+   const slug=org.name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60);
+   if(!slug) throw new BadRequestException('A valid lender name is required.');
+   const address=slug+'@'+domain();
+   const duplicate=(await tx.execute(sql`SELECT 1 FROM partner_compliance_cases WHERE inbox_address=${address} AND id<>${c.id}`)).rows.length;
+   if(duplicate) throw new BadRequestException('This partner address is already allocated.');
+   await tx.execute(sql`UPDATE partner_compliance_cases SET inbox_address=${address},inbox_opt_in_ref=${d.optInReference},
+    inbox_provider_ref=${d.providerAcceptanceReference},inbox_enabled=true,updated_at=now() WHERE id=${c.id}`);
+   await this.audit.log(actor,'partner.inbox_enabled','partner_case',c.id,{address},tx); return {address};
+  });
+ }
+ async disableInbox(actor:AuthUser,key:string) {
+  this.office(actor); return this.db.transaction(async tx=>{
+   const c=await this.ensure(actor,key,tx);
+   await tx.execute(sql`UPDATE partner_compliance_cases SET inbox_enabled=false,updated_at=now() WHERE id=${c.id}`);
+   await this.audit.log(actor,'partner.inbox_disabled','partner_case',c.id,{},tx); return {saved:true};
+  });
+ }
+ async previewInbound(actor:AuthUser,key:string,id:string) {
+  this.office(actor);
+  if(!z.string().uuid().safeParse(id).success || !transportReady()) throw new NotFoundException();
+  const c=(await this.db.execute<Case>(sql`SELECT * FROM partner_compliance_cases WHERE entity_key=${key}`)).rows[0];
+  await this.access(actor,key);
+  if(!c || !c.inbox_enabled) throw new NotFoundException();
+  const m=(await this.db.execute<{provider_event_id:string;sender:string|null}>(sql`SELECT provider_event_id,sender
+   FROM partner_correspondence WHERE id=${id} AND case_id=${c.id} AND direction='INBOUND' AND status IN ('QUARANTINED','REVIEWED')`)).rows[0];
+  if(!m || !m.sender || !z.string().uuid().safeParse(m.provider_event_id).success) throw new NotFoundException();
+  const allowed=(process.env.PARTNER_PROVIDER_RECIPIENTS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+  if(!allowed.includes(m.sender)) throw new BadRequestException('Sender is not on the approved provider list.');
+  const response=await fetch('https://api.resend.com/emails/receiving/'+m.provider_event_id,{
+   headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY},redirect:'error',signal:AbortSignal.timeout(8000)});
+  if(!response.ok) throw new ServiceUnavailableException('Provider message is unavailable.');
+  const data=z.object({from:z.string(),to:z.array(z.string()),text:z.string().nullable().optional()}).safeParse(await response.json());
+  if(!data.success || !data.data.to.some(x=>x.toLowerCase()===c.inbox_address)) throw new BadRequestException('Message recipient does not match the case.');
+  const sender=data.data.from.match(/(?:^|<)([^<>\s]+@[^<>\s]+)(?:>|$)/)?.[1]?.toLowerCase();
+  if(sender!==m.sender) throw new BadRequestException('Message sender does not match the recorded event.');
+  const text=data.data.text??'';
+  if(/liveness|one.time|verification code|password|sign.in|bank account|identity number|id number|biometric/i.test(text))
+   return {held:true,preview:'Sensitive message held. Review it privately with the provider.'};
+  const safe=text.replace(/https?:\/\/[^\s]+|www\.[^\s]+/gi,'[link removed]').replace(/\b\d{4,}\b/g,'[number removed]').slice(0,4000);
+  await this.audit.log(actor,'partner.inbound_previewed','partner_message',id,{});
+  return {held:false,preview:safe};
+ }
+ async reviewInbound(actor:AuthUser,key:string,id:string,input:unknown) {
+  this.office(actor); const d=parse(reviewInput,input);
+  if(!z.string().uuid().safeParse(id).success || !clean(d.summary)) throw new BadRequestException('Use a short summary without links or codes.');
+  const preview=await this.previewInbound(actor,key,id);
+  if(preview.held) throw new BadRequestException('Sensitive messages must be handled privately with the provider.');
+  return this.db.transaction(async tx=>{
+   const c=await this.ensure(actor,key,tx);
+   const updated=await tx.execute(sql`UPDATE partner_correspondence SET body=${d.summary},status='REVIEWED',approved_by=${actor.id}
+    WHERE id=${id} AND case_id=${c.id} AND direction='INBOUND' AND status='QUARANTINED' AND sender IS NOT NULL RETURNING id`);
+   if(!updated.rows.length) throw new NotFoundException();
+   await this.audit.log(actor,'partner.inbound_reviewed','partner_message',id,{},tx); return {saved:true};
+  });
+ }
+ async draft(actor:AuthUser,key:string,input:unknown) {
+  const d=parse(draftInput,input);
+  if(!clean(d.subject)||!clean(d.body)) throw new BadRequestException('Remove links and verification codes. Use the provider portal for sensitive data.');
+  return this.db.transaction(async tx=>{
+   const c=await this.ensure(actor,key,tx);
+   if(!c.inbox_enabled) throw new BadRequestException('Enable the approved partner inbox first.');
+   const org=await this.access(actor,key,tx);
+   const owner=org.id ? (await tx.select({id:lenderOrgs.ownerUserId}).from(lenderOrgs).where(eq(lenderOrgs.id,org.id)))[0]?.id : null;
+   if(!actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN') && owner!==actor.id &&
+     !(await tx.execute(sql`SELECT 1 FROM partner_inbox_members WHERE case_id=${c.id} AND user_id=${actor.id} AND access='EDITOR'`)).rows.length)
+    throw new ForbiddenException('Your inbox access is read only.');
+   if(d.replyToId && !(await tx.execute(sql`SELECT 1 FROM partner_correspondence WHERE id=${d.replyToId} AND case_id=${c.id} AND direction='INBOUND' AND status='REVIEWED'`)).rows.length)
+     throw new NotFoundException();
+   const id=randomUUID();
+   await tx.execute(sql`INSERT INTO partner_correspondence(id,case_id,direction,recipient,subject,body,thread_ref,status,created_by)
+    VALUES(${id},${c.id},'DRAFT',${d.to.toLowerCase()},${d.subject},${d.body},${d.replyToId??null},'PENDING_REVIEW',${actor.id})`);
+   await this.audit.log(actor,'partner.draft_created','partner_case',c.id,{messageId:id},tx); return {id};
+  });
+ }
+ async send(actor:AuthUser,key:string,messageId:string) {
+  this.office(actor);
+  if(!z.string().uuid().safeParse(messageId).success) throw new NotFoundException();
+  if(!transportReady()) throw new ServiceUnavailableException('Partner mail transport is not configured.');
+  const allowed=(process.env.PARTNER_PROVIDER_RECIPIENTS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+  // Claim before sending. A failed or uncertain delivery requires review and must never be resent automatically.
+  const item=await this.db.transaction(async tx=>{
+   const c=await this.ensure(actor,key,tx);
+   const m=(await tx.execute<{recipient:string;subject:string;body:string;thread_ref:string|null}>(sql`SELECT recipient,subject,body,thread_ref FROM partner_correspondence
+    WHERE id=${messageId} AND case_id=${c.id} AND direction='DRAFT' AND status='PENDING_REVIEW' FOR UPDATE`)).rows[0];
+   if(!c.inbox_enabled||!c.inbox_address||!m||!allowed.includes(m.recipient)) throw new BadRequestException('Check the inbox and approved provider recipient.');
+   await tx.execute(sql`UPDATE partner_correspondence SET status='SENDING',approved_by=${actor.id} WHERE id=${messageId}`);
+   await this.audit.log(actor,'partner.send_approved','partner_case',c.id,{messageId},tx);
+   let thread:string|null=null;
+   if(m.thread_ref) {
+    const parent=(await tx.execute<{sender:string|null;thread_ref:string|null}>(sql`SELECT sender,thread_ref FROM partner_correspondence
+     WHERE id=${m.thread_ref} AND case_id=${c.id} AND direction='INBOUND' AND status='REVIEWED'`)).rows[0];
+    if(!parent || parent.sender!==m.recipient) throw new BadRequestException('Reply recipient must match the original sender.');
+    thread=parent.thread_ref;
+   }
+   return {...m,from:c.inbox_address,thread};
+  });
+  let success=false;
+  try {
+   const response=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+    headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'partner-'+messageId},
+    body:JSON.stringify({from:'XTRA-CASH on behalf of lender <'+item.from+'>',to:[item.recipient],subject:item.subject,text:item.body,...(item.thread?{headers:{'In-Reply-To':item.thread,References:item.thread}}:{})})});
+   success=response.ok;
+  } catch { /* Unknown delivery is held for manual review. */ }
+  await this.db.transaction(async tx=>{
+   await tx.execute(sql`UPDATE partner_correspondence SET status=${success?'ACCEPTED_BY_PROVIDER':'DELIVERY_UNCONFIRMED'},
+    sent_at=CASE WHEN ${success} THEN now() ELSE NULL END WHERE id=${messageId}`);
+   await this.audit.log(actor,'partner.send_result','partner_message',messageId,{accepted:success},tx);
+  });
+  return {accepted:success};
+ }
+ async inbound(raw:Buffer|undefined,headers:Record<string,unknown>,input:unknown) {
+  const secret=process.env.PARTNER_RESEND_WEBHOOK_SECRET;
+  if(!transportReady()||!secret?.startsWith('whsec_')) throw new ServiceUnavailableException('Partner inbox is disabled.');
+  const id=headers['svix-id'],ts=headers['svix-timestamp'],sig=headers['svix-signature'];
+  if(!raw||typeof id!=='string'||typeof ts!=='string'||typeof sig!=='string'||!/^\d{10}$/.test(ts)||Math.abs(Date.now()/1000-Number(ts))>300) throw new UnauthorizedException();
+  const mac=createHmac('sha256',Buffer.from(secret.slice(6),'base64')).update(id+'.'+ts+'.').update(raw).digest();
+  if(!sig.split(' ').some(s=>{const b=Buffer.from(s.replace(/^v1,/,''),'base64');return s.startsWith('v1,')&&b.length===mac.length&&timingSafeEqual(b,mac);})) throw new UnauthorizedException();
+  const event=z.object({type:z.literal('email.received'),data:z.object({email_id:z.string().uuid(),to:z.array(z.string()),from:z.string().max(254),message_id:z.string().max(254).optional()})}).safeParse(input);
+  if(!event.success) return {accepted:false};
+  const recipients=event.data.data.to.map(s=>s.trim().toLowerCase());
+  if(!recipients.length || recipients.length>20) return {accepted:false};
+  const cases=(await this.db.execute<Case>(sql`SELECT * FROM partner_compliance_cases WHERE inbox_enabled=true AND inbox_address IN (${sql.join(recipients.map(s=>sql`${s}`),sql`,`)})`)).rows;
+  if(cases.length!==1) return {accepted:false};
+  const address=event.data.data.from.match(/(?:^|<)([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9.-]+)(?:>|$)/)?.[1]?.toLowerCase();
+  const messageId=event.data.data.message_id;
+  const thread=messageId && /^<[a-zA-Z0-9._+@-]{3,240}>$/.test(messageId) ? messageId : null;
+  // Quarantine metadata only. Do not ingest bodies, attachments, links or codes into shared views.
+  await this.db.execute(sql`INSERT INTO partner_correspondence(id,case_id,direction,provider_event_id,sender,subject,body,status,thread_ref)
+   VALUES(${randomUUID()},${cases[0]!.id},'INBOUND',${event.data.data.email_id},${address??null},'Provider message awaiting review','','QUARANTINED',${thread})
+   ON CONFLICT(provider_event_id) DO NOTHING`);
+  return {accepted:true};
+ }
+}
+@Controller('partner-compliance')
+export class PartnerComplianceController {
+ constructor(private service:PartnerCompliance) {}
+ @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Get(':key/cover/:format')
+ async cover(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('format') f:string,@Res() res:Response) {
+  const bytes=await this.service.cover(a,k,f);
+  res.type(f==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Disposition','attachment; filename="provider-cover.'+f+'"');
+  res.send(Buffer.from(bytes));
+ }
+ @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Get('mine') mine(@CurrentUser() a:AuthUser){return this.service.mine(a);}
+ @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Get(':key') @Header('Cache-Control','private, no-store') read(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.read(a,k);}
+ @Roles('ADMIN','SUPER_ADMIN') @Put(':key/reference') reference(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.updateReference(a,k,b);}
+ @Roles('ADMIN','SUPER_ADMIN') @Put(':key/task') task(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.task(a,k,b);}
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/handoffs') handoff(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.handoff(a,k,b);}
+ @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Get('handoffs/mine') @Header('Cache-Control','private, no-store') mineHandoffs(@CurrentUser() a:AuthUser){return this.service.myHandoffs(a);}
+ @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post('handoffs/:id/open') @Header('Cache-Control','private, no-store') openHandoff(@CurrentUser() a:AuthUser,@Param('id') id:string){return this.service.openHandoff(a,id);}
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/people') person(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.addPerson(a,k,b);}
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/inbox/enable') enable(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.enableInbox(a,k,b);}
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/inbox/disable') disable(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.disableInbox(a,k);}
+ @Roles('ADMIN','SUPER_ADMIN') @Get(':key/messages/:id/preview') @Header('Cache-Control','private, no-store') preview(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.previewInbound(a,k,id);}
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/review') review(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.reviewInbound(a,k,id,b);}
+ @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/members') member(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.member(a,k,b);}
+ @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/members/revoke') revoke(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.member(a,k,b,true);}
+ @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/drafts') draft(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.draft(a,k,b);}
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/drafts/:id/send') send(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.send(a,k,id);}
+ @Public() @Post('inbound/email') @HttpCode(200) @Throttle({default:{limit:120,ttl:60000}})
+ inbound(@Req() r:{rawBody?:Buffer;headers:Record<string,unknown>;body:unknown}){return this.service.inbound(r.rawBody,r.headers,r.body);}
+}

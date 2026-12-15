@@ -1,0 +1,128 @@
+'use client';
+import { useState } from 'react';
+import { Alert, Button, Card, Field, Input, Textarea } from './components';
+import { useAction, useApi, useAuth } from './api';
+
+type Task = {status:string;evidence?:string;assignee?:string};
+type Message = {id:string;direction:string;sender:string|null;recipient:string|null;subject:string;body:string;status:string;created_at:string};
+type View = {entity:string;key:string;case:{provider_reference:string|null;tasks:Record<string,Task>;inbox_address:string|null;inbox_enabled:boolean}|null;
+ inboxOnly:boolean;canManageMembers:boolean;canDraft:boolean;members:{email:string;access:string}[];agencySigned:boolean;keys:string[];states:string[];messages:Message[];portals:{veriflow:string|null;click2pay:string|null};transportReady:boolean;reviewReady:boolean;livePayments:boolean};
+const title=(s:string)=>s.toLowerCase().replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+
+export function PartnerChecklist({entityKey,office=false}:{entityKey:string;office?:boolean}) {
+ const path='/partner-compliance/'+entityKey;
+ const data=useApi(c=>c.request<View>('GET',path),[path]);
+ if(data.error) return <Alert tone="red">{data.error}</Alert>;
+ if(!data.data) return null;
+ return <Checklist key={path} view={data.data} path={path} office={office} reload={()=>void data.reload()}/>;
+}
+function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boolean;reload:()=>void}) {
+ const {client}=useAuth();
+ const [memberEmail,setMemberEmail]=useState(''),[memberAccess,setMemberAccess]=useState('VIEWER');
+ const [ref,setRef]=useState(v.case?.provider_reference??'');
+ const [key,setKey]=useState('COMPANY_INTAKE'), [status,setStatus]=useState('REQUESTED'), [evidence,setEvidence]=useState(''), [assignee,setAssignee]=useState('');
+ const [handoffTask,setHandoffTask]=useState(''),[handoffUrl,setHandoffUrl]=useState('');
+ const [personName,setPersonName]=useState(''),[personEmail,setPersonEmail]=useState(''),[personRole,setPersonRole]=useState('DIRECTOR');
+ const [reviewId,setReviewId]=useState<string|null>(null),[summary,setSummary]=useState(''),[verified,setVerified]=useState(false);
+ const [preview,setPreview]=useState('');
+ const inspect=useAction(async(id:string)=>{
+  const result=await client.request<{held:boolean;preview:string}>('GET',path+'/messages/'+id+'/preview');
+  setReviewId(id);setPreview(result.preview);setSummary('');setVerified(false);
+ });
+ const [opt,setOpt]=useState(''),[accept,setAccept]=useState('');
+ const [to,setTo]=useState(''),[subject,setSubject]=useState(''),[body,setBody]=useState(''),[reply,setReply]=useState<string|undefined>();
+ const action=useAction(async(method:'POST'|'PUT',suffix:string,payload:unknown)=>{
+  await client.request(method,path+suffix,payload); reload(); return true;
+ });
+ const download=useAction(async(format:'pdf'|'docx')=>{
+  const blob=await client.blob(path+'/cover/'+format);
+  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='provider-cover.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+ });
+ const run=(method:'POST'|'PUT',suffix:string,payload:unknown)=>action.run(method,suffix,payload);
+ return <Card className="space-y-4">
+  <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-bold">{v.inboxOnly?"Partner inbox":"Partner compliance"} - {v.entity}</h2>
+   {!v.inboxOnly&&<span className="rounded-full bg-amber-100 px-3 py-1 text-xs text-amber-950">{v.reviewReady?'Ready for live review':'In progress'} · Live payments off</span>}</div>
+  {!v.inboxOnly&&<><p className="text-sm text-muted">Company case: {v.case?.provider_reference??'Not assigned'}</p>
+  {v.key!=='PLATFORM'&&<p className="text-xs text-muted">Internal agency agreement · {v.agencySigned?'Signed by both parties':'Awaiting signatures'}</p>}
+  <div className="flex flex-wrap gap-2">
+   {v.portals.veriflow&&<a className="font-semibold text-brand-purple underline" href={v.portals.veriflow} target="_blank" rel="noreferrer">Open VeriFlow portal</a>}
+   {v.portals.click2pay&&<a className="font-semibold text-brand-purple underline" href={v.portals.click2pay} target="_blank" rel="noreferrer">Open Click2Pay sandbox</a>}
+  </div>
+  <p className="text-xs text-muted">Personal verification links go directly to the named person. Record only evidence references here. Sandbox approval never enables live payments.</p>
+  <div className="divide-y divide-line">{v.keys.map(k=><div key={k} className="flex items-center justify-between gap-2 py-2 text-sm">
+   <span>{k.startsWith('PERSON_') ? (v.case?.tasks[k]?.assignee??'Named person') : title(k)}{!k.startsWith('PERSON_')&&v.case?.tasks[k]?.assignee&&<small className="block text-muted">{v.case.tasks[k]?.assignee}</small>}</span>
+   <span className="rounded-full bg-surface px-2 py-1 text-xs">{title(v.case?.tasks[k]?.status??'NOT_STARTED')}</span>
+  </div>)}</div>
+  <div className="flex flex-wrap gap-2">
+   <Button size="sm" variant="secondary" onClick={()=>download.run('pdf')}>PDF cover sheet</Button>
+   <Button size="sm" variant="secondary" onClick={()=>download.run('docx')}>Word cover sheet</Button>
+  </div>
+  {download.error&&<Alert tone="red">{download.error}</Alert>}</>}
+  {office&&<details className="rounded-xl border border-line p-3"><summary className="cursor-pointer font-semibold">Manage case and checks</summary>
+   <div className="mt-3 space-y-3">
+    <Field label="Provider case reference"><Input value={ref} onChange={e=>setRef(e.target.value)} disabled={!!v.case?.provider_reference}/></Field>
+    <Button size="sm" disabled={!!v.case?.provider_reference||ref.trim().length<3} onClick={()=>run('PUT','/reference',{reference:ref})}>Save case</Button>
+    <Field label="Check"><select className="w-full rounded-lg border p-2" value={key} onChange={e=>setKey(e.target.value)}>{v.keys.map(k=><option key={k} value={k}>{k.startsWith('PERSON_') ? v.case?.tasks[k]?.assignee : title(k)}</option>)}</select></Field>
+    <Field label="Status"><select className="w-full rounded-lg border p-2" value={status} onChange={e=>setStatus(e.target.value)}>{v.states.map(k=><option key={k} value={k}>{title(k)}</option>)}</select></Field>
+    <Field label="Evidence reference"><Input value={evidence} onChange={e=>setEvidence(e.target.value)} placeholder="Provider confirmation reference"/></Field>
+    <Field label="Assigned person (optional)"><Input value={assignee} onChange={e=>setAssignee(e.target.value)}/></Field>
+    <details className="rounded-lg border p-2"><summary className="cursor-pointer font-semibold">Assign personal verification</summary>
+     <div className="mt-2 space-y-2">
+      <Field label="Name"><Input value={personName} onChange={e=>setPersonName(e.target.value)}/></Field>
+      <Field label="Registered account email"><Input type="email" value={personEmail} onChange={e=>setPersonEmail(e.target.value)}/></Field>
+      <Field label="Role"><select className="w-full rounded-lg border p-2" value={personRole} onChange={e=>setPersonRole(e.target.value)}>
+       {['PRIMARY_CONTACT','DIRECTOR','OTHER'].map(r=><option key={r} value={r}>{title(r)}</option>)}</select></Field>
+      <Button size="sm" disabled={!v.case?.provider_reference||!personName||!personEmail} onClick={()=>run('POST','/people',{name:personName,email:personEmail,role:personRole})}>Assign and notify</Button>
+     </div></details>
+    <details className="rounded-lg border p-2"><summary className="cursor-pointer font-semibold">Send private verification link</summary>
+     <div className="mt-2 space-y-2">
+      <Field label="Named person"><select className="w-full rounded-lg border p-2" value={handoffTask} onChange={e=>setHandoffTask(e.target.value)}>
+       <option value="">Select person</option>{v.keys.filter(k=>k.startsWith('PERSON_')).map(k=><option key={k} value={k}>{v.case?.tasks[k]?.assignee??'Named person'}</option>)}</select></Field>
+      <Field label="Provider-issued link"><Input type="password" autoComplete="off" value={handoffUrl} onChange={e=>setHandoffUrl(e.target.value)}/></Field>
+      <Button size="sm" disabled={!handoffTask||!handoffUrl} onClick={async()=>{if(await run('POST','/handoffs',{taskKey:handoffTask,url:handoffUrl})){setHandoffUrl('');setHandoffTask('');}}}>Send privately</Button>
+     </div></details>
+    <Button size="sm" disabled={!v.case?.provider_reference} onClick={()=>run('PUT','/task',{key,status,...(evidence?{evidence}:{}),...(assignee?{assignee}:{})})}>Save check</Button>
+   </div></details>}
+  <details className="rounded-xl border border-line p-3"><summary className="cursor-pointer font-semibold">Partner inbox</summary>
+   <div className="mt-3 space-y-3">
+    <p className="text-sm">{v.case?.inbox_enabled?v.case.inbox_address:'Inbox not enabled'}</p>
+    {office&&v.key!=='PLATFORM'&&(!v.case?.inbox_enabled?<><p className="text-xs text-muted">{v.transportReady?'Record lender opt-in and provider acceptance first.':'Mail transport and domain verification are required.'}</p>
+     <Field label="Lender opt-in reference"><Input value={opt} onChange={e=>setOpt(e.target.value)}/></Field>
+     <Field label="Provider acceptance reference"><Input value={accept} onChange={e=>setAccept(e.target.value)}/></Field>
+     <Button size="sm" disabled={!v.transportReady||opt.length<3||accept.length<3} onClick={()=>run('POST','/inbox/enable',{optInReference:opt,providerAcceptanceReference:accept})}>Enable inbox</Button></>:
+     <Button size="sm" variant="secondary" onClick={()=>run('POST','/inbox/disable',{})}>Disable inbox</Button>)}
+    {v.messages.map(m=><div key={m.id} className="rounded-lg bg-surface p-2 text-sm"><b>{m.subject}</b><p>{title(m.status)} · {m.sender??m.recipient}</p>
+     {m.body&&<p className="whitespace-pre-wrap">{m.body}</p>}
+     {m.direction==='DRAFT'&&m.status==='PENDING_REVIEW'&&office&&<Button size="sm" onClick={()=>{if(window.confirm('Approve and send this draft to '+m.recipient+'?'))run('POST','/drafts/'+m.id+'/send',{});}}>Approve and send</Button>}
+     {m.direction==='INBOUND'&&m.status==='QUARANTINED'&&office&&<Button size="sm" variant="secondary" loading={inspect.loading} onClick={()=>inspect.run(m.id)}>Review message</Button>}
+     {m.direction==='INBOUND'&&m.status==='REVIEWED'&&<Button size="sm" variant="secondary" onClick={()=>{setReply(m.id);setTo(m.sender??'');setSubject('Re: provider correspondence');}}>Draft reply</Button>}
+    </div>)}
+    {office&&reviewId&&<div className="space-y-2 rounded-lg border p-3">
+      <p className="max-h-60 overflow-auto whitespace-pre-wrap text-sm">{preview}</p>
+      <Field label="Shareable summary"><Textarea value={summary} onChange={e=>setSummary(e.target.value)}/></Field>
+      <label className="flex gap-2 text-sm"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/>I verified the sender and removed personal links, codes and sensitive data.</label>
+      <Button size="sm" disabled={!verified||summary.length<10} onClick={async()=>{const result=await action.run('POST','/messages/'+reviewId+'/review',{summary,verified});if(result){setReviewId(null);setPreview('');}}}>Publish summary</Button>
+      <Button size="sm" variant="secondary" onClick={()=>{setReviewId(null);setPreview('');}}>Close</Button>
+    </div>}
+    {v.canManageMembers&&<details className="rounded-lg border p-2"><summary className="cursor-pointer font-semibold">Manage staff access</summary>
+     <div className="mt-2 space-y-2">
+      {v.members.map(m=><div key={m.email} className="flex items-center justify-between gap-2 text-sm"><span>{m.email} · {title(m.access)}</span>
+       <Button size="sm" variant="secondary" onClick={()=>run('POST','/members/revoke',{email:m.email,access:m.access})}>Revoke</Button></div>)}
+      <Field label="Registered staff email"><Input type="email" value={memberEmail} onChange={e=>setMemberEmail(e.target.value)}/></Field>
+      <Field label="Access"><select className="w-full rounded-lg border p-2" value={memberAccess} onChange={e=>setMemberAccess(e.target.value)}>
+       <option value="VIEWER">View only</option><option value="EDITOR">View and draft</option></select></Field>
+      <Button size="sm" disabled={!memberEmail} onClick={()=>run('POST','/members',{email:memberEmail,access:memberAccess})}>Grant access</Button>
+     </div></details>}
+    {v.case?.inbox_enabled&&v.canDraft&&<><Field label="Provider recipient"><Input value={to} onChange={e=>setTo(e.target.value)}/></Field>
+     <Field label="Subject"><Input value={subject} onChange={e=>setSubject(e.target.value)}/></Field>
+     <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="secondary" onClick={()=>setBody('Thank you for your update. We will review the outstanding items and respond with the next steps.')}>Acknowledge</Button>
+      <Button size="sm" variant="secondary" onClick={()=>setBody('Please confirm the outstanding requirements for this company case and the next steps.')}>Request next steps</Button>
+     </div>
+     <Field label="Draft (no links or codes)"><Textarea value={body} onChange={e=>setBody(e.target.value)}/></Field>
+     <Button size="sm" onClick={()=>run('POST','/drafts',{to,subject,body,...(reply?{replyToId:reply}:{})})}>Save for review</Button></>}
+   </div></details>
+  {inspect.error&&<Alert tone="red">{inspect.error}</Alert>}
+  {action.error&&<Alert tone="red">{action.error}</Alert>}
+ </Card>;
+}

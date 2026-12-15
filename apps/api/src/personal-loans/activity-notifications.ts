@@ -23,7 +23,7 @@ export function notificationUrl(path: string) {
     url.hash = 'invite=' + lenderInviteToken(inviteId);
     return url.toString();
   }
-  if (path !== lenderPortalPath && !/^\/lender\/loans(?:\?loan=[0-9a-f-]{36})?$/i.test(path) && !/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|loans\/[A-Za-z0-9-]+|pay|wallet|data-vault)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
+  if (path !== lenderPortalPath && !/^\/lender\/loans(?:\?loan=[0-9a-f-]{36})?$/i.test(path) && !/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|loans\/[A-Za-z0-9-]+|pay|wallet|data-vault|partner-verification)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
     throw new BadRequestException('Notification destination unavailable.');
   if (/^\/lender\/loans(?:\?loan=[0-9a-f-]{36})?$/i.test(path)) return new URL(path, process.env.LENDER_APP_URL || process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com').toString();
   const admin = path === '/money' || path.startsWith('/applications/');

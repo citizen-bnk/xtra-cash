@@ -5,7 +5,7 @@ import { LenderCapacity } from '@xtra/ui';
 import { use, useState } from 'react';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { bpsToPercent, DOCUMENT_LABELS, type DocumentType, formatZAR } from '@xtra/shared';
-import { AgencyContract, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { LogoEditor, PartnerChecklist, AgencyContract, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 export default function LenderDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -107,6 +107,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
           <Button type="submit" loading={requestDocuments.loading}>Queue email</Button>
         </form>
       </Modal>}
+      {l.agencyOnboarding && <><PartnerChecklist entityKey={id} office /><LogoEditor lenderId={id}/></>}
       {l.agencyOnboarding && me?.roles.includes('SUPER_ADMIN') && <AgencyContract lenderId={id} />}
       {!l.agencyOnboarding && <><FeeCommitment lenderId={id} />
       <LenderCapacity path={`/admin/lenders/${id}/capacity`} /></>}

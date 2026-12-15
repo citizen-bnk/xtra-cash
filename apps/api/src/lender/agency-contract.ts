@@ -40,6 +40,7 @@ type Side = 'LENDER' | 'PLATFORM';
 
 export type AgencySnapshot = {
   version: string; terms: string; lenderName: string; lenderCompany: string; ncrNumber: string;
+  logoVersionId?: string | null;
   lenderRepresentative: string; platformRepresentative: string;
   lenderAuthorityRef: string; platformAuthorityRef: string; legalApprovalRef: string;
 };
@@ -135,12 +136,14 @@ export class LenderAgencyContracts {
         await tx.execute(sql`UPDATE lender_agency_contracts SET superseded_at=now() WHERE id=${previous.id}`);
         await this.audit.log(actor,'lender.agency_contract_superseded','lender',org.id,{contractId:previous.id,digest:previous.digest},tx);
       }
+      const logo = (await tx.execute<{active_logo_version:string|null}>(sql`SELECT active_logo_version FROM lender_orgs WHERE id=${org.id}`)).rows[0];
       const snapshot: AgencySnapshot = {
+        logoVersionId: logo?.active_logo_version ?? null,
         version:input.version, terms:input.terms, lenderName:org.name, lenderCompany:org.registrationNumber, ncrNumber:org.ncrNumber,
         lenderRepresentative:representative(lu), platformRepresentative:representative(pu),
         lenderAuthorityRef:input.lenderAuthorityRef, platformAuthorityRef:input.platformAuthorityRef, legalApprovalRef:input.legalApprovalRef,
       };
-      await validateContractText(Object.values(snapshot));
+      await validateContractText(Object.values(snapshot).filter((v): v is string => typeof v === 'string'));
       const contractId = randomUUID();
       const digest = integrity(snapshot, contractId, lu.id, pu.id);
       await tx.execute(sql`INSERT INTO lender_agency_contracts(id,lender_id,lender_user_id,platform_user_id,snapshot,digest)
@@ -220,7 +223,11 @@ export class LenderAgencyContracts {
       'This is a generated evidence copy. A typed mark is not a certificate-based PDF signature.',
       ...(format === 'docx' ? ['Editable reference copy; edits do not change the executed record.'] : []),
     ];
-    return format === 'pdf' ? makeAgencyPdf(lines) : makeAgencyDocx(lines);
+    const logo = s.logoVersionId ? (await this.db.execute<{png:Buffer}>(sql`SELECT png FROM lender_logo_versions
+      WHERE id=${s.logoVersionId} AND lender_id=${org.id}`)).rows[0]?.png : undefined;
+    if (s.logoVersionId && !logo) throw new ConflictException('The issued logo version is unavailable.');
+    const brand = Object.hasOwn(s,'logoVersionId') ? {name:s.lenderName,logo:logo ? Buffer.from(logo) : undefined} : undefined;
+    return format === 'pdf' ? makeAgencyPdf(lines,brand) : makeAgencyDocx(lines,brand);
   }
 }
 
