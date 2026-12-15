@@ -10,11 +10,18 @@ const labels: Record<LendingProduct, string> = { BNPL: 'BNPL', PERSONAL: 'Person
 
 export function LenderDashboard() {
   const org = useApi(c => c.lender.org());
+  const funding = useApi(c => c.lender.funding());
   const [interval, setInterval] = useState(5000);
   const pulse = useLenderPerformance(interval);
   const baseline = useRef<number | null>(null);
   useEffect(() => { if (pulse.data && baseline.current === null) baseline.current = pulse.data.totals.estimatedAccruedMicros; }, [pulse.data]);
   if (!org.data || !pulse.data) return org.error || pulse.error ? <Alert tone="amber" title="Your dashboard is reconnecting">{org.error || pulse.error} {org.error ? <button type="button" className="font-semibold underline" onClick={org.reload}>Try again</button> : 'Your figures will update when the connection returns.'}</Alert> : <Loading />;
+  if (org.data.accreditationStatus !== 'ACCREDITED') return <div className="space-y-4">
+    <PageHeader title="Lender workspace" actions={<StatusBadge status={org.data.accreditationStatus}/>}/>
+    <Alert tone="amber" title="Accreditation required">{org.data.reviewNotes || 'Complete or track accreditation before using lender operations.'}
+      <div className="mt-3"><Link href="/lender/accreditation" className="font-semibold underline">View accreditation</Link></div>
+    </Alert>
+  </div>;
   const o = org.data, s = pulse.data, t = s.totals;
   const state = !pulse.visible ? 'Paused' : pulse.error ? 'Reconnecting' : 'Live';
   const change = t.estimatedAccruedMicros - (baseline.current ?? t.estimatedAccruedMicros);
@@ -50,6 +57,6 @@ export function LenderDashboard() {
       <p className="mt-2 text-xs text-muted">Applications contribute only after a loan is funded. A stream with no funded loans stays at zero.</p>
     </Card>
     {(s.loansInArrears > 0 || s.pendingApplications > 0) && <div className="flex flex-wrap gap-4 rounded-xl bg-brand-soft px-4 py-3 text-sm font-semibold">{s.loansInArrears > 0 && <Link href="/lender/loans?status=IN_ARREARS" className="underline">{s.loansInArrears} {s.loansInArrears === 1 ? 'loan needs' : 'loans need'} attention</Link>}{s.pendingApplications > 0 && <Link href="/lender/applications" className="underline">{s.pendingApplications} {s.pendingApplications === 1 ? 'application' : 'applications'} to review</Link>}</div>}
-    <div className="flex flex-wrap gap-2"><Link href="/lender/funds"><Button variant="accent">Load funds</Button></Link><Link href="/lender/offers"><Button variant="secondary">Manage offers · {s.activeOffers} live</Button></Link></div>
+    <div className="flex flex-wrap gap-2"><Link href="/lender/funds"><Button variant="accent">{funding.data?.some(f=>f.type==='LOAD' && f.status==='PENDING') ? 'View pending funding' : 'Load funds'}</Button></Link><Link href="/lender/offers"><Button variant="secondary">Manage offers · {s.activeOffers} live</Button></Link></div>
   </div>;
 }
