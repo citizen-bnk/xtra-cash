@@ -168,6 +168,7 @@ export const lenderOrgs = pgTable(
     contactEmail: text('contact_email').notNull(),
     contactPhone: text('contact_phone').notNull(),
     accreditationStatus: accreditationEnum('accreditation_status').notNull().default('DRAFT'),
+    agencyOnboarding: boolean('agency_onboarding').notNull().default(false),
     assistedAccreditation: boolean('assisted_accreditation').notNull().default(false),
     accreditationFeeCents: integer('accreditation_fee_cents').notNull().default(0),
     accreditationFeePaid: boolean('accreditation_fee_paid').notNull().default(false),

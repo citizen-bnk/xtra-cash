@@ -1,0 +1,133 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { PGlite } = require('@electric-sql/pglite');
+const { readMigrationFiles } = require('drizzle-orm/migrator');
+const { drizzle } = require('drizzle-orm/pglite');
+const { Test } = require('@nestjs/testing');
+const request = require('supertest');
+const { PDFDocument } = require('pdf-lib');
+const jwtValidate = require('node:crypto');
+
+process.env.NODE_ENV = 'test';
+process.env.LENDER_AGENCY_ESIGN_ENABLED = 'true';
+process.env.LENDER_AGENCY_APPROVED_TEMPLATE = JSON.stringify({version:'preview-1',terms:'These are reusable synthetic lender agency terms for staging. Each legal entity remains responsible for the roles presented in the lender-led onboarding workflow. No live transactions are authorised.',legalApprovalRef:'synthetic approval'});
+process.env.JWT_SECRET = 'isolated-lender-onboarding-test-secret';
+process.env.RESEND_API_KEY = 'isolated-resend-test-key';
+process.env.NOTIFICATION_FROM_EMAIL = 'notifications@notify.xtra-cash.com';
+process.env.CUSTOMER_APP_URL = 'https://xtra-cash.com';
+delete process.env.NOTIFICATION_EMAIL_NOT_BEFORE;
+delete process.env.VAPID_PUBLIC_KEY;
+delete process.env.VAPID_PRIVATE_KEY;
+
+const schema = require('../dist/db/schema');
+const { AppModule } = require('../dist/app.module');
+const { configureApp } = require('../dist/setup');
+const { AuthService } = require('../dist/auth/auth.service');
+
+async function main() {
+  const pg = new PGlite();
+  const originalFetch = global.fetch;
+  const emails = [];
+  let app;
+  global.fetch = async (url, options) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    emails.push(JSON.parse(options.body));
+    return Response.json({ id: 'sandbox-email-' + emails.length });
+  };
+  try {
+    const migrations = readMigrationFiles({ migrationsFolder: path.join(__dirname, '../drizzle') });
+    for (const migration of migrations) {
+      for (const statement of migration.sql) if (statement.trim()) await pg.exec(statement);
+    }
+    const db = drizzle(pg, { schema });
+    const module = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider('DB_BUNDLE')
+      .useValue({ db, pool: { query: (...args) => pg.query(...args), end: () => pg.close() } })
+      .compile();
+    app = module.createNestApplication({ rawBody: true, logger: false });
+    configureApp(app);
+    await app.init();
+    const http = () => request(app.getHttpServer());
+    const auth = token => ({ Authorization: 'Bearer ' + token });
+    const check = status => response => assert.equal(response.status, status, JSON.stringify(response.body));
+    const [admin] = await db.insert(schema.users).values({
+      firstName: 'Test', lastName: 'Admin', roles: ['SUPER_ADMIN'], referralCode: 'ONBOARDADMIN',
+    }).returning();
+    const staff = auth((await app.get(AuthService).issueTokens(admin)).accessToken);
+    const email = 'lender-onboarding@test.invalid';
+    const { body: invite } = await http().post('/lender-onboarding/invitations').set(staff)
+      .send({ name: 'Isolated Lender Ltd', email, registrationNumber:'2099/123456/07', ncrNumber:'NCRCP-ISOLATED', agencyOnboarding:true }).expect(check(201));
+    const sent = emails.find(mail => mail.to.includes(email));
+    assert.ok(sent, 'The invitation must be dispatched');
+    const url = new URL(sent.text.match(/https:\/\/xtra-cash\.com\/lender-invite#invite=\S+/)[0]);
+    const token = new URLSearchParams(url.hash.slice(1)).get('invite');
+    await http().post('/lender-onboarding/open').send({ token }).expect(check(201));
+    const password = 'Isolated-Test-Password-2026!';
+    await http().post('/lender-onboarding/claim')
+      .send({ token, firstName: 'Test', lastName: 'Lender', password, consent: true }).expect(check(201));
+    await http().post('/lender-onboarding/open').send({ token }).expect(check(404));
+    const { body: login } = await http().post('/auth/login').send({ identifier: email, password }).expect(check(200));
+    const lender = auth(login.accessToken);
+    const lenderPath='/lender/agency-contract';
+    const adminPath='/admin/lenders/'+invite.id;
+    const officePath=adminPath+'/agency-contract';
+    const { body: pending } = await http().get(lenderPath).set(lender).expect(check(200));
+    assert.equal(pending.planned,true);
+    assert.equal(pending.id,undefined);
+    assert.equal(pending.preview.version,'preview-1');
+    assert.equal(pending.preview.lenderName,'Isolated Lender Ltd');
+    const terms={version:'synthetic-1',
+      terms:'A synthetic test agreement for the test lender and test platform. This document permits review and training only. The test lender supplies any lending decisions. No platform custody or real payments are authorised.',
+      lenderAuthorityRef:'test lender authority',platformAuthorityRef:'test platform authority',
+      legalApprovalRef:'test legal approval',approved:true};
+    const {body:first}=await http().post(officePath+'/issue').set(staff).send(terms).expect(check(201));
+    const {body:second}=await http().post(officePath+'/issue').set(staff).send({...terms,version:'synthetic-2',replaceDigest:first.digest}).expect(check(201));
+    assert.notEqual(first.digest,second.digest);
+    const approval=(c,mark,remember=false)=>({contractId:c.id,digest:c.digest,mark,accept:true,remember});
+    const lenderSign = (account,body,status) => http().post(lenderPath+'/sign').set(account).send(body).expect(check(status));
+    await lenderSign(lender,approval(first,'Test Lender'),409);
+    await http().post(officePath+'/sign').set(staff).send(approval(second,'Test Admin')).expect(check(409));
+    const [outside]=await db.insert(schema.users).values({firstName:'Outside',lastName:'Lender',roles:['LENDER'],referralCode:'OUTSIDE01'}).returning();
+    const outsider=auth((await app.get(AuthService).issueTokens(outside)).accessToken);
+    const {body:outsideView}=await http().get(lenderPath).set(outsider).expect(check(200));
+    assert.equal(outsideView.planned,false);
+    await http().get(lenderPath+'/'+second.id+'/export/pdf').set(outsider).expect(check(404));
+    const lu=await db.query.users.findFirst({where:(t,{eq})=>eq(t.email,email)});
+    const stale=auth((await app.get(AuthService).issueTokens(lu,new Date(Date.now()-301000))).accessToken);
+    await lenderSign(stale,approval(second,'Test Lender'),403);
+    await lenderSign(lender,approval(second,'Test Lender',true),201);
+    await lenderSign(lender,approval(second,'Test Lender',true),201);
+    const {body:done}=await http().post(officePath+'/sign').set(staff).send(approval(second,'Test Admin')).expect(check(201));
+    assert.equal(done.fullySigned,true);
+    const {body:state}=await http().get(lenderPath).set(lender).expect(check(200));
+    assert.equal(state.savedMark,'Test Lender');
+    assert.equal(state.signatures.length,2);
+    assert.equal(state.canSign,false);
+    assert.equal(state.snapshot.version,'synthetic-2');
+    const hashMatch=jwtValidate.createHash('sha256').update(JSON.stringify([second.id,lu.id,admin.id,Object.fromEntries(Object.entries(state.snapshot).sort(([a],[b])=>a<b?-1:a>b?1:0))])).digest('hex');
+    assert.equal(hashMatch,second.digest);
+    await http().post(officePath+'/issue').set(staff).send({...terms,version:'invalid',replaceDigest:second.digest}).expect(check(409));
+    await http().post(adminPath+'/review').set(staff).send({status:'ACCREDITED'}).expect(check(400));
+    await assert.rejects(pg.query("UPDATE lender_orgs SET accreditation_status='ACCREDITED' WHERE id=$1",[invite.id]),/agency_onboarding_no_legacy_money/);
+    const binary=(res,cb)=>{const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>cb(null,Buffer.concat(chunks)));};
+    const getExport=(format)=>http().get(lenderPath+'/'+second.id+'/export/'+format).set(lender).buffer(true).parse(binary).expect(check(200));
+    const pdf=await getExport('pdf');
+    assert.match(pdf.headers['cache-control'],/no-store/);
+    assert.ok((await PDFDocument.load(pdf.body)).getPageCount()>0);
+    const word=await getExport('docx');
+    assert.match(word.headers['content-type'],/wordprocessingml/);
+    assert.equal(word.body.readUInt32LE(),0x04034b50);
+    assert.ok(word.body.includes(Buffer.from('Test Admin')));
+    assert.ok(word.body.includes(Buffer.from(second.digest)));
+    assert.ok(word.body.includes(Buffer.from('Editable reference copy')));
+    const rows=(await pg.query('SELECT side,mark FROM lender_agency_signatures WHERE contract_id=$1',[second.id])).rows;
+    assert.equal(rows.length,2);
+    console.log('PASS: invitation, isolation, stale session and versions, two-party signing, PDF/DOCX, and live-funding hold');
+  } finally {
+    global.fetch = originalFetch;
+    if (app) await app.close();
+    else await pg.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

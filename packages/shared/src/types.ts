@@ -270,6 +270,7 @@ export interface LenderDocument {
 }
 
 export interface LenderOrg {
+  agencyOnboarding?: boolean;
   id: string;
   ownerUserId: string;
   name: string;

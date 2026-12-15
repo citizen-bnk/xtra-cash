@@ -239,6 +239,7 @@ export class AdminService {
       const [l] = await tx.select().from(lenderOrgs).where(eq(lenderOrgs.id, id)).for('update');
       if (!l) throw new NotFoundException();
       if (status === 'ACCREDITED') {
+        if (l.agencyOnboarding) throw new BadRequestException('Lender-led signing does not enable Credit Mall funding. This provider-led route must remain inactive.');
         if (l.assistedAccreditation && !l.accreditationFeePaid) throw new BadRequestException('The assisted accreditation fee has not been paid');
         if (!l.ncrNumber) throw new BadRequestException('Capture the lender NCR registration number before accrediting');
         const managed = await tx.execute(sql`SELECT claimed_at FROM lender_onboarding_invites WHERE lender_id=${id} ORDER BY created_at DESC LIMIT 1`);

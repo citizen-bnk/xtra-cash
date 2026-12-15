@@ -177,6 +177,7 @@ export class LenderService {
       ownerId=row.ownerUserId;
     }
     const org = await this.orgFor(ownerId);
+    if (org.agencyOnboarding && assisted) throw new BadRequestException('Assisted accreditation fees are not available on this route.');
     if (!['DRAFT','REJECTED','UNDER_REVIEW'].includes(org.accreditationStatus)) throw new BadRequestException(`Accreditation is already ${org.accreditationStatus}`);
     if (org.accreditationStatus === 'UNDER_REVIEW') {
       const requiresCorrection=org.documents.some(d=>d.status==='REJECTED');
@@ -210,7 +211,7 @@ export class LenderService {
 
   async payAccreditationFee(user: AuthUser) {
     const org = await this.orgFor(user.id);
-    if (!org.assistedAccreditation || org.accreditationFeePaid) throw new BadRequestException('No accreditation fee is due');
+    if (org.agencyOnboarding || !org.assistedAccreditation || org.accreditationFeePaid) throw new BadRequestException('No accreditation fee is due');
     const pay = await this.gateway.collect({ amountCents: org.accreditationFeeCents, reference: `ACCR-${org.id}`, payerUserId: user.id });
     if (!pay.success) throw new BadRequestException('Payment failed');
     await this.db.transaction(async (tx) => {

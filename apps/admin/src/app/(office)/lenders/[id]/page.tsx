@@ -5,11 +5,11 @@ import { LenderCapacity } from '@xtra/ui';
 import { use, useState } from 'react';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { bpsToPercent, DOCUMENT_LABELS, type DocumentType, formatZAR } from '@xtra/shared';
-import { Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { AgencyContract, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 export default function LenderDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { client } = useAuth();
+  const { client, me } = useAuth();
   const toast = useToast();
   const lender = useApi((c) => c.admin.lender(id), [id]);
   const invitation = useApi(c => c.request<{ status: string | null; error_code: string | null; claimed_at: string | null } | null>(
@@ -91,7 +91,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
               {label:'Request documents or resend invitation',onSelect:()=>setRequesting(true)},
               ...(['DRAFT','REJECTED'].includes(st)?[{label:'Submit completed record',onSelect:()=>submitRecord.run(),disabled:submitRecord.loading}]:[]),
               ...(st === 'SUBMITTED' ? [{ label: 'Start accreditation review', onSelect: () => setDecision('UNDER_REVIEW') }] : []),
-              ...(['SUBMITTED', 'UNDER_REVIEW', 'SUSPENDED', 'REJECTED'].includes(st) ? [{ label: 'Accredit lender', onSelect: () => setDecision('ACCREDITED') }] : []),
+              ...(!l.agencyOnboarding && ['SUBMITTED', 'UNDER_REVIEW', 'SUSPENDED', 'REJECTED'].includes(st) ? [{ label: 'Accredit lender', onSelect: () => setDecision('ACCREDITED') }] : []),
               ...(['SUBMITTED', 'UNDER_REVIEW'].includes(st) ? [{ label: 'Reject lender', onSelect: () => setDecision('REJECTED') }] : []),
               ...(st === 'ACCREDITED' ? [{ label: 'Suspend lender', onSelect: () => setDecision('SUSPENDED') }] : []),
             ]} />
@@ -107,8 +107,9 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
           <Button type="submit" loading={requestDocuments.loading}>Queue email</Button>
         </form>
       </Modal>}
-      <FeeCommitment lenderId={id} />
-      <LenderCapacity path={`/admin/lenders/${id}/capacity`} />
+      {l.agencyOnboarding && me?.roles.includes('SUPER_ADMIN') && <AgencyContract lenderId={id} />}
+      {!l.agencyOnboarding && <><FeeCommitment lenderId={id} />
+      <LenderCapacity path={`/admin/lenders/${id}/capacity`} /></>}
       {l.assistedAccreditation && (
         <Alert tone={l.accreditationFeePaid ? 'blue' : 'amber'} title="Assisted accreditation">
           Fee {formatZAR(l.accreditationFeeCents)} — {l.accreditationFeePaid ? 'paid' : 'not yet paid (cannot accredit until paid)'}. Compliance helps this lender obtain NCR registration and documents.

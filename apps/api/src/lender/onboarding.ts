@@ -19,6 +19,7 @@ import { LenderService } from './lender.service';
 const short = z.string().trim().min(2).max(120);
 const invitation = z.object({ name: short, email: z.email().max(254).transform(v => v.toLowerCase()),
   contactPhone: z.string().trim().min(10).max(15).optional(),
+  agencyOnboarding: z.literal(true).optional(),
   registrationNumber: z.string().trim().min(4).max(40).optional(),
   ncrNumber: z.string().trim().min(4).max(40).optional(),
 }).strict();
@@ -41,6 +42,8 @@ export class LenderOnboarding {
 
   async provision(user: AuthUser, input: z.infer<typeof invitation>) {
     await this.access(user);
+    if (input.agencyOnboarding && (!user.roles.includes('SUPER_ADMIN') || process.env.LENDER_AGENCY_ESIGN_ENABLED !== 'true')) throw new ForbiddenException('Lender-led onboarding is not enabled for this account.');
+    if (input.agencyOnboarding && (!input.registrationNumber || !input.ncrNumber)) throw new BadRequestException('Enter the lender company and NCR numbers for this onboarding route.');
     const officeDetails = admin(user) ? { registrationNumber:input.registrationNumber, ncrNumber:input.ncrNumber } : {};
     return this.db.transaction(async tx => {
       let account = await tx.query.users.findFirst({ where: sql`lower(${users.email}) = ${input.email}` });
@@ -56,7 +59,7 @@ export class LenderOnboarding {
         account = created;
       }
       const [lender] = await tx.insert(lenderOrgs).values({ ownerUserId:account.id, name:input.name,
-        contactEmail:account.email ?? input.email, contactPhone:account.phone ?? '', ...officeDetails,
+        contactEmail:account.email ?? input.email, contactPhone:account.phone ?? '', agencyOnboarding:input.agencyOnboarding ?? false, ...officeDetails,
       }).returning({ id:lenderOrgs.id });
       await this.invite(tx,user,lender.id,account.id);
       return { ...lender, existingAccount };
@@ -182,6 +185,10 @@ export class LenderOnboarding {
 @Roles('SALES_REP','ADMIN','SUPER_ADMIN')
 export class LenderOnboardingController {
   constructor(private onboarding:LenderOnboarding, private lender:LenderService) {}
+  @Roles('SUPER_ADMIN') @Get('agency-configuration') @Header('Cache-Control','private, no-store')
+  agencyConfiguration(@CurrentUser() actor:AuthUser) {
+    return { enabled: !actor.supportSessionId && process.env.LENDER_AGENCY_ESIGN_ENABLED === 'true' };
+  }
   @Get('invitations') @Header('Cache-Control','private, no-store') list(@CurrentUser() actor:AuthUser) { return this.onboarding.list(actor); }
   @Post('invitations') @Throttle({ default:{ limit:12,ttl:60000 } })
   provision(@CurrentUser() actor:AuthUser,@Body() body:unknown) { return this.onboarding.provision(actor,parse(invitation,body)); }

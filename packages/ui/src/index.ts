@@ -23,3 +23,4 @@ export * from './celebration-effects';
 export { WalletCollectionAction } from './wallet-collection';
 export { WebPushSettings } from './web-push-settings';
 
+export * from './agency-contract';

@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatZAR } from '@xtra/shared';
-import { Alert, Badge, Button, Field, Input, Loading, Modal, PageHeader, RecordActions, StatusBadge, Table, Tabs, useApi, useClient } from '@xtra/ui';
+import { Alert, Badge, Button, Field, Input, Loading, Modal, PageHeader, RecordActions, StatusBadge, Table, Tabs, useApi, useAuth } from '@xtra/ui';
 const WEB_URL = (process.env.NEXT_PUBLIC_WEB_URL ?? 'https://xtra-cash.com').replace(/\/$/, '');
 
 export default function LendersPage() {
@@ -13,7 +13,8 @@ export default function LendersPage() {
   const [status, setStatus] = useState('');
   const lenders = useApi((c) => c.admin.lenders(status || undefined), [status]);
   const delivery=useApi(c=>c.request<{email:boolean}>('GET','/notifications/configuration'));
-  const client = useClient();
+  const {client,me} = useAuth();
+  const agency = useApi(c=>me?.roles.includes('SUPER_ADMIN') ? c.request<{enabled:boolean}>('GET','/lender-onboarding/agency-configuration') : Promise.resolve({enabled:false}), [me?.id]);
   const openLenderSupport = async (lenderId: string) => {
     const tab = window.open('about:blank', '_blank');
     if (!tab) { window.alert('Allow pop-ups for this site to open the lender workspace.'); return; }
@@ -33,7 +34,9 @@ export default function LendersPage() {
         <form className="space-y-3" onSubmit={async e=>{
           e.preventDefault();
           if(working)return;
-          const values=Object.fromEntries(Array.from(new FormData(e.currentTarget)).filter(([,value])=>String(value).trim()));
+          const fields=new FormData(e.currentTarget);
+          const isAgency=fields.get('agencyOnboarding')==='on';fields.delete('agencyOnboarding');
+          const values={...Object.fromEntries(Array.from(fields).filter(([,value])=>String(value).trim())),...(isAgency?{agencyOnboarding:true}:{})};
           setWorking(true);setError('');
           try{const lender=await client.request<{id:string}>('POST','/lender-onboarding/invitations',values);router.push('/lenders/'+lender.id);}
           catch(cause){setError(cause instanceof Error?cause.message:'Could not add lender.');}
@@ -45,6 +48,7 @@ export default function LendersPage() {
           <Field label="Business phone (optional)"><Input name="contactPhone" type="tel" minLength={10} maxLength={15}/></Field>
           <Field label="Company registration number (optional)"><Input name="registrationNumber" maxLength={40}/></Field>
           <Field label="NCR number (optional)"><Input name="ncrNumber" maxLength={40}/></Field>
+          {agency.data?.enabled && <label className="flex gap-2 text-sm"><input type="checkbox" name="agencyOnboarding"/>Lender-led agency onboarding (separate payment provider; no wallet activation)</label>}
           <Button loading={working} type="submit">Create record and queue invitation</Button>
         </form>
       </Modal>}

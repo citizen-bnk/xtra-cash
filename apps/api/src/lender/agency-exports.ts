@@ -1,0 +1,78 @@
+import { BadRequestException } from '@nestjs/common';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+
+export async function validateContractText(values: string[]) {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  try {
+    for (const value of values) for (const line of value.split('\n')) {
+      if (/[\u0000-\u001f\u007f]/u.test(line)) throw new Error();
+      font.encodeText(line);
+    }
+  } catch {
+    throw new BadRequestException('The agreement contains characters this PDF renderer cannot preserve. Replace unsupported formatting or ask compliance for an accessible signing format.');
+  }
+}
+
+export async function makeAgencyPdf(lines: string[]) {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  let page = pdf.addPage([595.28,841.89]);
+  let y=789;
+  const draw = (line: string, size: number) => {
+    if (y < 55) { page = pdf.addPage([595.28,841.89]); y=789; }
+    if (line) page.drawText(line,{font,size,x:49,y,color:rgb(.105,.15,.29)});
+    y-=size+5;
+  };
+  lines.forEach((value,index)=>{
+    const size = index===0 ? 13 : 10;
+    let line='';
+    for (const ch of value) {
+      if (font.widthOfTextAtSize(line+ch,size)>490) {
+        const boundary = line.lastIndexOf(' ');
+        if (boundary > 0) { draw(line.slice(0,boundary),size);line=line.slice(boundary+1); }
+        else { draw(line,size);line=''; }
+      }
+      line+=ch;
+    }
+    draw(line,size);
+  });
+  return pdf.save();
+}
+
+const xml = (text:string) => text.replace(/[&<>"']/g,c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;' })[c]!);
+const crc32 = (bytes:Buffer) => {
+  let crc=0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let j=0;j<8;j++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+  }
+  return (crc^0xffffffff)>>>0;
+};
+
+// Small uncompressed OOXML package using only fixed, internal part names.
+function zip(entries: Record<string,string>) {
+  const local:Buffer[]=[], central:Buffer[]=[];
+  let offset=0;
+  for (const [file,markup] of Object.entries(entries)) {
+    const name=Buffer.from(file), data=Buffer.from(markup), crc=crc32(data);
+    const l=Buffer.alloc(30), c=Buffer.alloc(46);
+    l.writeUInt32LE(0x04034b50);l.writeUInt16LE(20,4);l.writeUInt16LE(0x21,12);
+    l.writeUInt32LE(crc,14);l.writeUInt32LE(data.length,18);l.writeUInt32LE(data.length,22);l.writeUInt16LE(name.length,26);
+    c.writeUInt32LE(0x02014b50);c.writeUInt16LE(20,4);c.writeUInt16LE(20,6);c.writeUInt16LE(0x21,14);
+    c.writeUInt32LE(crc,16);c.writeUInt32LE(data.length,20);c.writeUInt32LE(data.length,24);c.writeUInt16LE(name.length,28);c.writeUInt32LE(offset,42);
+    local.push(l,name,data);central.push(c,name);offset+=l.length+name.length+data.length;
+  }
+  const end=Buffer.alloc(22), size=central.reduce((n,part)=>n+part.length,0), count=Object.keys(entries).length;
+  end.writeUInt32LE(0x06054b50);end.writeUInt16LE(count,8);end.writeUInt16LE(count,10);end.writeUInt32LE(size,12);end.writeUInt32LE(offset,16);
+  return Buffer.concat([...local,...central,end]);
+}
+
+export function makeAgencyDocx(lines:string[]) {
+  return zip({
+    '[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    '_rels/.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    'word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+
+      lines.map((line,i)=>'<w:p><w:r>'+(i===0?'<w:rPr><w:b/><w:sz w:val="30"/></w:rPr>':'')+'<w:t xml:space="preserve">'+xml(line)+'</w:t></w:r></w:p>').join('')+'</w:body></w:document>',
+  });
+}
