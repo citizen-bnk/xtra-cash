@@ -53,6 +53,18 @@ export default function OffersPage() {
   if (!offers.data) return offers.error ? <Alert tone="red">{offers.error}</Alert> : <Loading />;
   const live = org.data?.accreditationStatus === 'ACCREDITED';
   const activeOffers = offers.data.filter(o => o.active);
+  if (activationBlocked) return <div id="fee-commitment" className="space-y-4">
+    <h1 className="text-xl font-bold">Offer setup</h1>
+    <Card className="space-y-3">
+      <h2 className="font-bold">Platform commitment pending</h2>
+      <p className="text-sm text-muted">{commitment.data?.commitmentCents != null
+        ? formatZAR(commitment.data.commitmentCents)+' · Reference '+commitment.data.agreementReference
+        : 'Your commitment will be prepared when lender funds are confirmed.'}</p>
+      <p className="text-sm">Finance must confirm the commitment before offers can go live.</p>
+      {paymentInfo.data?.bankDetails && <p className="whitespace-pre-line rounded-xl bg-surface p-3 text-sm">{paymentInfo.data.bankDetails}</p>}
+      <a href="/lender/funds" className="inline-block rounded-lg bg-brand-purple px-4 py-2 font-semibold text-white">View funding</a>
+    </Card>
+  </div>;
 
   return (
     <div>

@@ -37,8 +37,13 @@ export function ApiProvider({ baseUrl, storageKey, children }: { baseUrl: string
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const authVersion = useRef(0);
+  const [recovery,setRecovery]=useState<{message:string;kind:string;label:string;href?:string}|null>(null);
   const client = useMemo(
-    () => new XtraClient({ baseUrl, cookieSession: true, tokens: { get: () => null, set: () => undefined }, onUnauthorized: () => setMe(null) }),
+    () => new XtraClient({ baseUrl, cookieSession: true, tokens: { get: () => null, set: () => undefined }, onUnauthorized: () => setMe(null), onError: (error,method) => {
+      const action=(error.details as {recovery?:{kind?:string;label?:string;href?:string}}|undefined)?.recovery;
+      if (!action || (method==='GET' && action.kind!=='navigate' && error.status!==0 && error.status<500)) return;
+      setRecovery({message:error.message,kind:action.kind??'review',label:action.label??'Review details',href:action.href});
+    } }),
     [baseUrl, storageKey],
   );
 
@@ -67,7 +72,17 @@ export function ApiProvider({ baseUrl, storageKey, children }: { baseUrl: string
     setMe(null);
   }, [client]);
 
-  return <Ctx.Provider value={{ client, me, loading, refreshMe, logout }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ client, me, loading, refreshMe, logout }}>{children}
+    {recovery && <div role="alert" className="fixed bottom-20 right-4 z-[110] w-[min(92vw,25rem)] rounded-2xl border border-amber-200 bg-white p-4 text-sm text-ink shadow-xl">
+      <p className="font-semibold">{recovery.message}</p>
+      <div className="mt-3 flex items-center gap-3">
+        {recovery.kind==='navigate' && recovery.href && /^\/(?!\/)[a-zA-Z0-9/#?=&_-]+$/.test(recovery.href)
+          ? <a className="rounded-lg bg-brand-purple px-3 py-2 font-semibold text-white" href={recovery.href} onClick={()=>setRecovery(null)}>{recovery.label}</a>
+          : <button className="rounded-lg bg-brand-purple px-3 py-2 font-semibold text-white" onClick={()=>{setRecovery(null); if(recovery.kind==='retry') window.location.reload(); else window.scrollTo({top:0,behavior:'smooth'});}}>{recovery.label}</button>}
+        <button className="px-2 py-2 font-semibold text-muted" onClick={()=>setRecovery(null)}>Close</button>
+      </div>
+    </div>}
+  </Ctx.Provider>;
 }
 
 export function useAuth() {

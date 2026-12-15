@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
+import { ActionableErrorsFilter } from './common/actionable-errors';
 
 /** Shared by main.ts and the e2e tests so both run the exact same pipeline. */
 export function configureApp(app: INestApplication) {
@@ -10,6 +11,7 @@ export function configureApp(app: INestApplication) {
     app.getHttpAdapter().getInstance().set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy === 'true');
   }
   app.use(helmet());
+  app.useGlobalFilters(new ActionableErrorsFilter());
   const origins = (process.env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   const additionalOrigins = (process.env.ADDITIONAL_CORS_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
   app.enableCors({ origin: origins.length ? [...new Set([...origins, ...additionalOrigins])] : true, credentials: false });

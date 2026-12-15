@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
+import { prerequisite } from '../common/actionable-errors';
 import { and, count, desc, eq, gte, inArray, isNull, lte, lt, or, sql, SQL } from 'drizzle-orm';
 import { DocumentType, REQUIRED_DOCUMENTS, type PlatformSettings } from '@xtra/shared';
 import { InjectDb } from '../common/db.module';
@@ -276,13 +277,27 @@ export class LenderService {
     return this.db.query.lenderFunding.findMany({ where: eq(lenderFunding.lenderId, lenderId), orderBy: desc(lenderFunding.createdAt) });
   }
 
+  requireAccredited(org: {accreditationStatus:string}) {
+    if (org.accreditationStatus==='ACCREDITED') return;
+    if (org.accreditationStatus==='SUSPENDED')
+      prerequisite('Your lender account is suspended. Contact support to review it.','LENDER_SUSPENDED','/lender/accreditation','Review accreditation');
+    if (['SUBMITTED','UNDER_REVIEW'].includes(org.accreditationStatus))
+      prerequisite('Your accreditation is being reviewed.','LENDER_IN_REVIEW','/lender/accreditation','View accreditation');
+    prerequisite('Complete lender accreditation before using this feature.','LENDER_NOT_ACCREDITED','/lender/accreditation','Complete accreditation');
+  }
+
   async requestFunding(user: AuthUser, dto: FundingDto) {
     const org = await this.orgFor(user.id);
+    this.requireAccredited(org);
     const reference = `XCF-${randomBytes(4).toString('hex').toUpperCase()}`;
     if (dto.type === 'WITHDRAWAL') {
       // Reserve the funds immediately so they can't be lent out while the payout is pending.
       return this.db.transaction(async (tx) => {
-        await tx.select({ id: lenderOrgs.id }).from(lenderOrgs).where(eq(lenderOrgs.id, org.id)).for('update');
+        const [locked]=await tx.select().from(lenderOrgs).where(eq(lenderOrgs.id,org.id)).for('update');
+        if (!locked) throw new NotFoundException('Lender not found');
+        this.requireAccredited(locked);
+        const [pending]=await tx.select().from(lenderFunding).where(and(eq(lenderFunding.lenderId,org.id),eq(lenderFunding.type,'WITHDRAWAL'),eq(lenderFunding.status,'PENDING'))).limit(1);
+        if (pending) prerequisite('A withdrawal is already awaiting confirmation.','WITHDRAWAL_PENDING','/lender/funds#funding-history','View funding history');
         const r = await tx
           .update(lenderOrgs)
           .set({ availableCents: sql`${lenderOrgs.availableCents} - ${dto.amountCents}` })
@@ -306,12 +321,16 @@ export class LenderService {
         return f;
       });
     }
-    if (org.accreditationStatus === 'REJECTED' || org.accreditationStatus === 'SUSPENDED') {
-      throw new ForbiddenException('Your stall cannot accept new funds in its current status');
-    }
-    const [f] = await this.db.insert(lenderFunding).values({ lenderId: org.id, type: 'LOAD', amountCents: dto.amountCents, reference }).returning();
-    await this.audit.log(user, 'lender.load_requested', 'funding', f.id, { amountCents: dto.amountCents });
-    return f;
+    return this.db.transaction(async tx => {
+      const [locked]=await tx.select().from(lenderOrgs).where(eq(lenderOrgs.id,org.id)).for('update');
+      if (!locked) throw new NotFoundException('Lender not found');
+      this.requireAccredited(locked);
+      const [pending]=await tx.select().from(lenderFunding).where(and(eq(lenderFunding.lenderId,org.id),eq(lenderFunding.type,'LOAD'),eq(lenderFunding.status,'PENDING'))).limit(1);
+      if (pending) prerequisite('A funding request is already awaiting confirmation.','FUNDING_PENDING','/lender/funds#funding-history','View funding history');
+      const [f]=await tx.insert(lenderFunding).values({lenderId:org.id,type:'LOAD',amountCents:dto.amountCents,reference}).returning();
+      await this.audit.log(user,'lender.load_requested','funding',f.id,{amountCents:dto.amountCents},tx);
+      return f;
+    });
   }
 
   /** Admin: confirm an EFT load was received / a withdrawal was paid out, or reject it. */
@@ -371,6 +390,9 @@ export class LenderService {
   }
 
   async saveCapacity(actor: AuthUser, lenderId: string, input: LenderCapacityDto) {
+    const target=await this.db.query.lenderOrgs.findFirst({where:eq(lenderOrgs.id,lenderId)});
+    if (!target) throw new NotFoundException('Lender not found');
+    this.requireAccredited(target);
     const { bnplLimit, personalLimit, guaranteeLimit, bnplCustomerLimit } = input;
     if (bnplCustomerLimit > bnplLimit)
       throw new BadRequestException('The BNPL customer cap must fit within the BNPL allocation.');
@@ -504,7 +526,7 @@ export class LenderService {
   async checkOfferActivation(lenderId: string, productType?: string) {
     const commitment = await this.feeCommitment(lenderId);
     if (commitment.required && !commitment.paidAt)
-      throw new ForbiddenException('Your platform fee commitment is awaiting payment confirmation. View its reference in Offers.');
+      prerequisite('Your platform fee commitment is awaiting payment confirmation.','FEE_PENDING','/lender/offers#fee-commitment','View commitment');
     if (commitment.required && productType === 'PERSONAL') {
       const welcome = await this.db.execute(sql`
         SELECT 1 FROM loan_offers o JOIN lender_capacity c ON c.lender_id = o.lender_id
@@ -543,6 +565,7 @@ export class LenderService {
 
   async createOffer(user: AuthUser, dto: OfferDto) {
     const org = await this.orgFor(user.id);
+    this.requireAccredited(org);
     this.validateOffer(dto, await this.settings.get());
     const commitment = await this.feeCommitment(org.id);
     const active = dto.suspended ? false : dto.active ?? !commitment.required;
@@ -554,6 +577,7 @@ export class LenderService {
 
   async updateOffer(user: AuthUser, id: string, dto: Partial<OfferDto>) {
     const org = await this.orgFor(user.id);
+    this.requireAccredited(org);
     const existing = await this.db.query.loanOffers.findFirst({ where: and(eq(loanOffers.id, id), eq(loanOffers.lenderId, org.id), isNull(loanOffers.applicationId)) });
     if (!existing) throw new NotFoundException('Offer not found');
     if (existing.welcomeFallback) throw new ForbiddenException('The platform manages this welcome fallback.');

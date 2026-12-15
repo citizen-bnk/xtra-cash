@@ -45,6 +45,7 @@ export interface ClientOptions {
   baseUrl: string;
   tokens: TokenStore;
   onUnauthorized?: () => void;
+  onError?: (error: ApiError, method: string) => void;
   fetchImpl?: typeof fetch;
   cookieSession?: boolean;
 }
@@ -139,7 +140,7 @@ export class XtraClient {
       headers,
       signal,
       body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
-    }).catch(e => { if (signal?.aborted) throw e; throw new ApiError(0, 'Connection interrupted. Check your connection and try again.'); });
+    }).catch(e => { if (signal?.aborted) throw e; const error = new ApiError(0, 'Connection interrupted. Check your connection and try again.', { recovery: { kind: method==='GET'?'retry':'review', label: method==='GET'?'Try again':'Review and try again' } }); this.opts.onError?.(error,method); throw error; });
 
     if (res.status === 401 && retry && tokens?.refreshToken && !path.startsWith('/auth/')) {
       if (await this.tryRefresh(tokens.refreshToken)) return this.request<T>(method, path, body, query, false, signal);
@@ -151,10 +152,12 @@ export class XtraClient {
     const data = text ? safeJson(text) : undefined;
     if (!res.ok) {
       if ([502, 503, 504].includes(res.status) && !res.headers.get('content-type')?.includes('application/json')) {
-        throw new ApiError(res.status, 'XTRA-CASH is temporarily unavailable. Please try again shortly.');
+        const error=new ApiError(res.status, 'XTRA-CASH is temporarily unavailable. Please try again shortly.', {recovery:{kind:method==='GET'?'retry':'review',label:method==='GET'?'Try again':'Review and try again'}}); this.opts.onError?.(error,method); throw error;
       }
       const msg = (data as any)?.message;
-      throw new ApiError(res.status, Array.isArray(msg) ? msg.join(', ') : msg || res.statusText || 'Request failed', data);
+      const error=new ApiError(res.status, Array.isArray(msg) ? msg.join(', ') : msg || res.statusText || 'Request failed', data);
+      if (res.status!==401) this.opts.onError?.(error,method);
+      throw error;
     }
     return data as T;
   }

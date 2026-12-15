@@ -269,7 +269,7 @@ export class LoansService {
       if (!due?.amount) return { skipped: true as const, reason: 'No overdue instalments remain.' };
       const {rows:[last]} = await tx.execute<{id:string;status:string;next_attempt_at:Date}>(sql`SELECT id,status,next_attempt_at
         FROM loan_collection_attempts WHERE loan_id=${loanId} ORDER BY created_at DESC LIMIT 1`);
-      if (last && (last.status === 'RUNNING' || (source !== 'WALLET_CREDIT' && new Date(last.next_attempt_at).getTime() > Date.now()) || (source === 'WALLET_CREDIT' && new Date(last.next_attempt_at).getTime() - Date.now() > (12 * 60 - 15) * 60000)))
+      if (last && (last.status === 'RUNNING' || (source === 'SCHEDULED' && new Date(last.next_attempt_at).getTime() > Date.now()) || (source === 'MANUAL' && new Date(last.next_attempt_at).getTime() - Date.now() > (12 * 60 - 15) * 60000)))
         return { skipped: true as const, reason: 'A collection is already running or waiting for its next attempt.', attemptId: last.id };
       const {rows:[attempt]} = await tx.execute<{id:string}>(sql`INSERT INTO loan_collection_attempts(loan_id,requested_by,source,status,overdue_cents)
         VALUES(${loanId},${actorId ?? null},${source},'RUNNING',${due.amount}) RETURNING id`);
@@ -301,7 +301,7 @@ export class LoansService {
         finished_at=now(),failure_reason=${reason} WHERE id=${attemptId}`);
       const next = status === 'COLLECTED' ? '' : ' The next automatic check is in 12 hours.';
       await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
-        VALUES(${loan.lender_user_id},${'collection-result:'+attemptId},${'Collection '+status.toLowerCase().replaceAll('_',' ')},
+        VALUES(${loan.lender_user_id},${'collection-result:'+attemptId},${status==='COLLECTED' ? 'Collection completed' : 'Collection '+status.toLowerCase().replaceAll('_',' ')},
         ${'Loan '+loanId+' · overdue '+formatCollectionMoney(amount)+' · collected '+formatCollectionMoney(collected)+'. '+(reason ?? '')+next},
         ${'/lender/loans?loan='+loanId},'View collection history','Lender') ON CONFLICT DO NOTHING`);
       if (status !== 'COLLECTED') {

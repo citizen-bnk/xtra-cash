@@ -36,7 +36,7 @@ export default function FundsPage() {
         subtitle="Money in your stall is lent to matched shoppers. Repayments (less the XTRA-CASH platform share) flow straight back here."
         actions={
           <>
-            <Button onClick={() => setMode('LOAD')}><ArrowDownToLine className="h-4 w-4" /> Load funds</Button>
+            <Button disabled={funding.data?.some(f=>f.type==='LOAD' && f.status==='PENDING')} onClick={() => setMode('LOAD')}><ArrowDownToLine className="h-4 w-4" /> Load funds</Button>
             <Button variant="secondary" onClick={() => setMode('WITHDRAWAL')}><ArrowUpFromLine className="h-4 w-4" /> Withdraw</Button>
           </>
         }
@@ -46,6 +46,7 @@ export default function FundsPage() {
         <Stat href="/lender/loans" label="Lent out (outstanding)" value={formatZAR(stats.data.outstandingCents)} />
         <Stat href="#funding-history" label="Total loaded" value={formatZAR(stats.data.totalLoadedCents)} />
       </div>
+      {funding.data?.some(f=>f.type==='LOAD' && f.status==='PENDING') && <Alert tone="amber" title="Funding confirmation pending">Your existing load request is waiting for confirmation. Its reference is in the history below.</Alert>}
       <h2 id="funding-history" className="mb-3 scroll-mt-6 font-bold">History</h2>
       <Table
         rows={funding.data ?? []}
