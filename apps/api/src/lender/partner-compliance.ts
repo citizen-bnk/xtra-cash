@@ -29,6 +29,12 @@ const parse = <T>(schema:z.ZodType<T>, value:unknown):T => {
 };
 const clean = (s:string) => !s.includes('://') && !/www[.]|\b\d{4,}\b|[\u0000-\u0008\u000b\u000c\u000e-\u001f]|liveness|one.time|verification code|password|bank account|identity number|id number|biometric/i.test(s);
 const domain = () => 'partners.xtra-cash.com';
+// Copies are explicitly scoped to named compliance cases. Never copy private handoffs.
+function correspondenceCopy(key:string) {
+ const address=process.env.PARTNER_CORRESPONDENCE_COPY_EMAIL?.trim().toLowerCase();
+ const keys=(process.env.PARTNER_CORRESPONDENCE_COPY_CASE_KEYS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+ return address && z.string().email().safeParse(address).success && keys.includes(key.toLowerCase()) ? address : null;
+}
 function transportReady() {
  return process.env.PARTNER_INBOX_ENABLED === 'true' && process.env.PARTNER_RESEND_API_KEY &&
   process.env.PARTNER_RESEND_WEBHOOK_SECRET && process.env.PARTNER_INBOX_DOMAIN_VERIFIED === 'true';
@@ -280,13 +286,35 @@ export class PartnerCompliance {
   if(!z.string().uuid().safeParse(id).success || !clean(d.summary)) throw new BadRequestException('Use a short summary without links or codes.');
   const preview=await this.previewInbound(actor,key,id);
   if(preview.held) throw new BadRequestException('Sensitive messages must be handled privately with the provider.');
-  return this.db.transaction(async tx=>{
+  const result=await this.db.transaction(async tx=>{
    const c=await this.ensure(actor,key,tx);
    const updated=await tx.execute(sql`UPDATE partner_correspondence SET body=${d.summary},status='REVIEWED',approved_by=${actor.id}
     WHERE id=${id} AND case_id=${c.id} AND direction='INBOUND' AND status='QUARANTINED' AND sender IS NOT NULL RETURNING id`);
    if(!updated.rows.length) throw new NotFoundException();
    await this.audit.log(actor,'partner.inbound_reviewed','partner_message',id,{},tx); return {saved:true};
   });
+  return {...result,copy:await this.copyReviewed(actor,key,id)};
+ }
+ // Only an approved, link-free summary is copied. Raw messages and attachments stay private.
+ async copyReviewed(actor:AuthUser,key:string,id:string) {
+  this.office(actor);
+  const to=correspondenceCopy(key);
+  if(!to) return 'NOT_CONFIGURED';
+  if(!z.string().uuid().safeParse(id).success || !transportReady()) return 'UNAVAILABLE';
+  const row=(await this.db.execute<{body:string;inbox_address:string}>(sql`SELECT m.body,c.inbox_address FROM partner_correspondence m
+   JOIN partner_compliance_cases c ON c.id=m.case_id WHERE m.id=${id} AND c.entity_key=${key}
+   AND c.inbox_enabled=true AND m.direction='INBOUND' AND m.status='REVIEWED'`)).rows[0];
+  if(!row?.inbox_address || !clean(row.body)) return 'UNAVAILABLE';
+  let accepted=false;
+  try {
+   const res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+    headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'partner-copy-'+id},
+    body:JSON.stringify({from:'XTRA-CASH Partner Inbox <'+row.inbox_address+'>',to:[to],
+     subject:'XTRA-CASH partner correspondence summary',text:'Inbox: '+row.inbox_address+'\n\n'+row.body})});
+   accepted=res.ok;
+  } catch { /* Delivery remains unconfirmed and can be retried with the same idempotency key. */ }
+  await this.audit.log(actor,'partner.correspondence_copy','partner_message',id,{accepted});
+  return accepted?'ACCEPTED_BY_PROVIDER':'DELIVERY_UNCONFIRMED';
  }
  async draft(actor:AuthUser,key:string,input:unknown) {
   const d=parse(draftInput,input);
@@ -327,13 +355,13 @@ export class PartnerCompliance {
     if(!parent || parent.sender!==m.recipient) throw new BadRequestException('Reply recipient must match the original sender.');
     thread=parent.thread_ref;
    }
-   return {...m,from:c.inbox_address,thread};
+   return {...m,from:c.inbox_address,thread,copy:correspondenceCopy(key)};
   });
   let success=false;
   try {
    const response=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
     headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'partner-'+messageId},
-    body:JSON.stringify({from:'XTRA-CASH on behalf of lender <'+item.from+'>',to:[item.recipient],subject:item.subject,text:item.body,...(item.thread?{headers:{'In-Reply-To':item.thread,References:item.thread}}:{})})});
+    body:JSON.stringify({from:'XTRA-CASH on behalf of lender <'+item.from+'>',to:[item.recipient],...(item.copy && item.copy!==item.recipient?{cc:[item.copy]}:{}),subject:item.subject,text:item.body,...(item.thread?{headers:{'In-Reply-To':item.thread,References:item.thread}}:{})})});
    success=response.ok;
   } catch { /* Unknown delivery is held for manual review. */ }
   await this.db.transaction(async tx=>{
@@ -388,6 +416,7 @@ export class PartnerComplianceController {
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/inbox/disable') disable(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.disableInbox(a,k);}
  @Roles('ADMIN','SUPER_ADMIN') @Get(':key/messages/:id/preview') @Header('Cache-Control','private, no-store') preview(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.previewInbound(a,k,id);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/review') review(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.reviewInbound(a,k,id,b);}
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/copy') copy(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.copyReviewed(a,k,id);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/members') member(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.member(a,k,b);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/members/revoke') revoke(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.member(a,k,b,true);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/drafts') draft(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.draft(a,k,b);}
