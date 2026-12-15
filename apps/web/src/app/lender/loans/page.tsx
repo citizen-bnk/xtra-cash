@@ -4,6 +4,8 @@ import { formatZAR } from '@xtra/shared';
 import { Alert, Button, Loading, PageHeader, Select, StatusBadge, Table, Tabs, WalletCollectionAction, useApi } from '@xtra/ui';
 
 export default function LenderLoans() {
+  const [selectedLoan,setSelectedLoan]=useState<string|null>(null);
+  useEffect(()=>{const id=new URLSearchParams(window.location.search).get('loan'); if(id && /^[0-9a-f-]{36}$/i.test(id)) setSelectedLoan(id);},[]);
   const [status, setStatus] = useState<string>('');
   const [product, setProduct] = useState('');
   useEffect(() => { const v = new URLSearchParams(window.location.search).get('status'); if (v && ['ACTIVE', 'IN_ARREARS', 'SETTLED', 'DEFAULTED'].includes(v)) setStatus(v); }, []);
@@ -12,6 +14,7 @@ export default function LenderLoans() {
   const loans = useApi((c) => c.lender.loans(page, status || undefined, product || undefined), [page, status, product]);
   return (
     <div>
+      {selectedLoan && <WalletCollectionAction loanId={selectedLoan} openHistory onCollected={loans.reload} />}
       <PageHeader title="Loan book" subtitle="Every advance funded from your stall." />
       <label className="mb-4 flex w-fit items-center gap-3 text-sm font-semibold">Lending stream<Select aria-label="Lending stream" value={product} onChange={e => { setProduct(e.target.value); setPage(1); }}><option value="">All lending</option><option value="BNPL">BNPL</option><option value="PERSONAL">Personal loans</option><option value="BUSINESS">Business loans</option></Select></label>
       {loans.error && <Alert tone="amber">{loans.error}</Alert>}

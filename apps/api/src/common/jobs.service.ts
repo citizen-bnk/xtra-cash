@@ -19,6 +19,6 @@ export class JobsService {
     return r;
   }
   @Cron('*/15 * * * *', {disabled:!!process.env.VERCEL})
-  walletRecovery() { return this.loans.recoverWalletArrears(); }
+  walletRecovery() { return this.loans.scheduledCollections(); }
   utilityBillAutoPay() { return this.billers.processAutoPay(); }
 }

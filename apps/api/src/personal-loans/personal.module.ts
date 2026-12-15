@@ -33,6 +33,8 @@ import {
   WorkAssistantModel,
 } from "./work-assistant";
 import { VaultService } from './vault.service';
+import { LoanPolicyService } from './loan-policy.service';
+import { LoanLimitsController, LoanPolicyAdminController } from './loan-policy.controller';
 import { CustomerAssistantController } from './customer-assistant';
 import { MarketingModule } from '../marketing/marketing.module';
 import { PersonalGuaranteesController } from './guarantees';
@@ -41,6 +43,7 @@ import { WalletTransfersController, WalletTransfersService } from './wallet-tran
 @Module({
   imports: [ConsumerModule, LenderModule, MarketingModule, ActivityNotificationModule],
   controllers: [
+    LoanLimitsController, LoanPolicyAdminController,
     AccountWalletController, WalletDepositAdminController, WalletDepositSettingsController, WalletDepositProofWebhookController,
     WalletTransfersController,
     PersonalCheckoutController, DisbursementProofController,
@@ -61,6 +64,7 @@ import { WalletTransfersController, WalletTransfersService } from './wallet-tran
     CustomerAssistantController,
   ],
   providers: [
+    LoanPolicyService,
     AccountWalletService, DisbursementProofService,
     WalletTransfersService,
     LoanOperationsService,

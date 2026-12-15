@@ -6,6 +6,7 @@ import { Alert, Button, Card, cx, Empty, Field, Input, Loading, Modal, MoneyInpu
 import { OfferAssistant } from '@/components/OfferAssistant';
 import { LenderCapacity } from '@xtra/ui';
 import { LocationTargetPicker } from '@/components/LocationTargetPicker';
+import { BoundedSlider } from '@xtra/ui';
 
 const blank: OfferInput = {
   productType: 'BNPL',
@@ -57,7 +58,7 @@ export default function OffersPage() {
     <div>
       <header className="xc-brand-banner mb-4 flex flex-wrap items-center justify-between gap-3 rounded-3xl p-5 text-white">
         <div><h1 className="text-xl font-bold text-white">Your offers</h1><p className="mt-1 text-sm text-white">{activeOffers.length} active · {offers.data.length} total</p></div>
-        <div className="flex gap-2"><Button variant="secondary" onClick={() => setAssistantOpen(true)}><Sparkles size={16} /> Plan with AI</Button><Button onClick={() => { setDraft(null); setEditing('new'); }}><Plus size={18} /> New offer</Button></div>
+        <Button onClick={() => setAssistantOpen(true)}><Sparkles size={16} /> Plan an offer</Button>
       </header>
       {!live && <div className="mb-4"><Alert tone="amber">Offers go live for shoppers once your stall is accredited.</Alert></div>}
       {toggle.error && <div className="mb-4"><Alert tone="red">{toggle.error}</Alert></div>}
@@ -128,9 +129,11 @@ function Kv({ k, v }: { k: string; v: React.ReactNode }) {
 function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { offer: LoanOffer | null; draft: OfferInput | null; activationBlocked: boolean; onClose: () => void; onSaved: () => void }) {
   const { client } = useAuth();
   const caps = useApi((c) => c.lender.fundingInstructions());
+  const capacity = useApi(c => c.request<{availableCents:number; bnplLimit:number|null; personalLimit:number|null}>('GET','/lender/capacity'));
   const [f, setF] = useState<OfferInput>(() => offer ? { ...blank, ...offer, description: offer.description ?? '' } : draft ? { ...blank, ...draft } : { ...blank });
   const [reach, setReach] = useState<{ eligibleConsumers: number; totalConsumers: number } | null>(null);
-  const num = (k: keyof OfferInput) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: Number(e.target.value) });
+  const amountMax = Math.max(5000, Math.min(10000000, capacity.data?.availableCents ?? 5000));
+  const slider = (key: keyof OfferInput, label: string, min: number, max: number, step: number, format: (n:number)=>string) => <BoundedSlider label={label} value={Number(f[key] ?? min)} min={min} max={max} step={step} format={format} onChange={value=>setF(previous=>({...previous,[key]:value}))}/>;
   const toggle = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   useEffect(() => {
@@ -172,13 +175,11 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
         <Field label="Offer name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Everyday Xtra" /></Field>
         {f.productType === 'BNPL' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={f.welcomeOnly ?? false} onChange={e => setF({ ...f, welcomeOnly: e.target.checked })} /> Welcome offer · first loan only</label>}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Interest % per month" hint={caps.data ? `Max ${bpsToPercent(caps.data.maxRateBps)}` : undefined}>
-            <Input type="number" step="0.01" min={0} value={f.monthlyInterestRateBps / 100} onChange={(e) => setF({ ...f, monthlyInterestRateBps: Math.round(Number(e.target.value) * 100) })} />
-          </Field>
-          {f.productType === 'PERSONAL' ? <Field label="Repayment schedule"><select className="h-10 w-full rounded-xl border border-line px-3 text-sm" value={f.repaymentDays ?? ''} onChange={e => setF({ ...f, repaymentDays: e.target.value ? Number(e.target.value) as 1 | 7 | 30 : null, termMonths: e.target.value ? 1 : Math.max(1, f.termMonths || 3) })}><option value="">Monthly · choose term below</option><option value="1">One payment · tomorrow</option><option value="7">One payment · next week</option><option value="30">One payment · next month</option></select></Field> : <Field label="Term (months)"><Input type="number" min={1} max={24} value={f.termMonths} onChange={num('termMonths')} /></Field>}
-          {f.productType === 'PERSONAL' && !f.repaymentDays && <Field label="Term (months)"><Input type="number" min={1} max={24} value={f.termMonths} onChange={num('termMonths')} /></Field>}
-          <Field label="Min amount"><MoneyInput cents={f.minAmountCents} onCents={(c) => setF({ ...f, minAmountCents: c ?? 0 })} /></Field>
-          <Field label="Max per shopper"><MoneyInput cents={f.maxAmountPerUserCents} onCents={(c) => setF({ ...f, maxAmountPerUserCents: c ?? 0 })} /></Field>
+          {slider('monthlyInterestRateBps','Interest per month',0,caps.data?.maxRateBps ?? 0,1,n=>bpsToPercent(n))}
+          {f.productType === 'PERSONAL' ? <Field label="Repayment schedule"><select className="h-10 w-full rounded-xl border border-line px-3 text-sm" value={f.repaymentDays ?? ''} onChange={e => setF({ ...f, repaymentDays: e.target.value ? Number(e.target.value) as 1 | 7 | 30 : null, termMonths: e.target.value ? 1 : Math.max(1, f.termMonths || 3) })}><option value="">Monthly</option><option value="1">Tomorrow</option><option value="7">Next week</option><option value="30">Next month</option></select></Field> : slider('termMonths','Term (months)',1,24,1,String)}
+          {f.productType === 'PERSONAL' && !f.repaymentDays && slider('termMonths','Term (months)',1,24,1,String)}
+          {slider('minAmountCents','Minimum amount',5000,Math.max(5000,Math.min(amountMax,f.maxAmountPerUserCents)),100,n=>formatZAR(n,{decimals:false}))}
+          {slider('maxAmountPerUserCents','Max per shopper',Math.min(amountMax,Math.max(5000,f.minAmountCents)),amountMax,100,n=>formatZAR(n,{decimals:false}))}
         </div>
         {example && (
           <div className="rounded-xl bg-surface px-3 py-2 text-sm">
@@ -191,20 +192,16 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
         <Field label="Description (optional)"><Textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
         <LocationTargetPicker value={f.locationTarget ?? null} onChange={locationTarget => setF({ ...f, locationTarget })} />
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Initiation fee"><MoneyInput cents={f.initiationFeeCents} onCents={(c) => setF({ ...f, initiationFeeCents: c ?? 0 })} /></Field>
-          <Field label={f.repaymentDays ? 'Service fee (once)' : 'Monthly service fee'} hint={caps.data ? `Max ${formatZAR(caps.data.maxMonthlyServiceFeeCents)}` : undefined}>
-            <MoneyInput cents={f.monthlyServiceFeeCents} onCents={(c) => setF({ ...f, monthlyServiceFeeCents: c ?? 0 })} />
-          </Field>
+          {slider('initiationFeeCents','Initiation fee',0,200000,100,n=>formatZAR(n,{decimals:false}))}
+          {slider('monthlyServiceFeeCents',f.repaymentDays?'Service fee (once)':'Monthly service fee',0,caps.data?.maxMonthlyServiceFeeCents ?? 0,100,n=>formatZAR(n,{decimals:false}))}
         </div>
         <div className="text-xs font-bold uppercase tracking-wide text-muted">Who you lend to</div>
-        <Field label="Monthly income as a multiple of the offer limit" hint="4 × a R4,000 limit requires R16,000 income. Zero uses the minimum income below.">
-          <Input type="number" min={0} max={20} value={f.incomeMultiple ?? 0} onChange={num('incomeMultiple')} />
-        </Field>
+        {slider('incomeMultiple','Income multiple',0,20,1,n=>n+'×')}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Min monthly income"><MoneyInput cents={f.minMonthlyIncomeCents} onCents={(c) => setF({ ...f, minMonthlyIncomeCents: c ?? 0 })} /></Field>
-          <Field label="Min credit score" hint="0 = any"><Input type="number" min={0} max={999} value={f.minCreditScore} onChange={num('minCreditScore')} /></Field>
-          <Field label="Min age"><Input type="number" min={18} max={100} value={f.minAge} onChange={num('minAge')} /></Field>
-          <Field label="Max age"><Input type="number" min={18} max={100} value={f.maxAge} onChange={num('maxAge')} /></Field>
+          {slider('minMonthlyIncomeCents','Min monthly income',0,100000000,10000,n=>formatZAR(n,{decimals:false}))}
+          {slider('minCreditScore','Min credit score',0,999,1,String)}
+          {slider('minAge','Min age',18,f.maxAge,1,String)}
+          {slider('maxAge','Max age',f.minAge,100,1,String)}
         </div>
         <Field label="Employment (none selected = any)">
           <div className="flex flex-wrap gap-1.5">

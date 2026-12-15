@@ -11,6 +11,7 @@ export * from './loan-actions';
 export * from './loan-competition';
 export * from './lender-review';
 export * from './lender-capacity';
+export * from './bounded-slider';
 export * from './personal-guarantees';
 export * from './usage-tracker';
 export * from './environment-banner';

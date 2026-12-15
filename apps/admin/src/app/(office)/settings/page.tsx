@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import type { PlatformSettings } from '@xtra/shared';
+import { LoanPolicySettings } from './LoanPolicy';
 import { Alert, Button, Card, Field, Input, Loading, MoneyInput, PageHeader, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 type WalletDepositConfig = { bankName: string; accountName: string; accountNumber: string; branchCode: string; referenceInstructions: string };
@@ -59,6 +60,7 @@ export default function SettingsPage() {
       </Card>
       <Card>
         <h2 className="mb-4 font-bold">Revenue</h2>
+
         <div className="grid gap-4 sm:grid-cols-3">
           {pct('platformShareBps', 'Platform share of repayments')}
           {money('assistedAccreditationFeeCents', 'Assisted accreditation fee')}
@@ -69,6 +71,7 @@ export default function SettingsPage() {
           </Field>
         </div>
       </Card>
+      <LoanPolicySettings />
       <Card className="space-y-4">
         <div><h2 className="font-bold">Customer wallet deposits</h2><p className="mt-1 text-sm text-muted">These details appear on the branded deposit invoice. Top-ups remain pending until staff reconcile the bank transfer.</p></div>
         {!canEdit && <Alert tone="blue">Only super-admins can change the receiving account.</Alert>}

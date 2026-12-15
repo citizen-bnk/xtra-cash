@@ -8,6 +8,7 @@ type Commitment = {
   required: boolean;
   projectedFeesCents: number | null;
   commitmentCents: number | null;
+  commitmentRateBps: number | null;
   agreementReference: string | null;
   forecastBasis: string | null;
   paidAt: string | null;
@@ -56,7 +57,7 @@ function FeeCommitmentDetails({ value, path, onSaved }: { value: Commitment; pat
           </div>
           <Field label="Forecast basis"><Textarea value={forecast} maxLength={1000} onChange={e => setForecast(e.target.value)} /></Field>
           <div className="flex flex-wrap items-center gap-3">
-            <strong className="text-sm">3% commitment · {formatZAR(Math.round(projected * 3 / 100))}</strong>
+            <strong className="text-sm">{(value.commitmentRateBps ?? 300)/100}% commitment · {formatZAR(Math.max(1,Math.round(projected * (value.commitmentRateBps ?? 300) / 10000)))}</strong>
             <Button size="sm" loading={save.loading} disabled={projected < 100 || agreement.trim().length < 3 || forecast.trim().length < 10 || confirm.loading} onClick={() => save.run()}>Save commitment</Button>
           </div>
           {value.commitmentCents !== null && <div className="space-y-3 border-t border-line pt-3">

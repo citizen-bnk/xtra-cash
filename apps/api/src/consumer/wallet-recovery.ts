@@ -48,7 +48,10 @@ export class WalletMandates {
    if (!z.uuid().safeParse(loanId).success) throw new NotFoundException();
    const office = actor.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN');
    await this.audit.log(actor, 'loan.wallet_recovery_requested', 'loan', loanId, {});
-   return this.loans.recoverWalletArrears(new Date(), { loanId, lenderOwnerId: office ? undefined : actor.id });
+   return this.loans.runCollection(loanId, 'MANUAL', actor.id, office ? undefined : actor.id);
+ }
+ async history(actor:AuthUser,id:string,office:boolean){
+   return this.loans.collectionHistory(id,office?undefined:actor.id);
  }
  async pending(){
    const result=await this.db.execute(sql`SELECT m.id,m.loan_id,m.accepted_at,m.terms,l.outstanding_cents
@@ -81,6 +84,11 @@ export class WalletRecoveryController{
  read(@CurrentUser() actor:AuthUser,@Param('id') id:string){return this.service.loan(actor.id,id);}
  @Post('loans/:id') @Roles('CONSUMER')
  change(@CurrentUser() actor:AuthUser,@Param('id') id:string,@Body() input:unknown){return this.service.change(actor,id,parse(choice,input).enabled);}
+ @Get('loans/:id/history') @Roles('ADMIN','SUPER_ADMIN','LENDER')
+ history(@CurrentUser() actor: AuthUser,@Param('id') id:string) {
+   const office=actor.roles.some(role=>role==='ADMIN'||role==='SUPER_ADMIN');
+   return this.service.history(actor,id,office);
+ }
  @Post('loans/:id/collect') @Roles('ADMIN','SUPER_ADMIN','LENDER')
  collect(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() input: unknown) {
    parse(z.object({ confirmed: z.literal(true) }).strict(), input);

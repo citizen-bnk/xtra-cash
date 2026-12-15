@@ -407,12 +407,14 @@ export class LenderService {
       required: boolean;
       projectedFeesCents: number | null;
       commitmentCents: number | null;
+      commitmentRateBps: number | null;
       agreementReference: string | null;
       forecastBasis: string | null;
       paidAt: string | null;
     }>(sql`
       SELECT l.fee_commitment_required AS required, c.projected_fees_cents AS "projectedFeesCents",
         c.commitment_cents AS "commitmentCents", c.agreement_reference AS "agreementReference",
+        c.commitment_rate_bps AS "commitmentRateBps",
         c.forecast_basis AS "forecastBasis", c.paid_at AS "paidAt"
       FROM lender_orgs l LEFT JOIN lender_fee_commitments c ON c.lender_id = l.id
       WHERE l.id = ${lenderId}
@@ -502,7 +504,7 @@ export class LenderService {
   async checkOfferActivation(lenderId: string, productType?: string) {
     const commitment = await this.feeCommitment(lenderId);
     if (commitment.required && !commitment.paidAt)
-      throw new ForbiddenException('Pay the platform fee commitment before activating offers.');
+      throw new ForbiddenException('Your platform fee commitment is awaiting payment confirmation. View its reference in Offers.');
     if (commitment.required && productType === 'PERSONAL') {
       const welcome = await this.db.execute(sql`
         SELECT 1 FROM loan_offers o JOIN lender_capacity c ON c.lender_id = o.lender_id

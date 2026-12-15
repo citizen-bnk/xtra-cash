@@ -16,9 +16,11 @@ class AssistantMessageDto {
   @IsString() @MinLength(1) @MaxLength(2000) content: string;
 }
 class AssistantDto {
+
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(12) @ValidateNested({ each: true }) @Type(() => AssistantMessageDto) messages: AssistantMessageDto[];
 }
 
+class CapacityGoalDto { @IsIn(['GROW_BOOK','RETURNS','LIQUIDITY','WELCOME']) goal: 'GROW_BOOK'|'RETURNS'|'LIQUIDITY'|'WELCOME'; }
 @Roles('LENDER')
 @Controller('lender')
 export class LenderController {
@@ -33,6 +35,8 @@ export class LenderController {
   async saveCapacity(@CurrentUser() user: AuthUser, @Body() input: LenderCapacityDto) {
     return this.lender.saveCapacity(user, (await this.lender.orgFor(user.id)).id, input);
   }
+  @Post('capacity/advice')
+  capacityAdvice(@CurrentUser() user: AuthUser, @Body() input: CapacityGoalDto) { return this.assistant.capacityAdvice(user, input.goal); }
 
   @Get('fee-commitment')
   async feeCommitment(@CurrentUser() user: AuthUser) {

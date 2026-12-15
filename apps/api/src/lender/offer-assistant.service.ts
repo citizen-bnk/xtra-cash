@@ -39,6 +39,24 @@ export function qualitativePlanningMessage(message: string) {
 @Injectable()
 export class OfferAssistantService {
   private logger = new Logger(OfferAssistantService.name);
+  async capacityAdvice(user: AuthUser, goal: 'GROW_BOOK'|'RETURNS'|'LIQUIDITY'|'WELCOME') {
+    const org = await this.lenders.orgFor(user.id);
+    const [capacity, stats] = await Promise.all([this.lenders.capacity(org.id), this.lenders.stats(org.id)]);
+    const defaults = { GROW_BOOK: [30,65,5], RETURNS: [35,60,5], LIQUIDITY: [10,20,70], WELCOME: [70,25,5] };
+    let weights = defaults[goal], source = 'guided-fallback';
+    try {
+      const { generateText, Output, gateway } = await loadAiSdk();
+      const schema = z.object({ bnpl: z.number().min(0).max(100), personal: z.number().min(0).max(100), reserve: z.number().min(0).max(100) });
+      const response = await generateText({ model: gateway(process.env.OFFER_ASSISTANT_MODEL?.trim() || 'inception/mercury-2.5'),
+        output: Output.object({ schema }), maxRetries: 0, abortSignal: AbortSignal.timeout(15000),
+        prompt: 'Suggest relative weights for BNPL, personal loans and liquidity reserve. Goal: ' + goal + '. Use aggregate book information only. Capacity: ' + JSON.stringify(capacity) + '. Book: ' + JSON.stringify(stats) });
+      const r = response.output; if (r && r.bnpl+r.personal+r.reserve>0) { weights=[r.bnpl,r.personal,r.reserve]; source='ai'; }
+    } catch { this.logger.warn('Capacity advice model unavailable; using guided allocation'); }
+    const total=weights.reduce((a,b)=>a+b,0), available=Math.max(0,capacity.availableCents);
+    const bnpl=Math.floor(available*weights[0]/total), personal=Math.floor(available*weights[1]/total);
+    const bnplLimit=Math.min(1000000000,capacity.bnplCommitted+bnpl), personalLimit=Math.min(1000000000,capacity.personalCommitted+personal);
+    return { source, goal, limits: { bnplLimit, personalLimit, guaranteeLimit:0, bnplCustomerLimit:Math.min(bnplLimit,capacity.bnplCustomerLimit ?? 100000) } };
+  }
   constructor(@InjectDb() private db: Db, private lenders: LenderService, private settings: SettingsService, private audit: AuditService) {}
 
   async reply(user: AuthUser, messages: { role: 'user' | 'assistant'; content: string }[]) {
@@ -126,8 +144,9 @@ Use employmentStatuses=[] and provinces=[] unless the lender explicitly requests
     const q = draft ? quoteLoan(Math.max(draft.minAmountCents, Math.min(100000, draft.maxAmountPerUserCents)), draft) : null;
     const example = q ? { principalCents: q.principalCents, monthlyInstallmentCents: q.monthlyInstallmentCents, totalRepayableCents: q.totalRepayableCents, costOfCreditCents: q.costOfCreditCents, lenderRevenueCents: q.totalRepayableCents - Math.floor(q.totalRepayableCents * caps.platformShareBps / 10000) - q.principalCents } : undefined;
     const message = fallbackOutput ? output.message : draft ? `Your draft is ready for review. Use the draft panel for pricing and criteria. ${qualitativePlanningMessage(output.message)}`.trim() : output.message;
-    const [generation] = await this.db.insert(offerAssistantGenerations).values({ lenderId: org.id, model, response: { message, draft, example, reach }, inputTokens: result.usage.inputTokens ?? 0, outputTokens: result.usage.outputTokens ?? 0 }).returning({ id: offerAssistantGenerations.id });
-    await this.audit.log(user, 'offer.assistant_draft', 'offer_assistant_generation', generation.id, { model, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens });
+    const inputTokens = result?.usage?.inputTokens ?? 0, outputTokens = result?.usage?.outputTokens ?? 0;
+    const [generation] = await this.db.insert(offerAssistantGenerations).values({ lenderId: org.id, model, response: { message, draft, example, reach }, inputTokens, outputTokens }).returning({ id: offerAssistantGenerations.id });
+    await this.audit.log(user, 'offer.assistant_draft', 'offer_assistant_generation', generation.id, { model, inputTokens, outputTokens });
     return { id: generation.id, model: fallbackOutput ? 'guided-fallback' : model, source: fallbackOutput ? 'guided-fallback' : 'ai', message, draft, example, advertisingArea: output.advertisingArea, monthlyOriginationTargetCents: output.monthlyOriginationTargetCents ?? null, ...reach };
   }
 }

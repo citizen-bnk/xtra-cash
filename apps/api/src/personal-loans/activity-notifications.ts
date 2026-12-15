@@ -1,3 +1,4 @@
+import { collectionInvoice } from './collection-invoice';
 import { BadRequestException, Body, CallHandler, Controller, Delete, ExecutionContext, Get, Headers, Inject, Injectable, Module, NestInterceptor, Post, UnauthorizedException } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { createHash, timingSafeEqual } from 'crypto';
@@ -22,8 +23,9 @@ export function notificationUrl(path: string) {
     url.hash = 'invite=' + lenderInviteToken(inviteId);
     return url.toString();
   }
-  if (path !== lenderPortalPath && !/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|loans\/[A-Za-z0-9-]+|pay|wallet|data-vault)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
+  if (path !== lenderPortalPath && !/^\/lender\/loans(?:\?loan=[0-9a-f-]{36})?$/i.test(path) && !/^\/(?:app\/(?:applications\/[A-Za-z0-9-]+|loans\/[A-Za-z0-9-]+|pay|wallet|data-vault)|lender\/applications\/[A-Za-z0-9-]+|applications\/[A-Za-z0-9-]+|money)$/.test(path))
     throw new BadRequestException('Notification destination unavailable.');
+  if (/^\/lender\/loans(?:\?loan=[0-9a-f-]{36})?$/i.test(path)) return new URL(path, process.env.LENDER_APP_URL || process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com').toString();
   const admin = path === '/money' || path.startsWith('/applications/');
   const origin = admin ? process.env.ADMIN_APP_URL || 'https://admin.xtra-cash.com'
     : process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com';
@@ -104,8 +106,22 @@ export class ActivityNotifications {
         if (row.channel === 'EMAIL') {
           if (!row.email) { status = 'UNAVAILABLE'; code = 'NO_EMAIL'; }
           else {
+            let emailBody = row.body;
+            let attachments: { filename: string; content: string }[] | undefined;
             let invoice: { amount: string; reference: string; bankDetails: string; pending?: { amount: string; reference: string }[] } | undefined;
-            if (typeof row.event_key === 'string' && row.event_key.startsWith('wallet-deposit-request:')) {
+            if (typeof row.event_key === 'string' && row.event_key.startsWith('collection-payment-request:')) {
+              const attemptId = row.event_key.slice('collection-payment-request:'.length);
+              const [attempt, config] = await Promise.all([
+                this.pool.query('SELECT a.loan_id,a.overdue_cents,a.collected_cents FROM loan_collection_attempts a JOIN loans l ON l.id=a.loan_id WHERE a.id=$1 AND l.user_id=$2', [attemptId,row.user_id]),
+                this.pool.query('SELECT value FROM platform_settings WHERE key=$1', [WALLET_DEPOSIT_SETTINGS_KEY]),
+              ]);
+              const a = attempt.rows[0];
+              if (a) {
+                const bank = formatWalletDepositDetails(config.rows[0]?.value) || process.env.WALLET_DEPOSIT_BANK_DETAILS?.trim() || null;
+                if (bank) emailBody += '\n\nWallet funding banking details:\n' + bank + '\nUse the unique reference shown in your wallet.';
+                attachments = [{ filename: 'XTRA-CASH-payment-request.pdf', content: await collectionInvoice(a.loan_id, Number(a.overdue_cents)-Number(a.collected_cents), bank) }];
+              }
+            } else if (typeof row.event_key === 'string' && row.event_key.startsWith('wallet-deposit-request:')) {
               const depositId = row.event_key.slice('wallet-deposit-request:'.length);
               const [deposit, config] = await Promise.all([
                 this.pool.query('SELECT amount_cents,reference FROM wallet_deposits WHERE id=$1 AND user_id=$2', [depositId, row.user_id]),
@@ -139,7 +155,7 @@ export class ActivityNotifications {
                 'Idempotency-Key': 'xtra-notification/' + row.id },
               body: JSON.stringify({ from: process.env.NOTIFICATION_FROM_EMAIL, to: [row.email],
                 reply_to: process.env.NOTIFICATION_REPLY_TO_EMAIL || undefined,
-                ...notificationEmail({ title: row.title, body: row.body, cta: row.cta, url, invoice }) }),
+                ...notificationEmail({ title: row.title, body: emailBody, cta: row.cta, url, invoice }), attachments }),
               signal: AbortSignal.timeout(7000) });
             if (!response.ok) throw new Error('EMAIL_HTTP_' + response.status);
             const sent = await response.json() as { id?: string };
@@ -234,7 +250,7 @@ export class NotificationDispatchInterceptor implements NestInterceptor {
   constructor(private notifications: ActivityNotifications) {}
   intercept(context: ExecutionContext, next: CallHandler) {
     const req = context.switchToHttp().getRequest();
-    const relevant = req.method !== 'GET' && /personal-loans|loan-operations|wallet\/(?:deposits|transfers)|settlement|me\/loans|lender-onboarding|lender\/accreditation|admin\/lenders/.test(req.url);
+    const relevant = req.method !== 'GET' && /personal-loans|loan-operations|wallet\/(?:deposits|transfers)|settlement|wallet-recovery|me\/loans|lender-onboarding|lender\/accreditation|admin\/lenders/.test(req.url);
     return relevant ? next.handle().pipe(mergeMap(async value => {
       try { await this.notifications.process(4); } catch { /* The durable queue retries through the scheduled job. */ }
       return value;

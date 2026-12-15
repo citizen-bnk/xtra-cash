@@ -11,6 +11,8 @@ import type { PaymentGateway } from '../integrations/payments';
 import { paginated, pageParams } from '../common/pagination';
 import { isSimulationEnabled } from '../integrations/simulation';
 
+const formatCollectionMoney = (cents: number) => new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR'}).format(cents/100);
+
 type LoanRow = typeof loans.$inferSelect & {
   lender: { name: string };
   offer: { name: string };
@@ -134,7 +136,7 @@ export class LoansService {
           return;
         }
       }
-      if (arrearsAt && !['ACTIVE','IN_ARREARS'].includes(loan.status)) return;
+      if (arrearsAt && !['ACTIVE','IN_ARREARS','DEFAULTED'].includes(loan.status)) return;
       if (loan.status === 'SETTLED') throw new BadRequestException('This loan is already settled');
       let open = await tx
         .select()
@@ -242,6 +244,97 @@ export class LoansService {
     });
   }
 
+  /** A single durable attempt is shared by manual and scheduled collection runs. */
+  async collectionHistory(loanId: string, lenderOwnerId?: string) {
+    if (!/^[0-9a-f-]{36}$/i.test(loanId)) throw new NotFoundException('Loan not found.');
+    const owned = await this.db.execute<{id:string}>(sql`SELECT l.id FROM loans l JOIN lender_orgs o ON o.id=l.lender_id
+      WHERE l.id=${loanId} AND ${lenderOwnerId ? sql`o.owner_user_id=${lenderOwnerId} AND o.accreditation_status='ACCREDITED'` : sql`true`}`);
+    if (!owned.rows.length) throw new NotFoundException('Loan not found.');
+    const history = await this.db.execute(sql`SELECT id,source,status,overdue_cents,collected_cents,created_at,finished_at,next_attempt_at,failure_reason
+      FROM loan_collection_attempts WHERE loan_id=${loanId} ORDER BY created_at DESC LIMIT 50`);
+    return history.rows;
+  }
+
+  async runCollection(loanId: string, source: 'MANUAL'|'SCHEDULED'|'WALLET_CREDIT', actorId?: string, lenderOwnerId?: string) {
+    if (!/^[0-9a-f-]{36}$/i.test(loanId)) throw new NotFoundException('Loan not found.');
+    const reserved = await this.db.transaction(async tx => {
+      const {rows:[loan]} = await tx.execute<{id:string;user_id:string;lender_user_id:string;lender_name:string}>(sql`
+        SELECT l.id,l.user_id,o.owner_user_id AS lender_user_id,o.name AS lender_name
+        FROM loans l JOIN lender_orgs o ON o.id=l.lender_id WHERE l.id=${loanId}
+        AND ${lenderOwnerId ? sql`o.owner_user_id=${lenderOwnerId} AND o.accreditation_status='ACCREDITED'` : sql`true`}
+        FOR UPDATE OF l`);
+      if (!loan) throw new NotFoundException('Loan not found.');
+      const {rows:[due]} = await tx.execute<{amount:number}>(sql`SELECT coalesce(sum(amount_cents-paid_cents),0)::int AS amount
+        FROM installments WHERE loan_id=${loanId} AND due_date<now() AND paid_cents<amount_cents AND status<>'PAID'`);
+      if (!due?.amount) return { skipped: true as const, reason: 'No overdue instalments remain.' };
+      const {rows:[last]} = await tx.execute<{id:string;status:string;next_attempt_at:Date}>(sql`SELECT id,status,next_attempt_at
+        FROM loan_collection_attempts WHERE loan_id=${loanId} ORDER BY created_at DESC LIMIT 1`);
+      if (last && (last.status === 'RUNNING' || (source !== 'WALLET_CREDIT' && new Date(last.next_attempt_at).getTime() > Date.now()) || (source === 'WALLET_CREDIT' && new Date(last.next_attempt_at).getTime() - Date.now() > (12 * 60 - 15) * 60000)))
+        return { skipped: true as const, reason: 'A collection is already running or waiting for its next attempt.', attemptId: last.id };
+      const {rows:[attempt]} = await tx.execute<{id:string}>(sql`INSERT INTO loan_collection_attempts(loan_id,requested_by,source,status,overdue_cents)
+        VALUES(${loanId},${actorId ?? null},${source},'RUNNING',${due.amount}) RETURNING id`);
+      await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+        VALUES(${loan.lender_user_id},${'collection-start:'+attempt!.id},'Collection started',
+        ${'Collection started for loan '+loanId+' for '+formatCollectionMoney(due.amount)+'.'},${'/lender/loans?loan='+loanId},'View loan book','Lender')
+        ON CONFLICT DO NOTHING`);
+      return { skipped: false as const, loan, attemptId: attempt!.id, amount: due.amount };
+    });
+    if (reserved.skipped) return reserved;
+    const {loan, attemptId, amount} = reserved;
+    let failure: string | null = null;
+    try {
+      await this.repay(loan.user_id, loanId, 2147483647, 'AUTO_WALLET', 'collection:'+attemptId, new Date());
+    } catch (error) {
+      failure = 'The authorised wallet collection could not be completed.';
+      this.logger.error('Collection attempt '+attemptId+' failed', error instanceof Error ? error.stack : undefined);
+    }
+    return this.db.transaction(async tx => {
+      const {rows:[payment]} = await tx.execute<{amount:number}>(sql`SELECT coalesce(sum(amount_cents),0)::int AS amount
+        FROM repayments WHERE loan_id=${loanId} AND idempotency_key=${'collection:'+attemptId}`);
+      const {rows:[mandate]} = await tx.execute(sql`SELECT id FROM wallet_repayment_mandates WHERE loan_id=${loanId}
+        AND revoked_at IS NULL AND notice_delivered_at IS NOT NULL AND notice_delivered_at<now() LIMIT 1`);
+      const collected = payment?.amount ?? 0;
+      const status = collected >= amount ? 'COLLECTED' : collected > 0 ? 'PARTIAL' : failure ? 'FAILED' : mandate ? 'NO_FUNDS' : 'NO_AUTHORIZATION';
+      const reason = failure ?? (status === 'NO_AUTHORIZATION' ? 'No active wallet authorisation with recorded notice.' :
+        status === 'NO_FUNDS' ? 'No authorised wallet funds were available.' : null);
+      await tx.execute(sql`UPDATE loan_collection_attempts SET status=${status},collected_cents=${collected},
+        finished_at=now(),failure_reason=${reason} WHERE id=${attemptId}`);
+      const next = status === 'COLLECTED' ? '' : ' The next automatic check is in 12 hours.';
+      await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+        VALUES(${loan.lender_user_id},${'collection-result:'+attemptId},${'Collection '+status.toLowerCase().replaceAll('_',' ')},
+        ${'Loan '+loanId+' · overdue '+formatCollectionMoney(amount)+' · collected '+formatCollectionMoney(collected)+'. '+(reason ?? '')+next},
+        ${'/lender/loans?loan='+loanId},'View collection history','Lender') ON CONFLICT DO NOTHING`);
+      if (status !== 'COLLECTED') {
+        await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+          VALUES(${loan.user_id},${'collection-payment-request:'+attemptId},'Loan payment due',
+          ${'Your overdue loan payment is '+formatCollectionMoney(amount-collected)+'. Open your loan to pay or review your repayment options.'},
+          ${'/app/loans/'+loanId},'View loan','Borrower') ON CONFLICT DO NOTHING`);
+      }
+      return {skipped:false, attemptId,status,collectedCents:collected,overdueCents:amount};
+    });
+  }
+
+  async scheduledCollections(now = new Date()) {
+    // Recover abandoned runs using the same repayment reference before allowing another attempt.
+    await this.db.execute(sql`UPDATE loan_collection_attempts a SET
+      status=CASE WHEN EXISTS(SELECT 1 FROM repayments r WHERE r.loan_id=a.loan_id AND r.idempotency_key='collection:'||a.id)
+        THEN 'PARTIAL' ELSE 'FAILED' END,
+      collected_cents=coalesce((SELECT sum(r.amount_cents)::int FROM repayments r WHERE r.loan_id=a.loan_id AND r.idempotency_key='collection:'||a.id),0),
+      finished_at=now(),failure_reason='Previous attempt was interrupted; review repayment history.'
+      WHERE a.status='RUNNING' AND a.created_at<now()-interval '10 minutes'`);
+    const candidates = await this.db.execute<{id:string}>(sql`SELECT l.id FROM loans l
+      WHERE l.status IN ('ACTIVE','IN_ARREARS','DEFAULTED')
+      AND EXISTS(SELECT 1 FROM installments i WHERE i.loan_id=l.id AND i.status<>'PAID' AND i.paid_cents<i.amount_cents AND i.due_date<${now.toISOString()})
+      AND NOT EXISTS(SELECT 1 FROM loan_collection_attempts a WHERE a.loan_id=l.id AND (a.status='RUNNING' OR a.next_attempt_at>${now.toISOString()}))
+      ORDER BY (SELECT min(i.due_date) FROM installments i WHERE i.loan_id=l.id AND i.paid_cents<i.amount_cents),l.id LIMIT 50`);
+    const results = [];
+    for (const row of candidates.rows) {
+      try { results.push(await this.runCollection(row.id,'SCHEDULED')); }
+      catch (error) { this.logger.error('Scheduled collection failed for '+row.id, error instanceof Error ? error.stack : undefined); }
+    }
+    return {checked:results.length,results};
+  }
+
   async recoverWalletArrears(now=new Date(), scope?: { loanId: string; lenderOwnerId?: string }){
     const candidates=await this.db.execute<{id:string;user_id:string}>(sql`SELECT l.id,l.user_id FROM loans l
       JOIN users u ON u.id=l.user_id JOIN wallet_repayment_mandates m ON m.loan_id=l.id
@@ -279,7 +372,7 @@ export class LoansService {
             ON authorised.id=i.id AND authorised.amount_cents=i.amount_cents AND authorised.due_date=i.due_date
           WHERE i.loan_id=l.id AND i.status<>'PAID' AND i.paid_cents<i.amount_cents AND i.due_date<now())
         ORDER BY (SELECT min(i.due_date) FROM installments i WHERE i.loan_id=l.id AND i.paid_cents<i.amount_cents),l.id LIMIT 50`);
-      for (const row of candidates.rows) await this.recoverWalletArrears(new Date(), { loanId: row.id });
+      for (const row of candidates.rows) await this.runCollection(row.id, 'WALLET_CREDIT');
     } catch (error) {
       // The credit is already committed. Keep it safe and let the scheduled recovery job retry.
       this.logger.error(`Immediate arrears collection could not complete for credited wallet ${userId}`, error instanceof Error ? error.stack : undefined);
