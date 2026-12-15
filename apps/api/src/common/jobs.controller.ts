@@ -25,6 +25,12 @@ export class JobsController {
     return this.jobs.walletRecovery();
   }
 
+  @Get('utility-bill-autopay') @HttpCode(200)
+  utilityBillAutoPay(@Headers('authorization') auth?:string) {
+    this.authorise(auth);
+    return this.jobs.utilityBillAutoPay();
+  }
+
   private authorise(auth?:string) {
     const secret = process.env.CRON_SECRET;
     if (!secret) throw new NotFoundException();

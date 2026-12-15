@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { Plus, Users } from 'lucide-react';
+import { Plus, Sparkles, Users } from 'lucide-react';
 import { bpsToPercent, EMPLOYMENT_LABELS, EmploymentStatus, formatZAR, PROVINCES, quoteLoan, type LoanOffer, type OfferInput } from '@xtra/shared';
 import { Alert, Button, Card, cx, Empty, Field, Input, Loading, Modal, MoneyInput, PageHeader, RecordActions, RecordLine, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 import { OfferAssistant } from '@/components/OfferAssistant';
@@ -32,7 +32,8 @@ export default function OffersPage() {
   const toast = useToast();
   const offers = useApi((c) => c.lender.offers());
   const org = useApi((c) => c.lender.org());
-  const commitment = useApi(c => c.request<{ required: boolean; commitmentCents: number | null; paidAt: string | null }>('GET', '/lender/fee-commitment'));
+  const commitment = useApi(c => c.request<{ required: boolean; projectedFeesCents: number | null; commitmentCents: number | null; agreementReference: string | null; paidAt: string | null }>('GET', '/lender/fee-commitment'));
+  const paymentInfo = useApi(c => c.lender.fundingInstructions());
   const activationBlocked = commitment.data?.required === true && !commitment.data.paidAt;
   const toggle = useAction(async (offer: LoanOffer) => {
     await client.lender.updateOffer(offer.id, { active: !offer.active, suspended: false });
@@ -46,6 +47,7 @@ export default function OffersPage() {
   });
   const [editing, setEditing] = useState<LoanOffer | 'new' | null>(null);
   const [draft, setDraft] = useState<OfferInput | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
 
   if (!offers.data) return offers.error ? <Alert tone="red">{offers.error}</Alert> : <Loading />;
   const live = org.data?.accreditationStatus === 'ACCREDITED';
@@ -55,16 +57,17 @@ export default function OffersPage() {
     <div>
       <header className="xc-brand-banner mb-4 flex flex-wrap items-center justify-between gap-3 rounded-3xl p-5 text-white">
         <div><h1 className="text-xl font-bold text-white">Your offers</h1><p className="mt-1 text-sm text-white">{activeOffers.length} active · {offers.data.length} total</p></div>
-        <Button onClick={() => { setDraft(null); setEditing('new'); }}><Plus size={18} /> New offer</Button>
+        <div className="flex gap-2"><Button variant="secondary" onClick={() => setAssistantOpen(true)}><Sparkles size={16} /> Plan with AI</Button><Button onClick={() => { setDraft(null); setEditing('new'); }}><Plus size={18} /> New offer</Button></div>
       </header>
       {!live && <div className="mb-4"><Alert tone="amber">Offers go live for shoppers once your stall is accredited.</Alert></div>}
       {toggle.error && <div className="mb-4"><Alert tone="red">{toggle.error}</Alert></div>}
       {suspend.error && <div className="mb-4"><Alert tone="red">{suspend.error}</Alert></div>}
-      {activationBlocked && <Alert tone="amber" title="Platform fee commitment">
-        {commitment.data?.commitmentCents == null ? 'Awaiting your three-month fee forecast.' : `${formatZAR(commitment.data.commitmentCents)} due before offer activation.`} You can save draft offers.
-      </Alert>}
+      {activationBlocked && <Card className="flex flex-wrap items-center justify-between gap-3 border-amber-200 bg-amber-50 p-3">
+        <div className="min-w-0"><h2 className="text-sm font-bold text-amber-950">Fee commitment</h2><p className="text-xs text-amber-900">{commitment.data?.commitmentCents == null ? 'Get a three-month estimate from your lending target.' : `${formatZAR(commitment.data.commitmentCents)} commitment · ${formatZAR(commitment.data.projectedFeesCents ?? 0)} estimated platform fees.`} Draft offers can still be saved.</p>
+          {commitment.data?.commitmentCents!=null&&!commitment.data.paidAt&&<p className="mt-1 text-[11px] text-amber-900">{paymentInfo.data?.bankDetails?`EFT to XTRA-CASH using reference ${commitment.data.agreementReference}. Finance confirms receipt before activation.`:'Payment instructions are not configured. Contact XTRA-CASH finance to settle this forecast.'}</p>}
+        </div><Button size="sm" variant="secondary" onClick={()=>setAssistantOpen(true)}><Sparkles size={15}/> Plan with AI</Button>
+      </Card>}
       <LenderCapacity path="/lender/capacity" />
-      <details className="mb-4 rounded-2xl border border-line bg-white p-3"><summary className="cursor-pointer text-sm font-semibold text-purple-800">Create with AI</summary><OfferAssistant onManual={() => { setDraft(null); setEditing('new'); }} onReview={d => { setDraft(d); setEditing('new'); }} /></details>
 
       {offers.data.length === 0 ? (
         <Empty title="No offers yet">Create your first offer: set pricing and who you want to lend to.</Empty>
@@ -106,6 +109,9 @@ export default function OffersPage() {
           }}
         />
       )}
+      <Modal open={assistantOpen} onClose={() => setAssistantOpen(false)} title="Plan an offer">
+        <div className="max-h-[78vh] overflow-y-auto"><OfferAssistant onPlan={() => void commitment.reload()} onManual={() => { setAssistantOpen(false); setDraft(null); setEditing('new'); }} onReview={d => { setAssistantOpen(false); setDraft(d); setEditing('new'); }} /></div>
+      </Modal>
     </div>
   );
 }
@@ -165,19 +171,12 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
         <Field label="Product"><select className="h-10 w-full rounded-xl border border-line px-3 text-sm" value={f.productType} onChange={e => setF({ ...f, productType: e.target.value as 'BNPL' | 'PERSONAL', welcomeOnly: e.target.value === 'BNPL' && (f.welcomeOnly ?? false) })}><option value="BNPL">BNPL · card purchases</option><option value="PERSONAL">Personal loan · application & review</option></select></Field>
         <Field label="Offer name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Everyday Xtra" /></Field>
         {f.productType === 'BNPL' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={f.welcomeOnly ?? false} onChange={e => setF({ ...f, welcomeOnly: e.target.checked })} /> Welcome offer · first loan only</label>}
-        <Field label="Description (shown to shoppers)"><Textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
-        <LocationTargetPicker value={f.locationTarget ?? null} onChange={locationTarget => setF({ ...f, locationTarget })} />
-        <div className="text-xs font-bold uppercase tracking-wide text-muted">Pricing</div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Interest % per month" hint={caps.data ? `Max ${bpsToPercent(caps.data.maxRateBps)}` : undefined}>
             <Input type="number" step="0.01" min={0} value={f.monthlyInterestRateBps / 100} onChange={(e) => setF({ ...f, monthlyInterestRateBps: Math.round(Number(e.target.value) * 100) })} />
           </Field>
           {f.productType === 'PERSONAL' ? <Field label="Repayment schedule"><select className="h-10 w-full rounded-xl border border-line px-3 text-sm" value={f.repaymentDays ?? ''} onChange={e => setF({ ...f, repaymentDays: e.target.value ? Number(e.target.value) as 1 | 7 | 30 : null, termMonths: e.target.value ? 1 : Math.max(1, f.termMonths || 3) })}><option value="">Monthly · choose term below</option><option value="1">One payment · tomorrow</option><option value="7">One payment · next week</option><option value="30">One payment · next month</option></select></Field> : <Field label="Term (months)"><Input type="number" min={1} max={24} value={f.termMonths} onChange={num('termMonths')} /></Field>}
           {f.productType === 'PERSONAL' && !f.repaymentDays && <Field label="Term (months)"><Input type="number" min={1} max={24} value={f.termMonths} onChange={num('termMonths')} /></Field>}
-          <Field label="Initiation fee"><MoneyInput cents={f.initiationFeeCents} onCents={(c) => setF({ ...f, initiationFeeCents: c ?? 0 })} /></Field>
-          <Field label={f.repaymentDays ? 'Service fee (once)' : 'Monthly service fee'} hint={caps.data ? `Max ${formatZAR(caps.data.maxMonthlyServiceFeeCents)}` : undefined}>
-            <MoneyInput cents={f.monthlyServiceFeeCents} onCents={(c) => setF({ ...f, monthlyServiceFeeCents: c ?? 0 })} />
-          </Field>
           <Field label="Min amount"><MoneyInput cents={f.minAmountCents} onCents={(c) => setF({ ...f, minAmountCents: c ?? 0 })} /></Field>
           <Field label="Max per shopper"><MoneyInput cents={f.maxAmountPerUserCents} onCents={(c) => setF({ ...f, maxAmountPerUserCents: c ?? 0 })} /></Field>
         </div>
@@ -186,6 +185,17 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
             Example: {formatZAR(example.principalCents)} → {f.repaymentDays ? `one payment in ${f.repaymentDays} day${f.repaymentDays === 1 ? '' : 's'}` : `${f.termMonths} monthly payments`} · {formatZAR(example.monthlyInstallmentCents)}{f.repaymentDays ? ' due' : ' / month'}, total {formatZAR(example.totalRepayableCents)} (cost of credit {formatZAR(example.costOfCreditCents)})
           </div>
         )}
+        <details className="rounded-xl border border-line bg-white px-3 py-2">
+        <summary className="cursor-pointer text-sm font-semibold text-purple-800">Fees, eligibility & targeting</summary>
+        <div className="mt-3 space-y-4">
+        <Field label="Description (optional)"><Textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
+        <LocationTargetPicker value={f.locationTarget ?? null} onChange={locationTarget => setF({ ...f, locationTarget })} />
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Initiation fee"><MoneyInput cents={f.initiationFeeCents} onCents={(c) => setF({ ...f, initiationFeeCents: c ?? 0 })} /></Field>
+          <Field label={f.repaymentDays ? 'Service fee (once)' : 'Monthly service fee'} hint={caps.data ? `Max ${formatZAR(caps.data.maxMonthlyServiceFeeCents)}` : undefined}>
+            <MoneyInput cents={f.monthlyServiceFeeCents} onCents={(c) => setF({ ...f, monthlyServiceFeeCents: c ?? 0 })} />
+          </Field>
+        </div>
         <div className="text-xs font-bold uppercase tracking-wide text-muted">Who you lend to</div>
         <Field label="Monthly income as a multiple of the offer limit" hint="4 × a R4,000 limit requires R16,000 income. Zero uses the minimum income below.">
           <Input type="number" min={0} max={20} value={f.incomeMultiple ?? 0} onChange={num('incomeMultiple')} />
@@ -210,6 +220,8 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
             ))}
           </div>
         </Field>
+        </div>
+        </details>
         {reach && (
           <div className="flex items-center gap-2 rounded-xl bg-brand-soft px-3 py-2 text-sm">
             <Users className="h-4 w-4" /> <b>{reach.eligibleConsumers}</b> of {reach.totalConsumers} verified shoppers match these criteria (before affordability)

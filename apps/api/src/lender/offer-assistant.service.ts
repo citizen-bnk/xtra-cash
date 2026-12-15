@@ -16,6 +16,7 @@ import { loadAiSdk } from '../common/esm';
 export function assistantSchema(s: PlatformSettings) {
   return z.object({
     message: z.string().max(4000),
+    monthlyOriginationTargetCents: z.number().int().min(5_000).max(1_000_000_000).nullable().optional(),
     advertisingArea: z.object({ query: z.string().min(2).max(160), radiusMeters: z.number().int().min(50).max(5000).multipleOf(50) }).nullable(),
     draft: z.object({
       productType: z.enum(['BNPL', 'PERSONAL']), name: z.string().min(2).max(80), description: z.string().max(500),
@@ -45,14 +46,15 @@ export class OfferAssistantService {
     const org = await this.lenders.orgFor(user.id);
     const [stats, offers, caps] = await Promise.all([this.lenders.stats(org.id), this.lenders.listOffers(org.id), this.settings.get()]);
     const model = process.env.OFFER_ASSISTANT_MODEL?.trim() || 'inception/mercury-2.5';
-    let result;
+    let result: any;
+    let fallbackOutput: z.infer<ReturnType<typeof assistantSchema>> | null = null;
     let stage = 'load-sdk';
     try {
       const { generateText, Output, gateway } = await loadAiSdk();
       stage = 'generate-draft';
       const schema = assistantSchema(caps);
       const fallbackModels = (process.env.OFFER_ASSISTANT_FALLBACK_MODELS || 'openai/gpt-4.1-mini,google/gemini-3.8-flash').split(',').map(value => value.trim()).filter(value => value && value !== model).slice(0, 3);
-      const template = { message: 'Explain the proposal and trade-offs.', advertisingArea: null, draft: {
+      const template = { message: 'Explain the proposal and trade-offs.', monthlyOriginationTargetCents: 500000, advertisingArea: null, draft: {
         productType: 'PERSONAL', name: 'Example offer', description: 'Example description',
         monthlyInterestRateBps: Math.min(200, caps.maxRateBps), termMonths: 3, initiationFeeCents: 0,
         monthlyServiceFeeCents: 0, minAmountCents: 50000, maxAmountPerUserCents: 300000,
@@ -69,7 +71,7 @@ Use draft:null when asking a follow-up question. Otherwise include every draft f
 Complete response format example: ${JSON.stringify(template)}. Replace example terms with your proposal and the requested product type. Include EVERY key, especially minCreditScore, minAge, maxAge, employmentStatuses and provinces.
 Help improve sustainable returns and loan-book quality, balancing collections, affordability, liquidity and customer cost.
 Keep message qualitative: do not include numeric prices, rates, fees, scores, ages or income thresholds. The interface displays definitive numbers from validated draft fields and platform calculations.
-Ask ONE short question if goals or product type are missing; otherwise provide a complete draft and explain trade-offs in under 180 words.
+Ask ONE short question if goals or product type are missing; otherwise provide a complete draft and explain trade-offs in under 180 words. When the lender gives a monthly lending goal or scale, also suggest monthlyOriginationTargetCents. This is only a planning target, never a payment or guarantee. If there is not enough information, return null.
 Never guarantee profit, invent default probabilities or claim regulatory approval. Use only supplied aggregate figures; no applicant-level decisions or personal data.
 Distinguish observed arrears (not a default probability) from hypothetical losses. Small loan books cannot establish reliable trends.
 Product types: BNPL is card/purchase credit; PERSONAL is an application requiring KYC, FICA and human review. Do not mix them.
@@ -90,9 +92,29 @@ Use employmentStatuses=[] and provinces=[] unless the lender explicitly requests
       const failure = error as { name?: string; code?: string; statusCode?: number; message?: string };
       const detail = (failure.message ?? '').replace(/Bearer\s+\S+|eyJ[\w.-]+|sk-[\w-]+/gi, '[redacted]').replace(/https?:\/\/\S+/g, '[url]').slice(0, 240);
       this.logger.warn(`Offer assistant unavailable (${process.version}, ${stage}, ${failure.name ?? 'unknown'}, ${failure.code ?? 'unknown'}, status ${failure.statusCode ?? 'unknown'}): ${detail}`);
-      throw new ServiceUnavailableException('The AI assistant is unavailable right now. Try again or use the offer form.');
+      // Keep the lender moving when every configured model is unavailable. This is an
+      // editable, clearly labelled starting point, never an AI claim or a live offer.
+      const personal = messages.some(m => /personal|cash loan|salary advance/i.test(m.content));
+      const bnpl = messages.some(m => /bnpl|buy now|pay later|shop/i.test(m.content));
+      const productType = personal && !bnpl ? 'PERSONAL' : 'BNPL';
+      const askedAmount = [...messages].reverse().map(m => m.content.match(/\b(?:R\s*)?(\d{1,3}(?:[ ,]\d{3})+|\d{3,7})\b/i)?.[1]).find(Boolean);
+      const requestedCents = askedAmount ? Number(askedAmount.replace(/[ ,]/g, '')) * 100 : 100_000;
+      const maxAmountPerUserCents = Math.min(10_000_000, Math.max(50_000, Number.isSafeInteger(requestedCents) ? requestedCents : 100_000));
+      fallbackOutput = {
+        message: 'The AI service is temporarily unavailable. I prepared a conservative editable starting draft from your request; review the terms and activate it only when ready.',
+        monthlyOriginationTargetCents: null,
+        advertisingArea: null,
+        draft: {
+          productType, name: productType === 'PERSONAL' ? 'Personal loan offer' : 'Welcome BNPL offer',
+          description: 'Editable offer draft. Confirm pricing, funding and eligibility before activation.',
+          monthlyInterestRateBps: Math.min(200, caps.maxRateBps), termMonths: 3,
+          initiationFeeCents: 0, monthlyServiceFeeCents: 0, minAmountCents: Math.min(10_000, maxAmountPerUserCents), maxAmountPerUserCents,
+          minMonthlyIncomeCents: 0, minCreditScore: 0, minAge: 18, maxAge: 100,
+          employmentStatuses: [], provinces: [],
+        },
+      };
     }
-    const output = result.output;
+    const output = fallbackOutput ?? result.output;
     const draft = output.draft ? { ...output.draft, employmentStatuses: output.draft.employmentStatuses as EmploymentStatus[], active: false } : null;
     if (draft) {
       const errors = await validate(plainToInstance(OfferDto, draft));
@@ -103,10 +125,10 @@ Use employmentStatuses=[] and provinces=[] unless the lender explicitly requests
     const reach = draft ? await this.lenders.previewReach(draft) : null;
     const q = draft ? quoteLoan(Math.max(draft.minAmountCents, Math.min(100000, draft.maxAmountPerUserCents)), draft) : null;
     const example = q ? { principalCents: q.principalCents, monthlyInstallmentCents: q.monthlyInstallmentCents, totalRepayableCents: q.totalRepayableCents, costOfCreditCents: q.costOfCreditCents, lenderRevenueCents: q.totalRepayableCents - Math.floor(q.totalRepayableCents * caps.platformShareBps / 10000) - q.principalCents } : undefined;
-    const message = draft ? `Your draft is ready for review. Use the draft panel for pricing and criteria. ${qualitativePlanningMessage(output.message)}`.trim() : output.message;
+    const message = fallbackOutput ? output.message : draft ? `Your draft is ready for review. Use the draft panel for pricing and criteria. ${qualitativePlanningMessage(output.message)}`.trim() : output.message;
     const [generation] = await this.db.insert(offerAssistantGenerations).values({ lenderId: org.id, model, response: { message, draft, example, reach }, inputTokens: result.usage.inputTokens ?? 0, outputTokens: result.usage.outputTokens ?? 0 }).returning({ id: offerAssistantGenerations.id });
     await this.audit.log(user, 'offer.assistant_draft', 'offer_assistant_generation', generation.id, { model, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens });
-    return { id: generation.id, model, message, draft, example, advertisingArea: output.advertisingArea, ...reach };
+    return { id: generation.id, model: fallbackOutput ? 'guided-fallback' : model, source: fallbackOutput ? 'guided-fallback' : 'ai', message, draft, example, advertisingArea: output.advertisingArea, monthlyOriginationTargetCents: output.monthlyOriginationTargetCents ?? null, ...reach };
   }
 }
 

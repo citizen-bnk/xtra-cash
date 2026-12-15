@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Banknote, ChevronRight, Plus } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
 import { Alert, Button, Loading, PersonalSettlementView, StatusBadge, useApi, useLaunchStatus } from '@xtra/ui';
@@ -9,6 +10,7 @@ type View = 'LIST' | 'CREATE' | 'APPLICATION';
 const progress: Record<string, number> = { SUBMITTED: 15, REFERRED: 25, UNDER_REVIEW: 50, ACTION_REQUIRED: 50, OFFERS_AVAILABLE: 65, OFFERED: 75, ACCEPTED: 90, FUNDING_PENDING: 90, DISBURSED: 100 };
 
 export function PersonalLoanWorkspace({ title = 'Loans' }: { title?: string }) {
+  const router = useRouter();
   const launch = useLaunchStatus();
   const intakeClosed = launch?.personalLoans === 'OFF' || launch?.personalLoans === 'MAINTENANCE';
   const intakeMessage = launch?.personalLoans === 'MAINTENANCE'
@@ -25,8 +27,10 @@ export function PersonalLoanWorkspace({ title = 'Loans' }: { title?: string }) {
   const [view, setView] = useState<View>('LIST'), [active, setActive] = useState<string | null>(null), [loanTab, setLoanTab] = useState<'recent' | 'accepted' | 'active' | 'rejected' | 'all'>('recent');
   const [requestedAmount, setRequestedAmount] = useState(500000);
   const [requestedRepaymentDays, setRequestedRepaymentDays] = useState<1 | 7 | 30 | undefined>();
+  const [returnTo, setReturnTo] = useState<string | null>(null);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    if (params.get('returnTo') === '/app/pay-bills') setReturnTo('/app/pay-bills');
     if (params.get('start') !== 'apply') return;
     const amount = Number(params.get('amountCents'));
     const days = Number(params.get('repaymentDays'));
@@ -35,6 +39,7 @@ export function PersonalLoanWorkspace({ title = 'Loans' }: { title?: string }) {
     setView('CREATE');
   }, []);
   const close = () => { setView('LIST'); setActive(null); applications.reload(); };
+  const submitted = () => { if (returnTo) router.push(returnTo); else close(); };
   const back = () => <button type="button" onClick={close} className="inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-[#5c2394]"><ArrowLeft className="h-4 w-4" /> Back to loans</button>;
   const allApplications = applications.data ?? [];
   const tabItems = [
@@ -46,7 +51,7 @@ export function PersonalLoanWorkspace({ title = 'Loans' }: { title?: string }) {
   ];
   const selectedTab = tabItems.find(tab => tab.id === loanTab) ?? tabItems[0];
   if (view === 'CREATE' && intakeClosed) return <section className="space-y-4">{back()}<Alert tone="amber">{intakeMessage}</Alert></section>;
-  if (view === 'CREATE') return <section className="mx-auto w-full max-w-xl space-y-4">{back()}<div className="relative overflow-hidden rounded-[26px] bg-gradient-to-br from-[#1b1030] via-[#7100ad] to-[#d91f63] px-5 py-6 text-white shadow-[0_12px_30px_rgba(51,17,78,.25)]"><div className="absolute -bottom-16 -right-10 h-40 w-40 rounded-full bg-[#fb9320] blur-2xl"/><p className="relative text-xs font-semibold uppercase tracking-wider text-white/75">XTRA-CASH · Loans</p><h1 className="relative mt-1 text-2xl font-black text-white">Get a loan</h1><p className="relative mt-1 text-sm text-white/85">Choose an amount. We’ll guide you from there.</p></div><SimpleLoanRequest key={`${requestedAmount}-${requestedRepaymentDays ?? 'term'}`} onSubmitted={close} initialAmountCents={requestedAmount} initialRepaymentDays={requestedRepaymentDays} /></section>;
+  if (view === 'CREATE') return <section className="mx-auto w-full max-w-xl space-y-4">{back()}<div className="relative overflow-hidden rounded-[26px] bg-gradient-to-br from-[#1b1030] via-[#7100ad] to-[#d91f63] px-5 py-6 text-white shadow-[0_12px_30px_rgba(51,17,78,.25)]"><div className="absolute -bottom-16 -right-10 h-40 w-40 rounded-full bg-[#fb9320] blur-2xl"/><p className="relative text-xs font-semibold uppercase tracking-wider text-white/75">XTRA-CASH · Loans</p><h1 className="relative mt-1 text-2xl font-black text-white">Get a loan</h1><p className="relative mt-1 text-sm text-white/85">Choose an amount. We’ll guide you from there.</p></div><SimpleLoanRequest key={`${requestedAmount}-${requestedRepaymentDays ?? 'term'}`} onSubmitted={submitted} initialAmountCents={requestedAmount} initialRepaymentDays={requestedRepaymentDays} /></section>;
   if (view === 'APPLICATION' && active) return <section className="mx-auto w-full max-w-xl space-y-4">{back()}<PersonalSettlementView key={active} applicationId={active} /></section>;
   return <section className="mx-auto w-full max-w-xl space-y-3 pb-6">
     <header className="flex items-center justify-between gap-3 px-1">

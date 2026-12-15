@@ -156,7 +156,7 @@ export interface ApplicantVaultStatus {
 export interface OfferAssistantResponse {
   advertisingArea?: { query: string; radiusMeters: number } | null;
   id: string; message: string; draft: import('./client').OfferInput | null;
-  model: string; eligibleConsumers?: number; totalConsumers?: number;
+  model: string; source?: 'ai' | 'guided-fallback'; monthlyOriginationTargetCents?: number | null; eligibleConsumers?: number; totalConsumers?: number;
   example?: { principalCents: number; monthlyInstallmentCents: number; totalRepayableCents: number; costOfCreditCents: number; lenderRevenueCents: number };
 }
 

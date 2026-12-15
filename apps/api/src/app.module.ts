@@ -24,6 +24,7 @@ import { RestaurantModule } from './restaurant/restaurant.module';
 import { LaunchControlsController, LaunchFeatureGuard } from './common/launch-controls';
 import { ChatIntegrationModule } from './chat-integration/chat-integration.module';
 import { AnalyticsController } from './common/analytics.controller';
+import { BillerModule } from './billers/biller.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { AnalyticsController } from './common/analytics.controller';
     MarketingModule,
     PaydayModule,
     RestaurantModule,
+    BillerModule,
     ChatIntegrationModule,
   ],
   controllers: [HealthController, JobsController, LaunchControlsController, AnalyticsController],

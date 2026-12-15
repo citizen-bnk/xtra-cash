@@ -446,6 +446,36 @@ export class LenderService {
     });
   }
 
+  async planFeeCommitment(actor: AuthUser, monthlyOriginationTargetCents: number) {
+    const org = await this.orgFor(actor.id);
+    const settings = await this.settings.get();
+    if (!Number.isSafeInteger(monthlyOriginationTargetCents) || monthlyOriginationTargetCents < 5_000 || monthlyOriginationTargetCents > 1_000_000_000)
+      throw new BadRequestException('Choose a monthly lending target from R50 upwards.');
+    if (settings.platformShareBps <= 0) throw new BadRequestException('The platform fee share is not configured. Contact XTRA-CASH support.');
+    // Estimate XTRA-CASH's share on planned disbursements for three months.
+    // The commitment is then 3% of this estimate (generated column in the database).
+    const projectedFeesCents = Math.ceil(monthlyOriginationTargetCents * 3 * settings.platformShareBps / 10_000);
+    if (projectedFeesCents < 100) throw new BadRequestException('This target is too small to produce a valid fee forecast.');
+    const trackingRef = `PLAN-${randomBytes(6).toString('hex').toUpperCase()}`;
+    const forecastBasis = `Three-month target forecast: R${(monthlyOriginationTargetCents / 100).toFixed(2)} monthly originations × ${settings.platformShareBps} bps platform share. Estimate only; no payment has been received.`;
+    return this.db.transaction(async tx => {
+      const saved = await tx.execute(sql`
+        INSERT INTO lender_fee_commitments (lender_id, projected_fees_cents, agreement_reference, forecast_basis)
+        VALUES (${org.id}, ${projectedFeesCents}, ${trackingRef}, ${forecastBasis})
+        ON CONFLICT (lender_id) DO UPDATE SET projected_fees_cents=excluded.projected_fees_cents,
+          agreement_reference=excluded.agreement_reference, forecast_basis=excluded.forecast_basis
+        WHERE lender_fee_commitments.paid_at IS NULL
+        RETURNING lender_id
+      `);
+      if (!saved.rows.length) throw new BadRequestException('The commitment is already paid and cannot be changed.');
+      const commitment = await this.feeCommitment(org.id, tx);
+      await this.audit.log(actor, 'lender.fee_commitment_forecast_created', 'lender', org.id, {
+        monthlyOriginationTargetCents, projectedFeesCents, commitmentCents: commitment.commitmentCents, trackingRef,
+      }, tx);
+      return { ...commitment, trackingRef, monthlyOriginationTargetCents, estimatedOnly: true };
+    });
+  }
+
   async confirmFeePayment(actor: AuthUser, id: string, dto: FeeCommitmentPaymentDto) {
     const paymentReference = dto.paymentReference.trim().toUpperCase();
     if (paymentReference.length < 3) throw new BadRequestException('Enter the verified bank payment reference.');

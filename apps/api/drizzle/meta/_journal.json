@@ -407,6 +407,13 @@
       "when": 1797300000000,
       "tag": "0057_wallet_deposit_email_proofs",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797350000000,
+      "tag": "0058_utility_billers",
+      "breakpoints": true
     }
   ]
 }

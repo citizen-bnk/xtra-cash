@@ -6,7 +6,7 @@ import { LoansService } from '../consumer/loans.service';
 import { LenderService } from './lender.service';
 import { LenderCapacityDto } from './lender.dto';
 import { SettingsService } from '../common/settings.service';
-import { CriteriaDto, DocumentDto, FundingDto, LenderOrgDto, OfferDto, SubmitAccreditationDto, UpdateOfferDto } from './lender.dto';
+import { CriteriaDto, DocumentDto, FeeCommitmentForecastDto, FundingDto, LenderOrgDto, OfferDto, SubmitAccreditationDto, UpdateOfferDto } from './lender.dto';
 import { OfferAssistantService } from './offer-assistant.service';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -38,6 +38,11 @@ export class LenderController {
   async feeCommitment(@CurrentUser() user: AuthUser) {
     const org = await this.lender.orgFor(user.id);
     return this.lender.feeCommitment(org.id);
+  }
+
+  @Post('fee-commitment/forecast')
+  forecastFeeCommitment(@CurrentUser() user: AuthUser, @Body() dto: FeeCommitmentForecastDto) {
+    return this.lender.planFeeCommitment(user, dto.monthlyOriginationTargetCents);
   }
 
   @Post('offers/assistant')

@@ -2,14 +2,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, ArrowUpRight, Bot, FilePenLine, LockKeyhole, Sparkles } from 'lucide-react';
 import { bpsToPercent, formatZAR, type OfferAssistantResponse, type OfferInput } from '@xtra/shared';
-import { Alert, Badge, Button, cx, useApi, useAuth } from '@xtra/ui';
+import { Alert, Badge, Button, cx, MoneyInput, useApi, useAuth } from '@xtra/ui';
 import { Message, MessageContent, MessageResponse } from './ai-elements/message';
 import { LocationTargetPicker } from './LocationTargetPicker';
 import type { LocationTarget } from '@xtra/shared';
 
 const goals = ['Improve my loan book', 'Grow sustainable returns', 'Create a personal loan offer'];
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
-export function OfferAssistant({ onReview, onManual }: { onReview: (draft: OfferInput) => void; onManual: () => void }) {
+export function OfferAssistant({ onReview, onManual, onPlan }: { onReview: (draft: OfferInput) => void; onManual: () => void; onPlan?: () => void }) {
   const { client } = useAuth();
   const book = useApi(c => c.lender.stats());
   const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', content: 'Let’s build an offer that works for your business and your borrowers. What would you like to improve: returns, the quality of your loan book, or your reach? Tell me whether it’s for BNPL or personal loans.' }]);
@@ -17,6 +17,10 @@ export function OfferAssistant({ onReview, onManual }: { onReview: (draft: Offer
   const [draft, setDraft] = useState<OfferAssistantResponse | null>(null);
   const [locationTarget, setLocationTarget] = useState<LocationTarget | null>(null);
   const [suggestion, setSuggestion] = useState<{ query: string; radiusMeters: number } | null>(null);
+  const [monthlyTarget, setMonthlyTarget] = useState<number | null>(null);
+  const [planBusy, setPlanBusy] = useState(false);
+  const [planResult, setPlanResult] = useState<{ commitmentCents: number; projectedFeesCents: number; trackingRef: string } | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [messages, busy]);
   async function send(value = text) {
@@ -27,9 +31,20 @@ export function OfferAssistant({ onReview, onManual }: { onReview: (draft: Offer
       const r = await client.lender.assistOffer(next.slice(-12).map(m => ({ ...m, content: m.content.slice(0, 2000) })));
       setMessages([...next, { role: 'assistant', content: r.message }]);
       setDraft(r.draft ? r : null);
+      setMonthlyTarget(r.monthlyOriginationTargetCents ?? (book.data?.availableCents || null));
+      setPlanResult(null);
       if (r.advertisingArea) setSuggestion(r.advertisingArea);
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not reach the assistant'); }
     finally { setBusy(false); }
+  }
+  async function createFeePlan() {
+    if (!monthlyTarget || monthlyTarget < 5_000 || planBusy) return;
+    setPlanBusy(true); setPlanError(null);
+    try {
+      const r = await client.request<{ commitmentCents: number; projectedFeesCents: number; trackingRef: string }>('POST', '/lender/fee-commitment/forecast', { monthlyOriginationTargetCents: monthlyTarget });
+      setPlanResult(r); onPlan?.();
+    } catch (e) { setPlanError(e instanceof Error ? e.message : 'Could not prepare the fee plan.'); }
+    finally { setPlanBusy(false); }
   }
   return <section className="mb-8 overflow-hidden rounded-3xl border border-line bg-white shadow-sm" aria-label="AI offer assistant">
     <div className="flex flex-wrap items-center justify-between gap-3 bg-ink px-6 py-5 text-white">
@@ -53,7 +68,7 @@ export function OfferAssistant({ onReview, onManual }: { onReview: (draft: Offer
       </div>
       <aside className="bg-surface/70 p-5 lg:col-span-2">
         {draft?.draft ? <>
-          <Badge tone="brand">Draft · not published</Badge><h3 className="mt-3 text-xl font-bold">{draft.draft.name}</h3><p className="mt-1 text-sm text-muted">{draft.draft.description}</p>
+          <Badge tone="brand">{draft.source === 'guided-fallback' ? 'Editable starting point' : 'AI recommendation'} · not published</Badge><h3 className="mt-3 text-xl font-bold">{draft.draft.name}</h3><p className="mt-1 text-sm text-muted">{draft.draft.description}</p>
           <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
             <Metric label="Product" value={draft.draft.productType === 'PERSONAL' ? 'Personal loan' : 'BNPL'} />
             <Metric label="Period" value={`${draft.draft.termMonths} months`} /><Metric label="Monthly interest" value={bpsToPercent(draft.draft.monthlyInterestRateBps)} />
@@ -61,7 +76,13 @@ export function OfferAssistant({ onReview, onManual }: { onReview: (draft: Offer
           </div>
           {draft.example && <div className="mt-5 rounded-2xl border border-line bg-white p-4 text-sm"><p className="font-semibold">Example on {formatZAR(draft.example.principalCents)}</p><p className="mt-2">{draft.draft.termMonths} × {formatZAR(draft.example.monthlyInstallmentCents)}</p><p className="text-muted">Total repayment {formatZAR(draft.example.totalRepayableCents)}</p><div className="mt-3 border-t border-line pt-3"><p className="text-xs text-muted">Lender surplus after platform share</p><b>{formatZAR(draft.example.lenderRevenueCents)}</b><p className="mt-1 text-xs text-muted">Before funding, operating costs and credit losses. At a hypothetical 5% loss of principal: {formatZAR(draft.example.lenderRevenueCents - Math.round(draft.example.principalCents * .05))}.</p></div></div>}
           <p className="my-4 text-xs text-muted">{draft.eligibleConsumers} of {draft.totalConsumers} verified shoppers meet the criteria, before affordability. This is a scenario, not a profit forecast.</p>
-          <Button onClick={() => onReview({ ...draft.draft!, locationTarget })} className="w-full">Review & save draft <ArrowUpRight className="h-4 w-4" /></Button>
+          {<div className="mb-3 rounded-xl border border-line bg-white p-3">
+            <div className="flex items-end justify-between gap-2"><label className="min-w-0 flex-1"><span className="mb-1 block text-xs font-semibold text-muted">Monthly lending target</span><MoneyInput cents={monthlyTarget} onCents={setMonthlyTarget} /></label><Button size="sm" variant="secondary" disabled={!monthlyTarget || monthlyTarget < 5000} loading={planBusy} onClick={() => void createFeePlan()}>Set fee plan</Button></div>
+            {planResult && <p className="mt-2 text-xs text-emerald-800">3-month fee estimate {formatZAR(planResult.projectedFeesCents)} · commitment {formatZAR(planResult.commitmentCents)} · ref {planResult.trackingRef}</p>}
+            {planError && <p className="mt-2 text-xs text-red-700">{planError}</p>}
+            <p className="mt-1 text-[10px] text-muted">Estimate only. Payment still needs to reach XTRA-CASH and be confirmed before activation.</p>
+          </div>}
+          <Button onClick={() => onReview({ ...draft.draft!, locationTarget })} className="w-full">Review offer <ArrowUpRight className="h-4 w-4" /></Button>
         </> : <><Badge tone="brand">Built around your book</Badge><h3 className="mt-3 text-lg font-bold">Better lending starts with a better plan.</h3><p className="mt-2 text-sm leading-relaxed text-muted">Explore pricing, loan periods and lending limits together. Your assistant explains the trade-offs, then prepares a draft for your review.</p><div className="mt-6 space-y-4"><Metric label="Available to lend" value={book.data ? formatZAR(book.data.availableCents) : '—'} /><Metric label="Active loans" value={book.data?.activeLoans ?? '—'} /><Metric label="Loans in arrears" value={book.data ? `${book.data.loansInArrears} of ${book.data.activeLoans}` : '—'} /></div><p className="mt-6 text-xs text-muted">Nothing is changed or published without you saving it.</p></>}
       </aside>
     </div>

@@ -83,6 +83,11 @@ export class FeeCommitmentPaymentDto {
   @IsInt() @Min(1) @Max(30_000_000) amountCents: number;
 }
 
+/** A single three-month origination target replaces the old free-text forecast form. */
+export class FeeCommitmentForecastDto {
+  @IsInt() @Min(5_000) @Max(1_000_000_000) monthlyOriginationTargetCents: number;
+}
+
 export class LenderCapacityDto {
   @IsInt() @Min(0) @Max(1_000_000_000) bnplLimit: number;
   @IsInt() @Min(0) @Max(1_000_000_000) personalLimit: number;
