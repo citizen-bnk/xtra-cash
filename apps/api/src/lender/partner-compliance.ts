@@ -36,7 +36,7 @@ function correspondenceCopy(key:string) {
  return address && z.string().email().safeParse(address).success && keys.includes(key.toLowerCase()) ? address : null;
 }
 function transportReady() {
- return process.env.PARTNER_INBOX_ENABLED === 'true' && process.env.PARTNER_RESEND_API_KEY &&
+ return process.env.PARTNER_INBOX_ENABLED === 'true' && process.env.PARTNER_RESEND_API_KEY && process.env.PARTNER_RESEND_RECEIVING_KEY &&
   process.env.PARTNER_RESEND_WEBHOOK_SECRET && process.env.PARTNER_INBOX_DOMAIN_VERIFIED === 'true';
 }
 function portal(name:'VERIFLOW'|'CLICK2PAY') {
@@ -268,7 +268,7 @@ export class PartnerCompliance {
   const allowed=(process.env.PARTNER_PROVIDER_RECIPIENTS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
   if(!allowed.includes(m.sender)) throw new BadRequestException('Sender is not on the approved provider list.');
   const response=await fetch('https://api.resend.com/emails/receiving/'+m.provider_event_id,{
-   headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY},redirect:'error',signal:AbortSignal.timeout(8000)});
+   headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_RECEIVING_KEY},redirect:'error',signal:AbortSignal.timeout(8000)});
   if(!response.ok) throw new ServiceUnavailableException('Provider message is unavailable.');
   const data=z.object({from:z.string(),to:z.array(z.string()),text:z.string().nullable().optional()}).safeParse(await response.json());
   if(!data.success || !data.data.to.some(x=>x.toLowerCase()===c.inbox_address)) throw new BadRequestException('Message recipient does not match the case.');
