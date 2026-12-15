@@ -72,7 +72,7 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   }
   const controls = '/admin/launch-controls';
   const loanControl = controls + '/personalLoans';
-  const pause = { mode: 'MAINTENANCE', expectedMode: 'LIVE', expectedChangedAt: null, reason: 'Isolated maintenance check' };
+  const pause = { mode: 'MAINTENANCE', expectedMode: 'LIVE', expectedChangedAt: null, reasonCode: 'MAINTENANCE' };
   await http().get(controls).expect(401);
   await http().get(controls).set(headers[3]).expect(403);
   await http().put(loanControl).set(headers[3]).send(pause).expect(403);
@@ -85,11 +85,11 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   await http().post('/personal-loans/applications').set(headers[2]).send({}).expect(503);
   await http().get('/personal-loans/applications').set(headers[2]).expect(200);
   const disabled = (await http().put(loanControl).set(headers[4]).send({
-    mode: 'OFF', expectedMode: paused.mode, expectedChangedAt: paused.changedAt, reason: 'Isolated commissioning check',
+    mode: 'OFF', expectedMode: paused.mode, expectedChangedAt: paused.changedAt, reasonCode: 'NOT_LAUNCHED',
   }).expect(200)).body;
   await http().post('/personal-loans/precheck').send({}).expect(503);
   await http().put(loanControl).set(headers[4]).send({
-    mode: 'LIVE', expectedMode: disabled.mode, expectedChangedAt: disabled.changedAt, reason: 'Restore new applications',
+    mode: 'LIVE', expectedMode: disabled.mode, expectedChangedAt: disabled.changedAt, reasonCode: 'LAUNCH_READY',
   }).expect(200);
   await http().post('/personal-loans/precheck').send({}).expect(400);
   const audit = await pg.query("select actor_id, meta from audit_logs where action='launch_feature.changed'");
@@ -268,7 +268,7 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
     .send({amountCents:100000,bankReference:payout.bankReference,confirmed:true,note:'same receipt'}).expect(409);
   console.log('PASS: protected proof upload, signed inbound receipt matching and idempotent payout recording.');
   const deposits = '/me/wallet/deposits';
-  const deposit = (await http().post(deposits).set(headers[2]).send({amountCents:5000,clientKey:'test-deposit-key'}).expect(201)).body;
+  const deposit = (await http().post(deposits).set(headers[2]).send({amountCents:5000,clientKey:'test-deposit-key',termsAccepted:true,termsVersion:'1.0-2026-12-11'}).expect(201)).body;
   const confirmationUrl = '/money/wallet/deposits/' + deposit.id + '/decision';
   const confirmation={action:'CONFIRM',note:'Reconciled bank statement',bankReference:'isolated-bank-receipt'};
   await http().post(confirmationUrl).set(headers[3]).send(confirmation).expect(201);
@@ -414,4 +414,3 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   console.log('PASS: verified lender-policy automation chooses the goal-specific product, advances the first offer and safely retries without duplicates.');
  }finally{await app.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
-

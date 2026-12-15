@@ -89,7 +89,8 @@ function Issue({url,digest,previous,template,onChange}:{url:string;digest?:strin
   const client=useClient();
   const [open,setOpen]=useState(false);
   const action=useAction(async(form:HTMLFormElement)=>{
-    const f=Object.fromEntries(new FormData(form));
+    const data=new FormData(form);
+    const f=Object.fromEntries(['version','terms','legalApprovalRef','lenderAuthorityRef','platformAuthorityRef','approved'].map(key=>[key,data.get(key)]));
     await client.request('POST',url+'/issue',{version:f.version,terms:f.terms,legalApprovalRef:f.legalApprovalRef,
       lenderAuthorityRef:f.lenderAuthorityRef,platformAuthorityRef:f.platformAuthorityRef,approved:f.approved==='on',...(digest?{replaceDigest:digest}:{})});
     setOpen(false);await onChange();

@@ -27,7 +27,7 @@ async function main() {
   configureApp(app); await app.init();
   const http = () => request(app.getHttpServer());
   try {
-    const registration = await http().post('/auth/register').send({ email: 'vault@test.invalid', phone: '0825550101', password: 'Passw0rd!', firstName: 'Vault', lastName: 'Applicant', accountType: 'CONSUMER' }).expect(201);
+    const registration = await http().post('/auth/register').send({ email: 'vault@test.invalid', phone: '0825550101', password: 'Passw0rd!', firstName: 'Vault', lastName: 'Applicant', accountType: 'CONSUMER', consent:true }).expect(201);
     const auth = { Authorization: `Bearer ${registration.body.accessToken}` };
     const initial = await http().get('/personal-loans/vault').set(auth).expect(200);
     assert.equal(initial.body.eligible, false); assert.equal(initial.body.probation.daysRemaining, 30);
@@ -39,10 +39,13 @@ async function main() {
       if (from) req = req.field('observedFrom', from).field('observedTo', to);
       return req.attach('file', Buffer.from(`%PDF-1.4 ${type} isolated fixture`), { filename: `${type}.pdf`, contentType: 'application/pdf' });
     };
-    await upload('ID_DOCUMENT').expect(201);
-    await upload('PROOF_OF_ADDRESS').expect(201);
-    await upload('BANK_STATEMENT', '2026-07-01', '2026-10-01').expect(201);
-    const ready = await upload('PROOF_OF_INCOME').expect(201);
+    const bankOnly = await upload('BANK_STATEMENT', '2026-07-01', '2026-10-01').expect(201);
+    assert.equal(bankOnly.body.fastTrack.ready, false);
+    await db.insert(schema.kycProfiles).values({userId:registration.body.user.id,idNumber:'9001011234080',
+      dateOfBirth:new Date('1990-01-01'),province:'Gauteng',employmentStatus:'EMPLOYED_FULL_TIME',
+      monthlyIncomeCents:1000000,monthlyExpensesCents:400000,consentAt:new Date(),status:'PENDING'});
+    const ready = await http().get('/personal-loans/vault').set(auth).expect(200);
+    assert.equal(ready.body.fastTrack.ready, true);
     const largePdf = Buffer.alloc(3_200_000); Buffer.from('%PDF-1.7').copy(largePdf);
     const multipart = (await http().post('/personal-loans/vault/uploads').set(auth).send({ type: 'BANK_STATEMENT', originalName: 'large-statement.pdf', mimeType: 'application/pdf', totalBytes: largePdf.length }).expect(201)).body;
     for (let index = 0; index < multipart.partCount; index++) {
@@ -52,7 +55,7 @@ async function main() {
     const assembled = await http().post(`/personal-loans/vault/uploads/${multipart.id}/complete`).set(auth).send({}).expect(201);
     assert.equal(assembled.body.documents.some(document => document.originalName === 'large-statement.pdf'), true);
     assert.equal(ready.body.eligible, true); assert.equal(ready.body.eligibilityBasis, 'FAST_TRACK_EVIDENCE');
-    const submitted = await http().post('/personal-loans/applications').set(auth).send(requestBody).expect(201);
+    const submitted = await http().post('/personal-loans/applications').set(auth).send(requestBody).expect(r=>assert.equal(r.status,201,JSON.stringify(r.body)));
     assert.equal(submitted.body.vaultSnapshot.eligibilityBasis, 'FAST_TRACK_EVIDENCE');
     assert.equal(JSON.stringify(submitted.body.vaultSnapshot).includes('latitude'), false);
     await http().put('/personal-loans/vault/location-consent').set(auth).send({ enabled: true }).expect(200);
@@ -60,8 +63,8 @@ async function main() {
     assert.equal(located.body.pillars.fraud.homeBase.sampleCount, 1);
     const samples = await db.select().from(schema.vaultLocationSamples).where(eq(schema.vaultLocationSamples.userId, registration.body.user.id));
     assert.equal(samples.length, 1); assert(!samples[0].locationEncrypted.includes('-26.1076'));
-    assert.equal((await db.select().from(schema.vaultProcessingJobs)).length, 5);
-    console.log('PASS: probation gate, four-evidence fast track, chunked PDF upload, durable processing jobs, privacy-limited loan snapshot and encrypted opt-in location sample.');
+    assert.equal((await db.select().from(schema.vaultProcessingJobs)).length, 2);
+    console.log('PASS: probation gate, ID and statement fast track, chunked PDF upload, durable processing jobs, privacy-limited loan snapshot and encrypted opt-in location sample.');
   } finally { await app.close(); }
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });

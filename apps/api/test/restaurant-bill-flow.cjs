@@ -27,7 +27,8 @@ async function main() {
     await pg.query("INSERT INTO restaurant_merchants(id,qr_code,display_code,trading_name,status,settlement_reference,bank_account_mask,bank_recipient_token,portal_user_id) VALUES($1,$2,$3,'Table Cafe','ACTIVE','pilot-settlement-1','Bank ····1234','recipient-1','diner-a')", [merchantId, code, printed]);
     const pool = { query: (...args) => pg.query(...args), connect: async () => ({ query: (...args) => pg.query(...args), release() {} }) };
     const storage = { put: async (buffer, originalname) => { const key = `${randomUUID()}.jpg`; await pg.query('INSERT INTO stored_files(key,original_name,size_bytes,content) VALUES($1,$2,$3,$4)', [key, originalname, buffer.length, buffer]); return key; }, get: async (key) => Buffer.from((await pg.query('SELECT content FROM stored_files WHERE key=$1', [key])).rows[0].content) };
-    const service = new RestaurantService(pool, storage);
+    const collected=[];
+    const service = new RestaurantService(pool, storage, { collectWalletArrearsOnCredit: async id => { collected.push(id); } });
     await pg.exec(fs.readFileSync(path.join(__dirname, '../drizzle/0026_waterfall_test_restaurants.sql'), 'utf8'));
     for (const code of ['123ABC', '234BCD', '345CDE', '456DEF']) {
       assert.match((await service.resolveMerchant(code)).tradingName, /Mall of Africa · TEST$/);
@@ -87,6 +88,7 @@ async function main() {
     await pg.query("UPDATE users SET status='ACTIVE' WHERE id='diner-b'");
     await service.attachOriginal(created.shareToken, 'diner-a', { buffer: Buffer.from('image'), originalname: 'bill.jpg', mimetype: 'image/jpeg', size: 5 });
     const first = await service.payFromWallet(created.shareToken, 'diner-a', 'pay-diner-a-1', 1000);
+    assert.deepEqual(collected,['waiter']);
     assert.equal(first.items.filter(i => i.status === 'PAID').length, 1);
     await service.payFromWallet(created.shareToken, 'diner-a', 'pay-diner-a-1');
     assert.equal((await pg.query('SELECT wallet_balance_cents FROM users WHERE id=$1', ['waiter'])).rows[0].wallet_balance_cents, 1000);
@@ -125,7 +127,7 @@ async function main() {
     process.env.IDENTITY_ENCRYPTION_KEY = 'isolated-merchant-claim-test-key-123';
     await pg.exec(fs.readFileSync(path.join(__dirname, '../drizzle/0044_merchant_wallet_claims.sql'), 'utf8'));
     await pg.exec("CREATE TABLE login_identities(user_id text, provider text, subject text)");
-    const claims = new MerchantClaimService(pool);
+    const claims = new MerchantClaimService(pool,{collectWalletArrearsOnCredit:async id=>{collected.push(id);}});
     await pg.query("UPDATE users SET wallet_balance_cents=8000 WHERE id='diner-a'");
     const request = { channel: 'mobile', recipient: '0820000021', amountCents: 3500, requestId: randomUUID() };
     for (const key of ['WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_OTP_TEMPLATE', 'WHATSAPP_API_VERSION']) delete process.env[key];

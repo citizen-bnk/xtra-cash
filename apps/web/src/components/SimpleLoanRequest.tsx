@@ -22,7 +22,7 @@ function shortRepaymentDate(days: number, from = new Date()) {
 
 export function SimpleLoanRequest({ onSubmitted, initialAmountCents = 500000, initialRepaymentDays }: { onSubmitted: (applicationId: string) => void; initialAmountCents?: number; initialRepaymentDays?: 1 | 7 | 30 }) {
   const { client, me, refreshMe } = useAuth();
-  const needsProfile = !me?.kyc;
+  const needsProfile = !me?.kyc || me.kyc.monthlyIncomeCents <= 0;
   const [phase, setPhase] = useState<Phase>(initialRepaymentDays ? needsProfile ? 'IDENTITY' : 'BANK' : 'REQUEST');
   const [amount, setAmount] = useState<number | null>(initialAmountCents), [term, setTerm] = useState(initialRepaymentDays ? 1 : 3);
   const [repaymentDays, setRepaymentDays] = useState<1 | 7 | 30 | undefined>(initialRepaymentDays);
@@ -52,11 +52,7 @@ export function SimpleLoanRequest({ onSubmitted, initialAmountCents = 500000, in
     if (!amount || !consent) return;
     setBusy(true); setError('');
     try {
-      const check = await client.request<Check>('POST', '/personal-loans/vault/application-validations', { amountCents: amount, termMonths: term });
-      const steps = check.result?.steps ?? check.steps ?? [];
-      const responses = (['ID', 'RISK', 'INCOME', 'FRAUD'] as const).map(pillar => ({ pillar, disposition: steps.find(step => step.pillar === pillar)?.status === 'VERIFIED' || steps.find(step => step.pillar === pillar)?.status === 'CALCULATED' ? 'CONFIRMED' : 'SKIPPED' }));
-      await client.request('PUT', `/personal-loans/vault/application-validations/${check.id}`, { responses });
-      const application = await client.request<{ id: string }>('POST', '/personal-loans/applications', { amountCents: amount, termMonths: term, ...(repaymentDays ? { repaymentDays } : {}), consent: true, routingConsent: true, idempotencyKey: idempotencyKey.current, vaultValidationId: check.id });
+      const application = await client.request<{ id: string }>('POST', '/personal-loans/applications', { amountCents: amount, termMonths: term, ...(repaymentDays ? { repaymentDays } : {}), consent: true, routingConsent: true, idempotencyKey: idempotencyKey.current });
       onSubmitted(application.id);
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not submit your loan request'); }
     finally { setBusy(false); }

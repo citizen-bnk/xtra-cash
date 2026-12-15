@@ -296,11 +296,12 @@ export class VaultService {
   async status(userId: string) {
     const user = await this.ensure(userId);
     await this.syncLegacyVerificationDocuments(userId);
-    const [vault, verification, documents, settings] = await Promise.all([
+    const [vault, verification, documents, settings, kyc] = await Promise.all([
       this.db.query.applicantVaults.findFirst({ where: eq(applicantVaults.userId, userId) }),
       this.db.query.personalVerifications.findFirst({ where: eq(personalVerifications.userId, userId) }),
       this.db.select({ id: vaultDocuments.id, type: vaultDocuments.type, originalName: vaultDocuments.originalName, status: vaultDocuments.status, processingNote: vaultDocuments.processingNote, extracted: vaultDocuments.extracted, createdAt: vaultDocuments.createdAt, observedFrom: vaultDocuments.observedFrom, observedTo: vaultDocuments.observedTo }).from(vaultDocuments).where(eq(vaultDocuments.userId, userId)).orderBy(desc(vaultDocuments.createdAt)),
       this.settings.get(),
+      this.db.query.kycProfiles.findFirst({ where: eq(kycProfiles.userId, userId) }),
     ]);
     const decodedDocuments = documents.map(doc => ({ ...doc, extracted: decodeExtraction(doc.extracted) }));
     const newest = (type: VaultDocumentType) => decodedDocuments.find((d) => d.type === type);
@@ -308,10 +309,16 @@ export class VaultService {
     const address = verification ? { status: verification.status, updatedAt: verification.createdAt } : newest('PROOF_OF_ADDRESS');
     const bank = newest('BANK_STATEMENT');
     const income = newest('PROOF_OF_INCOME');
+    // A supplied identity number and a statement start the application.
+    // Document verification and lender approval remain separate steps.
+    const hasIdentityNumber = !!(user.identityEncrypted || kyc?.idNumber || verification?.identityNumber);
     const required = [
+      { key: 'identityNumber', label: 'ID or passport number', supplied: hasIdentityNumber, status: hasIdentityNumber ? 'ON_FILE' : 'MISSING' },
+      { key: 'bank', label: 'Bank statements', supplied: !!bank, status: bank?.status ?? 'MISSING' },
+    ];
+    const optional = [
       { key: 'identity', label: 'Identity document', supplied: !!identity, status: identity?.status ?? 'MISSING' },
       { key: 'address', label: 'Proof of address', supplied: !!address, status: address?.status ?? 'MISSING' },
-      { key: 'bank', label: '3 months of bank statements', supplied: !!bank, status: bank?.status ?? 'MISSING' },
       { key: 'income', label: 'Proof of income', supplied: !!income, status: income?.status ?? 'MISSING' },
     ];
     const probationDays = settings.applicantProbationDays;
@@ -326,7 +333,7 @@ export class VaultService {
       eligible,
       eligibilityBasis: probationComplete ? 'PROBATION_COMPLETE' : fastTrackReady ? 'FAST_TRACK_EVIDENCE' : 'PROBATION',
       probation: { days: probationDays, startedAt: user.createdAt, endsAt: probationEndsAt, complete: probationComplete, daysRemaining: probationComplete ? 0 : Math.max(1, Math.ceil((probationEndsAt.getTime() - Date.now()) / DAY)) },
-      fastTrack: { ready: fastTrackReady, required },
+      fastTrack: { ready: fastTrackReady, required, optional },
       pillars: {
         id: { status: idVerified ? 'VERIFIED' : identity && address ? 'IN_REVIEW' : 'BUILDING', confidenceBps: idVerified ? 10000 : identity ? 3000 : 0 },
         risk: { status: statementProcessed ? 'CALCULATED' : bank ? 'PROCESSING' : 'BUILDING', score: vault?.riskScore ?? null, confidenceBps: vault?.riskConfidenceBps ?? 0 },
@@ -393,7 +400,7 @@ export class VaultService {
     const status = await this.status(userId);
     const validation = validationId ? await this.db.query.vaultApplicationValidations.findFirst({ where: and(eq(vaultApplicationValidations.id, validationId), eq(vaultApplicationValidations.userId, userId), eq(vaultApplicationValidations.status, 'COMPLETED')) }) : null;
     if (validation && validation.expiresAt <= new Date()) throw new ForbiddenException('Your four-pillar validation has expired. Run it again.');
-    if (!status.eligible && !validation) throw new ForbiddenException({
+    if (!status.eligible) throw new ForbiddenException({
       message: `Your ${status.probation.days}-day eligibility period is still active. Add the missing vault evidence to fast-track your loan request.`,
       code: 'VAULT_PROBATION',
       vault: status,

@@ -305,6 +305,11 @@ export class PartnerCompliance {
    JOIN partner_compliance_cases c ON c.id=m.case_id WHERE m.id=${id} AND c.entity_key=${key}
    AND c.inbox_enabled=true AND m.direction='INBOUND' AND m.status='REVIEWED'`)).rows[0];
   if(!row?.inbox_address || !clean(row.body)) return 'UNAVAILABLE';
+  // A confirmed copy must never be sent again, even after the provider's
+  // idempotency window expires.
+  const prior=(await this.db.execute(sql`SELECT 1 FROM audit_logs WHERE action='partner.correspondence_copy'
+   AND entity_id=${id} AND meta->>'accepted'='true' LIMIT 1`)).rows.length;
+  if(prior) return 'ACCEPTED_BY_PROVIDER';
   let accepted=false;
   try {
    const res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
@@ -416,7 +421,7 @@ export class PartnerComplianceController {
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/inbox/disable') disable(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.disableInbox(a,k);}
  @Roles('ADMIN','SUPER_ADMIN') @Get(':key/messages/:id/preview') @Header('Cache-Control','private, no-store') preview(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.previewInbound(a,k,id);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/review') review(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.reviewInbound(a,k,id,b);}
- @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/copy') copy(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.copyReviewed(a,k,id);}
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/copy') async copy(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return {status:await this.service.copyReviewed(a,k,id)};}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/members') member(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.member(a,k,b);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/members/revoke') revoke(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.member(a,k,b,true);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/drafts') draft(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.draft(a,k,b);}

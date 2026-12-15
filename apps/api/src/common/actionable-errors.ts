@@ -14,7 +14,9 @@ export class ActionableErrorsFilter implements ExceptionFilter {
     const raw=error instanceof HttpException ? error.getResponse() : null;
     const payload=typeof raw==='object' && raw ? raw as Record<string,unknown> : {};
     const rawMessage=typeof raw==='string' ? raw : payload.message;
-    const message=status>=500 ? 'Something went wrong while processing your request.' :
+    // Only explicitly classified, public-safe availability messages may be shown.
+    const publicAvailability=status===503 && payload.code==='FEATURE_UNAVAILABLE' && typeof rawMessage==='string';
+    const message=publicAvailability ? rawMessage as string : status>=500 ? 'Something went wrong while processing your request.' :
       Array.isArray(rawMessage) ? rawMessage.join(', ') : typeof rawMessage==='string' ? rawMessage : 'The request could not be completed.';
     const recovery=payload.recovery ?? (status>=500 || status===429
       ? {kind:req.method==='GET'?'retry':'review',label:req.method==='GET'?'Try again':'Review and try again'}

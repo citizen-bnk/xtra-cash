@@ -170,8 +170,8 @@ export class PersonalLoanService {
     if (!org) throw new NotFoundException();
     if (org.accreditationStatus !== 'ACCREDITED') return [];
     const grants=await this.db.select({id:applicationLenderAccess.applicationId}).from(applicationLenderAccess).where(and(eq(applicationLenderAccess.lenderId,org.id),eq(applicationLenderAccess.active,1)));
-    const rows=await this.db.select({ ...applicationFields, firstName: users.firstName, lastName: users.lastName }).from(personalLoanApplications).innerJoin(users, eq(users.id, personalLoanApplications.userId)).where(or(inArray(personalLoanApplications.status,['SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED', 'OFFERS_AVAILABLE']),eq(personalLoanApplications.lenderId, org.id),inArray(personalLoanApplications.id,grants.map(g=>g.id)))).orderBy(desc(personalLoanApplications.createdAt)).limit(100);
-    return rows.map(r=>({...r,reviewNotes:r.lenderId===org.id?r.reviewNotes:null,accessMode:r.lenderId===org.id?'SELECTED_LENDER':'OPEN_POOL'}));
+    const rows=await this.db.select({ ...applicationFields, firstName: users.firstName, lastName: users.lastName }).from(personalLoanApplications).innerJoin(users, eq(users.id, personalLoanApplications.userId)).where(or(and(isNull(personalLoanApplications.lenderId),inArray(personalLoanApplications.status,['SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED', 'OFFERS_AVAILABLE'])),eq(personalLoanApplications.lenderId, org.id),inArray(personalLoanApplications.id,grants.map(g=>g.id)))).orderBy(desc(personalLoanApplications.createdAt)).limit(100);
+    return rows.map(r=>({...r,reviewNotes:r.lenderId===org.id?r.reviewNotes:null,accessMode:r.lenderId===org.id?'SELECTED_LENDER':r.lenderId?'SHARED_VIEW':'OPEN_POOL'}));
   }
   reviewApplications() { return this.db.select({ ...applicationFields, firstName: users.firstName, lastName: users.lastName }).from(personalLoanApplications).innerJoin(users, eq(users.id, personalLoanApplications.userId)).orderBy(desc(personalLoanApplications.createdAt)).limit(100); }
   async reviewApplication(actor: AuthUser, id: string, dto: ApplicationReviewDto) {
@@ -180,7 +180,7 @@ export class PersonalLoanService {
     if (!staff && (!org || org.accreditationStatus !== 'ACCREDITED')) throw new ForbiddenException();
     return this.db.transaction(async tx => {
       const [app] = await tx.select().from(personalLoanApplications).where(eq(personalLoanApplications.id, id)).for('update');
-      if (!app || (!staff && app.lenderId !== org!.id && !['SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED', 'OFFERS_AVAILABLE'].includes(app.status))) throw new NotFoundException();
+      if (!app || (!staff && app.lenderId !== org!.id && (app.lenderId !== null || !['SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED', 'OFFERS_AVAILABLE'].includes(app.status)))) throw new NotFoundException();
       if (!['SUBMITTED','REFERRED','UNDER_REVIEW','ACTION_REQUIRED', 'OFFERS_AVAILABLE'].includes(app.status)) throw new BadRequestException('This application already has a decision and cannot be changed by review');
       const [updated] = await tx.update(personalLoanApplications).set({ status: dto.action === 'DECLINE' ? 'DECLINED' : 'UNDER_REVIEW', reviewNotes: dto.notes.trim(), reviewedAt: new Date() }).where(eq(personalLoanApplications.id, id)).returning();
       await this.audit.log(actor, 'personal_loan.reviewed', 'personal_loan_application', id, { action: dto.action }, tx);

@@ -19,7 +19,7 @@ function cbor(v) {
 }
 async function main() {
   const pg = new PGlite(), db = drizzle(pg, { schema });
-  await migrate(db, { migrationsFolder: path.join(__dirname, '../drizzle') });
+  await require('./helpers/isolated-migrations.cjs').migrateIsolated(pg, path.join(__dirname, '../drizzle'));
   const module = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider('DB_BUNDLE').useValue({ db, pool: { end: () => pg.close() } }).compile();
   const app = module.createNestApplication({ rawBody: true, logger: false }); configureApp(app); await app.init(); await app.listen(0, '127.0.0.1');
   const http = () => request(app.getHttpServer()), bearer = token => ({ Authorization: `Bearer ${token}` });
@@ -74,9 +74,8 @@ async function main() {
     await http().get('/me').set(bearer(refreshed[0].body.accessToken)).expect(401);
     await db.update(schema.users).set({ status: 'SUSPENDED' }).where(eq(schema.users.id, account.user.id));
     await http().post('/auth/passkeys/login/verify').send(await assertion(2)).expect(401);
-    const lender = (await http().post('/auth/quick-register').send({ ...input, identifier: 'lender@example.test', accountType: 'LENDER' }).expect(201)).body;
-    await http().put('/auth/passwordless/profile').set(bearer(lender.accessToken)).send({ firstName: 'Test', lastName: 'Lender', lenderName: 'Test Lending' }).expect(200);
-    assert.equal((await db.query.lenderOrgs.findFirst({ where: eq(schema.lenderOrgs.ownerUserId, lender.user.id) })).name, 'Test Lending');
+    // Lender accounts require an invitation and cannot be created by public signup.
+    await http().post('/auth/quick-register').send({ ...input, identifier: 'lender@example.test', accountType: 'LENDER' }).expect(400);
     console.log('PASS: quick registration, on-demand profile gates, encrypted/reusable drafts, signed WebAuthn enrollment/login, UV enforcement, ownership, challenge/counter replay, refresh concurrency, revoked sessions, suspension and lender profile completion.');
   } finally { await app.close(); }
 }

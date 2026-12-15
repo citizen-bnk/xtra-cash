@@ -24,7 +24,7 @@ const { encryptIdentity, decryptIdentity, secretHash } = require('../dist/auth/i
 async function main() {
   const pg = new PGlite(), db = drizzle(pg, { schema });
   console.log('Test: applying migrations to isolated database');
-  await migrate(db, { migrationsFolder: path.join(__dirname, '../drizzle') });
+  await require('./helpers/isolated-migrations.cjs').migrateIsolated(pg, path.join(__dirname, '../drizzle'));
   await db.insert(schema.platformSettings).values({key:'personalLoanRouting',value:{mode:'APPLICANT',automation:'OFF',maxLenders:1,geography:'PRODUCT_AREA',radiusKm:25,version:0}});
   console.log('Test: booting isolated HTTP application');
   const module = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider('DB_BUNDLE').useValue({ db, pool: { end: () => pg.close() } }).compile();
@@ -34,10 +34,11 @@ async function main() {
   const bearer = token => ({ Authorization: `Bearer ${token}` });
   try {
     console.log('Test: registration and fixtures');
-    const consumer = (await http().post('/auth/register').send({ email: 'applicant@test.invalid', phone: '0820000011', password: 'Passw0rd!', firstName: 'Test', lastName: 'Applicant', accountType: 'CONSUMER' }).expect(201)).body;
-    const second = (await http().post('/auth/register').send({ email: 'other@test.invalid', phone: '0820000012', password: 'Passw0rd!', firstName: 'Other', lastName: 'Applicant', accountType: 'CONSUMER' }).expect(201)).body;
-    const lender = (await http().post('/auth/register').send({ email: 'lender@test.invalid', phone: '0820000013', password: 'Passw0rd!', firstName: 'Test', lastName: 'Lender', accountType: 'LENDER', lenderName: 'Isolated Lender' }).expect(201)).body;
-    const otherLender = (await http().post('/auth/register').send({ email: 'other-lender@test.invalid', phone: '0820000014', password: 'Passw0rd!', firstName: 'Other', lastName: 'Lender', accountType: 'LENDER', lenderName: 'Other Lender' }).expect(201)).body;
+    const consumer = (await http().post('/auth/register').send({ email: 'applicant@test.invalid', phone: '0820000011', password: 'Passw0rd!', firstName: 'Test', lastName: 'Applicant', accountType: 'CONSUMER', consent: true }).expect(201)).body;
+    const second = (await http().post('/auth/register').send({ email: 'other@test.invalid', phone: '0820000012', password: 'Passw0rd!', firstName: 'Other', lastName: 'Applicant', accountType: 'CONSUMER', consent: true }).expect(201)).body;
+    const {createLenderFixture}=require('./helpers/lender-fixture.cjs');
+    const lender=await createLenderFixture(db,schema,app.get(AuthService),'lender@test.invalid','0820000013','Isolated Lender');
+    const otherLender=await createLenderFixture(db,schema,app.get(AuthService),'other-lender@test.invalid','0820000014','Other Lender');
     const [admin] = await db.insert(schema.users).values({ email: 'admin@test.invalid', firstName: 'Test', lastName: 'Reviewer', roles: ['ADMIN'], referralCode: 'XCTESTADMIN' }).returning();
     const staff = await app.get(AuthService).issueTokens(admin);
     const [org] = await db.update(schema.lenderOrgs).set({ accreditationStatus: 'ACCREDITED', availableCents: 10000000 }).where(eq(schema.lenderOrgs.ownerUserId, lender.user.id)).returning();
@@ -53,13 +54,20 @@ async function main() {
     await http().get('/personal-loans/applications').expect(401);
     const locked = await http().post('/personal-loans/matches').set(bearer(consumer.accessToken)).send(payload).expect(200);
     assert.equal(locked.body.locked, true); assert.deepEqual(locked.body.matches, []);
-    await http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send({ ...payload, offerId: offer.id }).expect(400);
+    await http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send({ ...payload, offerId: offer.id }).expect(403);
     await http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send({ ...payload, consent: false }).expect(400);
+    await db.insert(schema.kycProfiles).values({userId:consumer.user.id,idNumber:identity,
+      dateOfBirth:new Date('1990-01-01'),province:'Gauteng',employmentStatus:'EMPLOYED_FULL_TIME',
+      monthlyIncomeCents:1500000,monthlyExpensesCents:500000,consentAt:new Date(),status:'PENDING'});
+    await http().post('/personal-loans/vault/documents').set(bearer(consumer.accessToken))
+      .field('type','BANK_STATEMENT').field('consent','true')
+      .attach('file',Buffer.from('%PDF-1.4 isolated statement'),{filename:'statement.pdf',contentType:'application/pdf'}).expect(201);
+    await http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send({...payload,offerId:offer.id}).expect(400);
     const initial = await http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send(payload).expect(201);
     const retries = await Promise.all([1, 2].map(() => http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send(payload).expect(201)));
     assert(retries.every(r => r.body.id === initial.body.id));
     assert.equal((await http().get('/personal-loans/applications').set(bearer(second.accessToken)).expect(200)).body.length, 0);
-    const verifyRequest = () => http().post('/personal-loans/verification').set(bearer(consumer.accessToken)).field('identityType', 'ID').field('identityNumber', identity).field('mobile', '0820000011').field('address', '1 Test Street, Test Town').field('province', 'Gauteng').field('employmentStatus', 'EMPLOYED_FULL_TIME').field('consent', 'true');
+    const verifyRequest = () => http().post('/personal-loans/verification').set(bearer(consumer.accessToken)).field('identityType', 'ID').field('identityNumber', identity).field('mobile', '+27820000011').field('address', '1 Test Street, Test Town').field('province', 'Gauteng').field('employmentStatus', 'EMPLOYED_FULL_TIME').field('consent', 'true');
     await verifyRequest().attach('identity', Buffer.from('not a pdf'), { filename: 'id.pdf', contentType: 'application/pdf' }).attach('address', Buffer.from('%PDF-1.4 test'), { filename: 'address.pdf', contentType: 'application/pdf' }).expect(400);
     const verification = await verifyRequest().attach('identity', Buffer.from('%PDF-1.4 isolated identity fixture'), { filename: 'id.pdf', contentType: 'application/pdf' }).attach('address', Buffer.from('%PDF-1.4 isolated address fixture'), { filename: 'address.pdf', contentType: 'application/pdf' }).expect(201);
     assert.equal(verification.body.status, 'PENDING'); assert(!JSON.stringify(verification.body).includes(identity));
@@ -72,15 +80,14 @@ async function main() {
     assert.equal(profile.creditScore, null); assert.equal(profile.bureauReference, null);
     console.log('Test: lender matching, ownership and review');
     const matched = await http().post('/personal-loans/matches').set(bearer(consumer.accessToken)).send(payload).expect(200);
-    assert.equal(matched.body.locked, false); assert.equal(matched.body.matches[0].lenderName, org.name);
-    const referred = await http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send({ ...payload, offerId: offer.id }).expect(201);
-    assert.equal(referred.body.id, initial.body.id); assert.equal(referred.body.status, 'REFERRED');
-    const replay = await http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send({ ...payload, amountCents: 50000 }).expect(201);
-    assert.equal(replay.body.status, 'REFERRED'); assert.equal(replay.body.amountCents, payload.amountCents);
-    assert.equal((await http().get('/lender/personal-applications').set(bearer(otherLender.accessToken)).expect(200)).body.length, 0);
-    assert.equal((await http().get('/lender/personal-applications').set(bearer(lender.accessToken)).expect(200)).body.length, 1);
-    await http().post(`/personal-loans/applications/${initial.body.id}/review`).set(bearer(otherLender.accessToken)).send({ action: 'REVIEW', notes: 'Test review' }).expect(404);
-    await http().post(`/personal-loans/applications/${initial.body.id}/review`).set(bearer(lender.accessToken)).send({ action: 'REVIEW', notes: 'Please supply verified financial information.' }).expect(201);
+    assert.equal(matched.body.locked, true);
+    const replay = await http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send(payload).expect(201);
+    assert.equal(replay.body.id, initial.body.id); assert.equal(replay.body.status, 'SUBMITTED');
+    const otherList = (await http().get('/lender/personal-applications').set(bearer(otherLender.accessToken)).expect(200)).body;
+    assert(otherList.some(item => item.id === initial.body.id));
+    const lenderList = (await http().get('/lender/personal-applications').set(bearer(lender.accessToken)).expect(200)).body;
+    assert(lenderList.some(item => item.id === initial.body.id));
+    await http().post('/personal-loans/applications/'+initial.body.id+'/review').set(bearer(lender.accessToken)).send({action:'REVIEW',notes:'Please supply verified financial information.'}).expect(201);
     const history = await http().get('/personal-loans/applications').set(bearer(consumer.accessToken)).expect(200);
     assert.equal(history.body[0].status, 'UNDER_REVIEW'); assert.equal(history.body[0].reviewNotes, 'Please supply verified financial information.');
     assert.equal((await db.query.loans.findMany()).length, 0); // Applications never create advances.

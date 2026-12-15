@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { Alert, Button, Card, Field, Input, Textarea } from './components';
-import { useAction, useApi, useAuth } from './api';
+import { useAction, useApi, useAuth, useToast } from './api';
 
 type Task = {status:string;evidence?:string;assignee?:string};
 type Message = {id:string;direction:string;sender:string|null;recipient:string|null;subject:string;body:string;status:string;created_at:string};
@@ -18,6 +18,7 @@ export function PartnerChecklist({entityKey,office=false}:{entityKey:string;offi
 }
 function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boolean;reload:()=>void}) {
  const {client}=useAuth();
+ const toast=useToast();
  const [memberEmail,setMemberEmail]=useState(''),[memberAccess,setMemberAccess]=useState('VIEWER');
  const [ref,setRef]=useState(v.case?.provider_reference??'');
  const [key,setKey]=useState('COMPANY_INTAKE'), [status,setStatus]=useState('REQUESTED'), [evidence,setEvidence]=useState(''), [assignee,setAssignee]=useState('');
@@ -39,6 +40,17 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='provider-cover.'+format;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
  });
  const run=(method:'POST'|'PUT',suffix:string,payload:unknown)=>action.run(method,suffix,payload);
+ const review=useAction(async(id:string)=>{
+  const result=await client.request<{saved:boolean;copy:string}>('POST',path+'/messages/'+id+'/review',{summary,verified});
+  if(result.copy==='DELIVERY_UNCONFIRMED'||result.copy==='UNAVAILABLE') toast('Summary saved. Email copy was not confirmed.','err');
+  else if(result.copy==='ACCEPTED_BY_PROVIDER') toast('Summary saved and copy sent for delivery.');
+  else toast('Summary saved.');
+  reload(); return result;
+ });
+ const retryCopy=useAction(async(id:string)=>{
+  const result=await client.request<{status:string}>('POST',path+'/messages/'+id+'/copy',{});
+  toast(result.status==='ACCEPTED_BY_PROVIDER'?'Copy accepted for delivery.':'Copy could not be confirmed.',result.status==='ACCEPTED_BY_PROVIDER'?'ok':'err');
+ });
  return <Card className="space-y-4">
   <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-bold">{v.inboxOnly?"Partner inbox":"Partner compliance"} - {v.entity}</h2>
    {!v.inboxOnly&&<span className="rounded-full bg-amber-100 px-3 py-1 text-xs text-amber-950">{v.reviewReady?'Ready for live review':'In progress'} · Live payments off</span>}</div>
@@ -96,12 +108,13 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
      {m.direction==='DRAFT'&&m.status==='PENDING_REVIEW'&&office&&<Button size="sm" onClick={()=>{if(window.confirm('Approve and send this draft to '+m.recipient+'?'))run('POST','/drafts/'+m.id+'/send',{});}}>Approve and send</Button>}
      {m.direction==='INBOUND'&&m.status==='QUARANTINED'&&office&&<Button size="sm" variant="secondary" loading={inspect.loading} onClick={()=>inspect.run(m.id)}>Review message</Button>}
      {m.direction==='INBOUND'&&m.status==='REVIEWED'&&<Button size="sm" variant="secondary" onClick={()=>{setReply(m.id);setTo(m.sender??'');setSubject('Re: provider correspondence');}}>Draft reply</Button>}
+     {m.direction==='INBOUND'&&m.status==='REVIEWED'&&office&&<Button size="sm" variant="secondary" loading={retryCopy.loading} onClick={()=>void retryCopy.run(m.id)}>Send configured summary copy</Button>}
     </div>)}
     {office&&reviewId&&<div className="space-y-2 rounded-lg border p-3">
       <p className="max-h-60 overflow-auto whitespace-pre-wrap text-sm">{preview}</p>
       <Field label="Shareable summary"><Textarea value={summary} onChange={e=>setSummary(e.target.value)}/></Field>
       <label className="flex gap-2 text-sm"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/>I verified the sender and removed personal links, codes and sensitive data.</label>
-      <Button size="sm" disabled={!verified||summary.length<10} onClick={async()=>{const result=await action.run('POST','/messages/'+reviewId+'/review',{summary,verified});if(result){setReviewId(null);setPreview('');}}}>Publish summary</Button>
+      <Button size="sm" loading={review.loading} disabled={!verified||summary.length<10} onClick={async()=>{const result=await review.run(reviewId);if(result){setReviewId(null);setPreview('');}}}>Publish summary</Button>
       <Button size="sm" variant="secondary" onClick={()=>{setReviewId(null);setPreview('');}}>Close</Button>
     </div>}
     {v.canManageMembers&&<details className="rounded-lg border p-2"><summary className="cursor-pointer font-semibold">Manage staff access</summary>
@@ -123,6 +136,8 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
      <Button size="sm" onClick={()=>run('POST','/drafts',{to,subject,body,...(reply?{replyToId:reply}:{})})}>Save for review</Button></>}
    </div></details>
   {inspect.error&&<Alert tone="red">{inspect.error}</Alert>}
+  {review.error&&<Alert tone="red">{review.error}</Alert>}
+  {retryCopy.error&&<Alert tone="red">{retryCopy.error}</Alert>}
   {action.error&&<Alert tone="red">{action.error}</Alert>}
  </Card>;
 }

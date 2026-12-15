@@ -42,7 +42,7 @@ const modelCalls = [];
 (async () => {
   const pg = new PGlite(),
     db = drizzle(pg, { schema });
-  await migrate(db, { migrationsFolder: path.join(__dirname, "../drizzle") });
+  await require('./helpers/isolated-migrations.cjs').migrateIsolated(pg, path.join(__dirname, '../drizzle'));
   const module = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider("DB_BUNDLE")
     .useValue({ db, pool: { end: () => pg.close() } })
@@ -74,8 +74,9 @@ const modelCalls = [];
     console.log(
       "Lender AI: accounts, selected-lender referral and default authorisation mode",
     );
-    const register = async (email, phone, type = "CONSUMER") =>
-      (
+    const register = async (email, phone, type = "CONSUMER") => {
+      if(type==='LENDER') return require('./helpers/lender-fixture.cjs').createLenderFixture(db,schema,app.get(AuthService),email,phone,email);
+      return (
         await http()
           .post("/auth/register")
           .send({
@@ -85,10 +86,12 @@ const modelCalls = [];
             firstName: "Isolated",
             lastName: "Applicant",
             accountType: type,
+            consent: true,
             ...(type === "LENDER" ? { lenderName: email } : {}),
           })
           .expect(201)
       ).body;
+    };
     const consumer = await register("applicant@agent.test", "0820000031"),
       other = await register("other@agent.test", "0820000032"),
       lender = await register("lender@agent.test", "0820000033", "LENDER"),
@@ -171,8 +174,11 @@ const modelCalls = [];
         consentAt: new Date(),
         status: "VERIFIED",
       });
-    const create = async (key) =>
-      (
+    await http().post('/personal-loans/vault/documents').set(bearer(consumer.accessToken))
+      .field('type','BANK_STATEMENT').field('consent','true')
+      .attach('file',Buffer.from('%PDF-1.4 isolated statement'),{filename:'statement.pdf',contentType:'application/pdf'}).expect(201);
+    const create = async (key) => {
+      const submitted = (
         await http()
           .post("/personal-loans/applications")
           .set(bearer(consumer.accessToken))
@@ -184,10 +190,15 @@ const modelCalls = [];
             monthlyExpensesCents: 500000,
             consent: true,
             idempotencyKey: key,
-            offerId: offer.id,
           })
           .expect(201)
       ).body;
+      // This test exercises the assigned-lender decision tools. The public
+      // application never selects a lender; seed the assigned state here.
+      await db.update(schema.personalLoanApplications).set({lenderId:org.id,offerId:offer.id,status:'REFERRED'})
+        .where(eq(schema.personalLoanApplications.id,submitted.id));
+      return {...submitted,lenderId:org.id,offerId:offer.id,status:'REFERRED'};
+    };
     const a = await create("lender-ai-manual-001"),
       route = "/personal-loans/applications/" + a.id;
     assert.equal(a.status, "REFERRED");
@@ -405,7 +416,7 @@ const modelCalls = [];
     assert.equal(
       (await http().get(route).set(bearer(consumer.accessToken)).expect(200))
         .body.application.status,
-      "OFFERED",
+      "OFFERS_AVAILABLE",
     );
     assert.equal((await db.select().from(schema.loans)).length, 0);
 
@@ -591,7 +602,7 @@ const modelCalls = [];
           .set(bearer(consumer.accessToken))
           .expect(200)
       ).body.application.status,
-      "OFFERED",
+      "OFFERS_AVAILABLE",
     );
     const c = await create("lender-ai-auto-003");
     await hook(evidence(c.id));

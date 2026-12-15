@@ -70,7 +70,7 @@ export default function ProfilePage() {
   const name = `${me.firstName || ''} ${me.lastName || ''}`.trim() || 'XTRA-CASH customer';
   const initials = `${me.firstName?.[0] || 'X'}${me.lastName?.[0] || 'C'}`.toUpperCase();
   const identity = me.kyc?.idNumber || profile.data?.identityNumber;
-  const supplied = (key: string) => !!vault.data?.fastTrack.required.find(row => row.key === key)?.supplied;
+  const supplied = (key: string) => !![...(vault.data?.fastTrack.required ?? []), ...(vault.data?.fastTrack.optional ?? [])].find(row => row.key === key)?.supplied;
   const completed = documentRows.filter(row => supplied(row.key)).length;
   const completion = [!!name, !!me.phone, !!me.email, !!identity, !!profile.data?.address, supplied('bank')].filter(Boolean).length;
   const hasRoleSpecificProfile = (profile.data?.roles ?? me.roles).some(role => role === 'LENDER' || role === 'AFFILIATE');

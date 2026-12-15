@@ -98,7 +98,8 @@ export class LaunchControlsService {
 
   async assertLive(feature: LaunchFeature, actorRoles?: string[]) {
     if (actorRoles?.includes('SUPER_ADMIN')) return;
-    if (!await this.categoryVisible(feature)) throw new ServiceUnavailableException(LAUNCH_CATEGORIES[LAUNCH_FEATURES[feature].category].label + ' is not available.');
+    const unavailable=(message:string):never=>{throw new ServiceUnavailableException({message,code:'FEATURE_UNAVAILABLE',recovery:{kind:'review',label:'Review available services'}});};
+    if (!await this.categoryVisible(feature)) unavailable(LAUNCH_CATEGORIES[LAUNCH_FEATURES[feature].category].label + ' is not available.');
     const [row] = await this.db.select({ value: platformSettings.value })
       .from(platformSettings).where(eq(platformSettings.key, keyFor(feature)));
     const [depositSettings] = feature === 'walletTopups'
@@ -107,9 +108,9 @@ export class LaunchControlsService {
     const walletTopupsConfigured = !!(formatWalletDepositDetails(depositSettings?.value) || process.env.WALLET_DEPOSIT_BANK_DETAILS?.trim());
     const mode = readMode(feature, row?.value, walletTopupsConfigured);
     const label = LAUNCH_FEATURES[feature].label;
-    if (mode === 'MAINTENANCE') throw new ServiceUnavailableException(label + ' is temporarily unavailable. Try again later.');
-    if (mode === 'OFF') throw new ServiceUnavailableException(label + ' is coming soon.');
-    if (mode === 'HIDDEN') throw new ServiceUnavailableException(label + ' is not available.');
+    if (mode === 'MAINTENANCE') unavailable(label + ' is temporarily unavailable. Try again later.');
+    if (mode === 'OFF') unavailable(label + ' is coming soon.');
+    if (mode === 'HIDDEN') unavailable(label + ' is not available.');
   }
 
   async change(actor: AuthUser, feature: LaunchFeature, input: z.infer<typeof changeSchema>): Promise<LaunchRecord> {

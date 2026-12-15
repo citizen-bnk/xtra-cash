@@ -143,7 +143,7 @@ export interface ApplicantVaultStatus {
   eligible: boolean;
   eligibilityBasis: 'PROBATION_COMPLETE' | 'FAST_TRACK_EVIDENCE' | 'PROBATION';
   probation: { days: number; startedAt: string; endsAt: string; complete: boolean; daysRemaining: number };
-  fastTrack: { ready: boolean; required: { key: string; label: string; supplied: boolean; status: string }[] };
+  fastTrack: { ready: boolean; required: { key: string; label: string; supplied: boolean; status: string }[]; optional?: { key: string; label: string; supplied: boolean; status: string }[] };
   pillars: {
     id: { status: string; confidenceBps: number };
     risk: { status: string; score: number | null; confidenceBps: number };

@@ -19,6 +19,8 @@ process.env.VERIFLOW_PORTAL_HOSTS='verification.example.invalid';
 process.env.PARTNER_INBOX_ENABLED='true';
 process.env.PARTNER_INBOX_DOMAIN_VERIFIED='true';
 process.env.PARTNER_RESEND_API_KEY='test-partner-key';
+process.env.PARTNER_RESEND_RECEIVING_KEY='test-receiving-key';
+process.env.PARTNER_CORRESPONDENCE_COPY_EMAIL='copy@example.invalid';
 const secret=Buffer.from('synthetic-webhook-test-secret');
 process.env.PARTNER_RESEND_WEBHOOK_SECRET='whsec_'+secret.toString('base64');
 process.env.PARTNER_PROVIDER_RECIPIENTS='provider@example.invalid';
@@ -52,6 +54,7 @@ async function main(){
   await http().post('/lender-onboarding/claim').send({token,firstName:'Test',lastName:'Lender',password:'Isolated-Test-Password-2026!',consent:true}).expect(check(201));
   const {body:login}=await http().post('/auth/login').send({identifier:'lender@test.invalid',password:'Isolated-Test-Password-2026!'}).expect(check(200));
   const lender=auth(login.accessToken), base='/partner-compliance/'+inv.id;
+  process.env.PARTNER_CORRESPONDENCE_COPY_CASE_KEYS=inv.id;
   const image=await sharp({create:{width:100,height:40,channels:3,background:'#ab00ef'}}).png().toBuffer();
   const upload=async b=>http().post('/lender/logo').set(lender).attach('file',b,{filename:'logo.png',contentType:'image/png'}).expect(check(201));
   const {body:logo}=await upload(image);assert.ok(logo.version);
@@ -97,8 +100,15 @@ async function main(){
   const mid=after.messages[0].id;
   const {body:preview}=await http().get(base+'/messages/'+mid+'/preview').set(staff).expect(check(200));assert.equal(preview.held,false);
   await http().post(base+'/messages/'+mid+'/review').set(staff).send({summary:'Company review has started.',verified:true}).expect(check(201));
+  const summaryCopy=emails.find(m=>m.subject==='XTRA-CASH partner correspondence summary');
+  assert.deepEqual(summaryCopy?.to,['copy@example.invalid']);
+  assert.ok(summaryCopy?.text.includes('Company review has started.'));
+  const copiesBefore=emails.length;
+  const retry=await http().post(base+'/messages/'+mid+'/copy').set(staff).send({}).expect(check(201));
+  assert.equal(retry.body.status,'ACCEPTED_BY_PROVIDER');assert.equal(emails.length,copiesBefore);
   const {body:draft}=await http().post(base+'/drafts').set(lender).send({to:'provider@example.invalid',subject:'Review update',body:'Thank you for the update.',replyToId:mid}).expect(check(201));
   const {body:sent}=await http().post(base+'/drafts/'+draft.id+'/send').set(staff).send({}).expect(check(201));assert.equal(sent.accepted,true);
+  assert.deepEqual(emails.find(m=>m.subject==='Review update')?.cc,['copy@example.invalid']);
   await http().post(base+'/drafts/'+draft.id+'/send').set(staff).send({}).expect(check(400));
   console.log('PASS: isolated migrations, access control, separate cases, logo validation and versioning, signed webhook deduplication, review and approved reply');
  }finally{global.fetch=original;if(app) await app.close();else await pg.close();}
