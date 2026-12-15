@@ -59,6 +59,7 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
     { href: '/guarantees', group: 'Lending', label: 'Guarantee requests', icon: FileStack, feature: 'guarantees' },
     { href: '/billing', group: 'Money & payments', label: 'Billing prices', icon: ScrollText },
     { href: '/reports', group: 'Money & payments', label: 'Revenue & ledger', icon: ScrollText },
+    { href: '/marketing', group: 'Growth & marketing', label: 'Marketing command centre', icon: Activity },
     { href: '/analytics', group: 'Platform', label: 'Platform usability', icon: Activity },
     { href: '/transactions', group: 'Money & payments', label: 'Card transactions', icon: Activity, feature: 'accountActivity' },
     { href: '/billers', group: 'Money & payments', label: 'Biller network', icon: FileStack, feature: 'billPayments' },

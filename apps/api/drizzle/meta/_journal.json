@@ -435,6 +435,13 @@
       "when": 1797500000000,
       "tag": "0061_lender_prerequisites",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797500001000,
+      "tag": "0062_marketing_command_centre",
+      "breakpoints": true
     }
   ]
 }
