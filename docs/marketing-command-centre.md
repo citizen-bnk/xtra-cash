@@ -7,3 +7,7 @@
 - Required server environment: GROWTH_SOCIAL_ENABLED=true (default off), GROWTH_FACEBOOK_GRAPH_VERSION, GROWTH_FACEBOOK_PAGE_ID, GROWTH_FACEBOOK_PAGE_TOKEN, CRON_SECRET. Existing Vercel AI Gateway credentials, optional GROWTH_AI_MODEL. Keep tokens server-side. No connector credentials included.
 - UAT: apply migration 0062 on isolated database; test admin and super-admin vs consumer/lender, daily snapshot replacement, survey duplication and activation, AI outage, disabled publisher, failed/uncertain results and concurrent scheduler claims using mocked provider. Do not run live posting tests or use production customer data. Preview builds skip migrations by design.
 - Next: UTM attribution and provider insights, native app funnel events, cohort retention and consented journey orchestration, scheduled AI reports, media uploads, other channel integrations after provider review. 
+
+## Campaign asset library
+Canonical Drive folder: https://drive.google.com/drive/folders/1ei6ci86zqS1kBJRxPtXRK0hFnM7piTsK
+Store original files, source projects, prompts, review evidence and aggregate reports in phase-specific folders before scheduling. Do not export customer records or credentials. Back office links to the repository; automatic uploads require a dedicated authorized Drive identity and isolated testing. Do not represent manual filing as automatic sync.
