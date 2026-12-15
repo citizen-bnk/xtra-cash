@@ -456,6 +456,13 @@
       "when": 1797650000000,
       "tag": "0064_marketing_command_centre",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1797700000000,
+      "tag": "0065_repair_lender_agency_schema",
+      "breakpoints": true
     }
   ]
 }
