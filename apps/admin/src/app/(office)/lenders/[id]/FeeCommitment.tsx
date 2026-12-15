@@ -23,10 +23,10 @@ function Details({ value, path, reload }: { value: Commitment; path: string; rel
     reload();
   });
   return <Card><details>
-    <summary className="cursor-pointer font-bold">Platform fee commitment · {value.paidAt?'Paid':value.commitmentCents == null?'Awaiting funding':formatZAR(value.commitmentCents)+' pending'}</summary>
+    <summary className="cursor-pointer font-bold">Platform fee commitment Â· {value.paidAt?'Paid':value.commitmentCents == null?'Awaiting funding':formatZAR(value.commitmentCents)+' pending'}</summary>
     <div className="mt-3 space-y-3">
       {value.commitmentCents != null && <>
-        <p className="text-sm text-muted">Reference · {value.agreementReference}</p>
+        <p className="text-sm text-muted">Reference Â· {value.agreementReference}</p>
         {!value.paidAt && <>
           <Field label="Bank payment reference"><Input value={reference} maxLength={120} onChange={e=>setReference(e.target.value)}/></Field>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/> I verified this payment in the bank account</label>

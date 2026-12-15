@@ -195,7 +195,7 @@ function OfferEditor({ offer, draft, activationBlocked, onClose, onSaved }: { of
     example = null;
   }
 
-  if (!capacity.data || !caps.data) return <Modal open onClose={onClose} title="Offer limits">{capacity.error || caps.error || "Loading limits…"}</Modal>;
+  if (!capacity.data || !caps.data) return <Modal open onClose={onClose} title="Offer limits">{capacity.error || caps.error || "Loading limitsâ€¦"}</Modal>;
   return (
     <Modal open onClose={onClose} title={offer ? 'Edit offer' : 'New offer'}>
       <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">

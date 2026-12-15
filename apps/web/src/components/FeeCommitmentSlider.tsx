@@ -19,7 +19,7 @@ function Editor({value,reload}:{value:Commitment;reload:()=>void}) {
   return <Card className="mb-4 space-y-3">
     <h2 className="font-bold">Platform fee commitment</h2>
     {value.commitmentCents == null ? <p className="text-sm text-muted">Calculated when lender funds are confirmed.</p> : <>
-      <p className="text-sm text-muted">Payment pending · {value.agreementReference}</p>
+      <p className="text-sm text-muted">Payment pending Â· {value.agreementReference}</p>
       <BoundedSlider label="Commitment" value={amount} min={value.commitmentCents} max={Math.max(value.commitmentCents,value.availableCents)} step={100} onChange={setAmount} format={n=>formatZAR(n,{decimals:false})}/>
       {amount>value.commitmentCents && <Button size="sm" loading={save.loading} onClick={()=>save.run()}>Save increase</Button>}
       {save.error && <Alert tone="red">{save.error}</Alert>}

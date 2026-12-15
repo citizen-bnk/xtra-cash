@@ -50,7 +50,7 @@ function CapacityEditor({ value, path, onSaved }: { value: Capacity; path: strin
     <details>
       <summary className="cursor-pointer font-bold text-ink">Funding allocations {value.configured ? '· Active' : '· Set limits'}</summary>
       <div className="mt-3 space-y-3">
-        <p className="text-sm text-ink">Lender funds available {formatZAR(value.availableCents)} � Unallocated {formatZAR(Math.max(0,budget-limits.bnplLimit-limits.personalLimit-limits.guaranteeLimit))}</p>
+        <p className="text-sm text-ink">Lender funds available {formatZAR(value.availableCents)} · Unallocated {formatZAR(Math.max(0,budget-limits.bnplLimit-limits.personalLimit-limits.guaranteeLimit))}</p>
         {path==='/lender/capacity' && <div className="space-y-2 rounded-xl border border-line bg-surface p-3">
           <label className="block text-sm font-semibold">Lending goal<select value={goal} onChange={e=>{setGoal(e.target.value);setSuggestion(null);}} className="mt-1 h-10 w-full rounded-xl border border-line bg-white px-3"><option value="GROW_BOOK">Grow loan book</option><option value="RETURNS">Grow returns</option><option value="LIQUIDITY">Protect liquidity</option><option value="WELCOME">Grow welcome BNPL</option></select></label>
           <Button size="sm" variant="secondary" loading={advise.loading} onClick={()=>advise.run()}>Get advisor recommendation</Button>
