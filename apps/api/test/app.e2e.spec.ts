@@ -12,7 +12,13 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import * as bcrypt from 'bcryptjs';
 import { makeSaId } from '@xtra/shared';
 
-process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5432/xtracash_test';
+const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+if (testDatabaseUrl) {
+  const target = new URL(testDatabaseUrl);
+  if (!['localhost','127.0.0.1','[::1]'].includes(target.hostname) || !target.pathname.endsWith('_test'))
+    throw new Error('End-to-end tests require a local database whose name ends in _test.');
+}
+process.env.DATABASE_URL = testDatabaseUrl ?? 'postgresql://postgres:postgres@localhost:5432/xtracash_test';
 process.env.JWT_SECRET = 'test-secret-test-secret-test-secret';
 process.env.CARD_NETWORK_SECRET = 'net-secret';
 process.env.ENABLE_SIMULATION = 'true';
@@ -31,6 +37,7 @@ const http = () => request(app.getHttpServer());
 const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
 
 beforeAll(async () => {
+  if (!testDatabaseUrl) return;
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
   app = mod.createNestApplication({ rawBody: true, logger: false });
   configureApp(app);
@@ -45,7 +52,7 @@ afterAll(async () => {
   await app?.close();
 });
 
-describe('XTRA-CASH platform', () => {
+(testDatabaseUrl ? describe : describe.skip)('XTRA-CASH platform', () => {
   const s: Record<string, any> = {};
 
   it('registers affiliate, consumer (referred) and lender (referred)', async () => {

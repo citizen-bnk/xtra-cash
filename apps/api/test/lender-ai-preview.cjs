@@ -20,7 +20,7 @@ const schema = require("../dist/db/schema"),
 (async () => {
   const pg = new PGlite(),
     db = drizzle(pg, { schema });
-  await migrate(db, { migrationsFolder: path.join(__dirname, "../drizzle") });
+  await require('./helpers/isolated-migrations.cjs').migrateIsolated(pg,path.join(__dirname,'../drizzle'));
   const passwordHash = await hash("Local-preview-123!", 10);
   const [admin, consumer, lender] = await db
     .insert(schema.users)

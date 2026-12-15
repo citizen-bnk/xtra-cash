@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, XtraClient, type Me } from '@xtra/shared';
 import { API_URL, tokenStore as store } from './session';
 export { API_URL } from './session';
@@ -59,20 +59,26 @@ export function useApi<T>(fn: (c: XtraClient) => Promise<T>, deps: unknown[] = [
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const requestVersion = useRef(0);
   const reload = useCallback(async () => {
+    const version = ++requestVersion.current;
     setLoading(true);
     try {
-      setData(await fn(client));
-      setError(null);
+      const result = await fn(client);
+      if (version === requestVersion.current) {
+        setData(result);
+        setError(null);
+      }
     } catch (e) {
-      setError(errorMessage(e));
+      if (version === requestVersion.current) setError(errorMessage(e));
     } finally {
-      setLoading(false);
+      if (version === requestVersion.current) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, ...deps]);
   useEffect(() => {
-    reload();
+    void reload();
+    return () => { requestVersion.current++; };
   }, [reload]);
   return { data, error, loading, reload };
 }

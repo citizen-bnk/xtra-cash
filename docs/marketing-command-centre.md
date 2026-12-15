@@ -1,0 +1,13 @@
+# Marketing command centre — first implementation
+- Admin and super-admin: register campaigns, record daily provider metrics, create post and survey drafts, AI draft and aggregate reporting. Super-admin activates campaigns/surveys and approves Facebook posts. Audit trail for mutations.
+- Phase 1 Put Out the Fire; phase 2 Fuel Your Growth. Unassigned applications are a demand signal, not proof of lender capacity shortage.
+- Campaign metrics are manual daily snapshots, not automatically attributed. Platform registrations, applications, lender onboarding, consent and returning activity are separate. No tracking cookies, financial targeting or direct message automation added.
+- Customer feedback: authenticated consumer at /app/feedback; 1–5 ratings only. Link can be shared via permitted channels. Native mobile survey integration remains outstanding.
+- Publishing: Facebook text posts only, with approved Page permissions and lawful eligible content. Never enable until reviewed. AI generates drafts on request, not independently. Scheduled job every 15 minutes; sends only approved posts for active campaigns, max three per invocation. No blind retry on ambiguous outcome. Review FAILED/UNCERTAIN and expired posts manually in provider console. No paid ads, spend, or automated direct messaging.
+- Required server environment: GROWTH_SOCIAL_ENABLED=true (default off), GROWTH_FACEBOOK_GRAPH_VERSION, GROWTH_FACEBOOK_PAGE_ID, GROWTH_FACEBOOK_PAGE_TOKEN, CRON_SECRET. Existing Vercel AI Gateway credentials, optional GROWTH_AI_MODEL. Keep tokens server-side. No connector credentials included.
+- UAT: apply migration 0062 on isolated database; test admin and super-admin vs consumer/lender, daily snapshot replacement, survey duplication and activation, AI outage, disabled publisher, failed/uncertain results and concurrent scheduler claims using mocked provider. Do not run live posting tests or use production customer data. Preview builds skip migrations by design.
+- Next: UTM attribution and provider insights, native app funnel events, cohort retention and consented journey orchestration, scheduled AI reports, media uploads, other channel integrations after provider review.
+
+## Campaign asset library
+Canonical Drive folder: https://drive.google.com/drive/folders/1ei6ci86zqS1kBJRxPtXRK0hFnM7piTsK
+Store original files, source projects, prompts, review evidence and aggregate reports in phase-specific folders before scheduling. Do not export customer records or credentials. Back office links to the repository; automatic uploads require a dedicated authorized Drive identity and isolated testing. Do not represent manual filing as automatic sync.

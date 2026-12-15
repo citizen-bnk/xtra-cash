@@ -9,7 +9,7 @@ import {
   Param,
   Post,
 } from "@nestjs/common";
-import { and, asc, desc, eq, inArray, max, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, max, or, sql } from "drizzle-orm";
 import { createHash } from 'node:crypto';
 import { z } from "zod";
 import { CurrentUser, Roles, type AuthUser } from "../common/auth";
@@ -102,6 +102,7 @@ export class LoanOperationsService {
         and(
           eq(loanCompetitions.applicationId, id),
           eq(loanCompetitions.status, "OPEN"),
+          isNull(applications.lenderId),
           inArray(applications.status, openStates),
         ),
       );
@@ -282,6 +283,7 @@ export class LoanOperationsService {
       .where(
         and(
           eq(loanCompetitions.status, "OPEN"),
+          isNull(applications.lenderId),
           inArray(applications.status, openStates),
         ),
       )
@@ -673,7 +675,7 @@ export class LoanOperationsService {
       rows = await this.db
         .select()
         .from(applications)
-        .where(or(inArray(applications.status, openStates), eq(applications.lenderId, org.id)))
+        .where(or(and(isNull(applications.lenderId), inArray(applications.status, openStates)), eq(applications.lenderId, org.id)))
         .orderBy(desc(applications.createdAt))
         .limit(100);
     } else
@@ -850,7 +852,11 @@ export class LoanOperationsService {
     };
   }
   async read(a: AuthUser, key: string) {
-    if (key.startsWith('activity:')) return this.activity.read(a.id,key);
+    if (key.startsWith('activity:')) {
+      const result = await this.activity.read(a.id, key);
+      if (!result.ok) throw new NotFoundException();
+      return result;
+    }
     const current = await this.notifications(a);
     if (!current.notifications.some((n) => n.key === key))
       throw new NotFoundException();

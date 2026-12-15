@@ -10,7 +10,13 @@ import { INestApplication } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 
-process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5432/xtracash_test';
+const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+if (testDatabaseUrl) {
+  const target = new URL(testDatabaseUrl);
+  if (!['localhost','127.0.0.1','[::1]'].includes(target.hostname) || !target.pathname.endsWith('_test'))
+    throw new Error('End-to-end tests require a local database whose name ends in _test.');
+}
+process.env.DATABASE_URL = testDatabaseUrl ?? 'postgresql://postgres:postgres@localhost:5432/xtracash_test';
 process.env.JWT_SECRET = 'test-secret-test-secret-test-secret';
 process.env.CARD_NETWORK_SECRET = 'net-secret';
 process.env.RATE_LIMIT_PER_MIN = '100000';
@@ -28,6 +34,7 @@ let db: Db;
 const http = () => request(app.getHttpServer());
 
 beforeAll(async () => {
+  if (!testDatabaseUrl) return;
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
   app = mod.createNestApplication({ rawBody: true, logger: false });
   configureApp(app);
@@ -42,7 +49,7 @@ afterAll(async () => {
   await app?.close();
 });
 
-describe('running on Vercel', () => {
+(testDatabaseUrl ? describe : describe.skip)('running on Vercel', () => {
   it('stores lender documents in the database and serves them back', async () => {
     const reg = await http()
       .post('/auth/register')

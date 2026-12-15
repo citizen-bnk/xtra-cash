@@ -253,8 +253,8 @@ export class AccountWalletService {
       const id = randomUUID();
       const reference = 'XCW' + id.replace(/-/g,'').slice(0,12).toUpperCase();
       const inserted = await tx.execute(sql`
-        INSERT INTO wallet_deposits(id,user_id,amount_cents,requested_amount_cents,client_key,reference,status,bank_reference,note,decided_by,decided_at)
-        VALUES(${id},${userId},${input.amountCents},${input.amountCents},${'staff-credit:' + id},${reference},'CONFIRMED',${input.bankReference},${input.note},${actor.id},now())
+        INSERT INTO wallet_deposits(id,user_id,amount_cents,requested_amount_cents,client_key,reference,proof_reference,status,bank_reference,note,decided_by,decided_at)
+        VALUES(${id},${userId},${input.amountCents},${input.amountCents},${'staff-credit:' + id},${reference},${'XCPOP' + id.replace(/-/g,'').toUpperCase()},'CONFIRMED',${input.bankReference},${input.note},${actor.id},now())
         ON CONFLICT(bank_reference) DO NOTHING RETURNING id`);
       if (!inserted.rows.length) {
         const existing = await tx.execute<{

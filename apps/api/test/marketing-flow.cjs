@@ -5,13 +5,14 @@ const {Test}=require('@nestjs/testing'),request=require('supertest');
 process.env.JWT_SECRET='isolated-marketing-secret-more-than-32';process.env.RATE_LIMIT_PER_MIN='100000';process.env.DEMO_MODE='false';
 const RealDate=Date,fixed=+new RealDate('2026-10-22T10:00:00Z');global.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[fixed]));}static now(){return fixed;}};
 const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.module'),{configureApp}=require('../dist/setup'),{AuthService}=require('../dist/auth/auth.service'),{PushService}=require('../dist/marketing/push.service');
-(async()=>{const pg=new PGlite(),db=drizzle(pg,{schema});await migrate(db,{migrationsFolder:path.join(__dirname,'../drizzle')});let sends=0;
+(async()=>{const pg=new PGlite(),db=drizzle(pg,{schema});await require('./helpers/isolated-migrations.cjs').migrateIsolated(pg,path.join(__dirname,'../drizzle'));let sends=0;
  const module=await Test.createTestingModule({imports:[AppModule]}).overrideProvider('DB_BUNDLE').useValue({db,pool:{end:()=>pg.close()}}).overrideProvider(PushService).useValue({configuration:()=>({webPush:true,nativePush:true,vapidPublicKey:'test'}),send:async()=>{sends++;return {status:'ACCEPTED'};}}).compile();
  const app=module.createNestApplication({logger:false});configureApp(app);await app.listen(0,'127.0.0.1');const http=()=>request(app.getHttpServer());
  try{
  const people=await db.insert(schema.users).values(['LENDER','LENDER','CONSUMER'].map((role,i)=>({email:`campaign${i}@example.test`,firstName:'Test',lastName:'Account',roles:[role],referralCode:`MC${i}`}))).returning();
  const headers=await Promise.all(people.map(async u=>({Authorization:`Bearer ${(await app.get(AuthService).issueTokens(u)).accessToken}`})));
  const orgs=await db.insert(schema.lenderOrgs).values(people.slice(0,2).map((u,i)=>({ownerUserId:u.id,name:`Private lender ${i}`,contactEmail:u.email,contactPhone:'+27820000000',accreditationStatus:'ACCREDITED'}))).returning();
+ await db.execute(require('drizzle-orm').sql`UPDATE lender_orgs SET fee_commitment_required=false`);
  const target={latitude:-26.034,longitude:28.046,radiusMeters:500,label:'Isolated test venue'};
  const base={productType:'PERSONAL',name:'Test offer',description:'Test',monthlyInterestRateBps:200,termMonths:6,initiationFeeCents:0,monthlyServiceFeeCents:0,minAmountCents:50000,maxAmountPerUserCents:300000,minMonthlyIncomeCents:0,minCreditScore:0,minAge:18,maxAge:100,employmentStatuses:[],provinces:[],active:true,locationTarget:target};
  await http().post('/lender/offers').set(headers[0]).send({...base,locationTarget:{...target,radiusMeters:501}}).expect(400);
@@ -36,6 +37,20 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
  assert.equal((await http().get('/lender/marketing/campaigns').set(headers[1]).expect(200)).body.length,0);
  await http().post(`/marketing/campaigns/${campaigns[0].id}/events`).set(headers[2]).send({kind:'SHARE'}).expect(201);await http().post(`/marketing/campaigns/${campaigns[0].id}/events`).set(headers[2]).send({kind:'SHARE'}).expect(201);assert.equal((await db.query.marketingEvents.findMany()).length,1);
  await http().put('/marketing/preferences').set(headers[2]).send({marketing:false,locationEnabled:false}).expect(200);const withdrawn=await db.query.marketingMembers.findFirst();assert.equal(withdrawn.locationEncrypted,null);assert.equal((await db.query.marketingDevices.findFirst()).active,false);await http().post('/marketing/location').set(headers[2]).send(point).expect(403);
+ // Growth command centre: role gates, reporting, survey privacy and guarded publishing.
+ const [admin]=await db.insert(schema.users).values({email:'growth-admin@example.test',firstName:'Test',lastName:'Admin',roles:['SUPER_ADMIN'],referralCode:'GROWTHADMIN'}).returning();
+ const adminAuth={Authorization:'Bearer '+(await app.get(AuthService).issueTokens(admin)).accessToken};
+ await http().get('/admin/growth').set(headers[2]).expect(403);
+ const campaign=(await http().post('/admin/growth/campaigns').set(adminAuth).send({name:'Isolated growth test',phase:'CONSUMER',channel:'FACEBOOK',budgetCents:10000}).expect(201)).body;
+ await http().post('/admin/growth/campaigns/'+campaign.id+'/metrics').set(adminAuth).send({day:'2026-10-22',impressions:100,clicks:10,registrations:2,applications:1,installs:3,spendCents:500}).expect(201);
+ const report=(await http().get('/admin/growth').set(adminAuth).expect(200)).body;
+ assert.equal(Number(report.campaigns.find(c=>c.id===campaign.id).clicks),10);
+ const survey=(await http().post('/admin/growth/surveys').set(adminAuth).send({question:'How was your experience?'}).expect(201)).body;
+ await http().post('/admin/growth/surveys/'+survey.id+'/activate').set(adminAuth).expect(201);
+ await http().post('/growth/feedback/'+survey.id).set(headers[2]).send({rating:5}).expect(201);
+ await http().post('/growth/feedback/'+survey.id).set(headers[2]).send({rating:5}).expect(400);
+ const post=(await http().post('/admin/growth/campaigns/'+campaign.id+'/posts').set(adminAuth).send({channel:'FACEBOOK',content:'Isolated draft',scheduledAt:new Date(fixed+86400000).toISOString()}).expect(201)).body;
+ await http().post('/admin/growth/posts/'+post.id+'/approve').set(adminAuth).expect(201);
  console.log('PASS: migrations, location validation, lender isolation, campaign activation, public privacy, consent gates, push SSRF prevention, verification gates, encrypted GPS, accuracy, stale readings, concurrent daily limits, per-offer dedupe, event dedupe and consent withdrawal. All dispatches isolated.');
  }finally{await app.close();}
-})().catch(e=>{console.error(e.message);process.exitCode=1});
+})().catch(e=>{console.error(e.stack);process.exitCode=1});

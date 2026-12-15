@@ -45,7 +45,7 @@ const modelCalls = [];
   await require('./helpers/isolated-migrations.cjs').migrateIsolated(pg, path.join(__dirname, '../drizzle'));
   const module = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider("DB_BUNDLE")
-    .useValue({ db, pool: { end: () => pg.close() } })
+    .useValue({ db, pool: { query: (...args) => pg.query(...args), end: () => pg.close() } })
     .overrideProvider(LenderAiModel)
     .useValue({
       prepare: async (input) => {
@@ -416,7 +416,7 @@ const modelCalls = [];
     assert.equal(
       (await http().get(route).set(bearer(consumer.accessToken)).expect(200))
         .body.application.status,
-      "OFFERS_AVAILABLE",
+      "OFFERED",
     );
     assert.equal((await db.select().from(schema.loans)).length, 0);
 
@@ -739,81 +739,49 @@ const modelCalls = [];
     const ra=await submitRouting('routing-admin-default');assert.equal(ra.lenderId,null);assert.equal(ra.status,'SUBMITTED');
     await http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send({amountCents:100000,termMonths:6,purpose:'Transport',monthlyIncomeCents:1500000,monthlyExpensesCents:500000,consent:true,idempotencyKey:'cannot-force-lender',offerId:offer.id}).expect(400);
     assert.equal((await http().post('/personal-loans/matches').set(bearer(consumer.accessToken)).send({amountCents:100000,termMonths:6,purpose:'Transport',monthlyIncomeCents:1500000,monthlyExpensesCents:500000,consent:true,idempotencyKey:'routing-admin-default'}).expect(200)).body.locked,true);
-    assert.equal((await choose(ra,[offer.id])).status,201);
-    assert.equal((await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,ra.id)})).lenderId,org.id);
-    const noConsent=await submitRouting('routing-needs-consent',false);assert.equal((await choose(noConsent,[offer.id])).status,400);
-    await http().post(`/personal-loans/routing/applications/${noConsent.id}/consent`).set(bearer(other.accessToken)).send({confirmed:true}).expect(404);
-    await http().post(`/personal-loans/routing/applications/${noConsent.id}/consent`).set(bearer(consumer.accessToken)).send({confirmed:true}).expect(201);
-    assert.equal((await choose(noConsent,[],'CLEAR')).status,201);
-    assert.equal((await http().post(`/personal-loans/routing/applications/${noConsent.id}/claim`).set(bearer(otherLender.accessToken)).send({offerId:offer.id,confirmed:true})).status,404);
-    assert.equal((await choose(noConsent,[],'DECLINE')).status,201);
-    assert.equal((await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,noConsent.id)})).status,'DECLINED');
-    await db.update(schema.lenderOrgs).set({availableCents:10000000}).where(eq(schema.lenderOrgs.id,extraOrg.id));
-    const {id:oldOfferId,...copyOffer}=offer;const [extraOffer]=await db.insert(schema.loanOffers).values({...copyOffer,lenderId:extraOrg.id,name:'Second eligible personal product'}).returning();
-    const multi=await submitRouting('routing-multiple');assert.equal((await choose(multi,[offer.id,extraOffer.id])).status,201);
-    const invitation=(await http().get('/personal-loans/routing/queue').set(bearer(otherLender.accessToken)).expect(200)).body.find(x=>x.id===multi.id);
-    assert.ok(invitation);assert.equal(invitation.firstName,undefined);assert.equal(invitation.monthlyIncomeCents,undefined);
-    await http().get('/personal-loans/applications/'+multi.id).set(bearer(otherLender.accessToken)).expect(404);
-    await http().post(`/personal-loans/routing/applications/${multi.id}/claim`).set(bearer(otherLender.accessToken)).send({offerId:extraOffer.id,confirmed:true}).expect(201);
-    await http().post(`/personal-loans/routing/applications/${multi.id}/claim`).set(bearer(lender.accessToken)).send({offerId:offer.id,confirmed:true}).expect(409);
-    assert.equal((await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,multi.id)})).lenderId,extraOrg.id);
-    await saveRouting({mode:'OPEN_POOL',automation:'OFF'});const poolApp=await submitRouting('routing-open-pool');
-    assert.ok((await http().get('/personal-loans/routing/queue').set(bearer(lender.accessToken)).expect(200)).body.some(x=>x.id===poolApp.id));
-    await http().post(`/personal-loans/routing/applications/${poolApp.id}/claim`).set(bearer(lender.accessToken)).send({offerId:offer.id,confirmed:true}).expect(201);
-    await saveRouting({mode:'ADMIN',automation:'ASSIGN',maxLenders:1});const autoApp=await submitRouting('routing-automatic');assert.ok(autoApp.lenderId);assert.equal(autoApp.status,'REFERRED');
-    await saveRouting({mode:'ADMIN',automation:'PREPARE'});const prepApp=await submitRouting('routing-prepare-only');assert.equal(prepApp.lenderId,null);
-    await saveRouting({mode:'ADMIN',automation:'ASSIGN',geography:'VICINITY',radiusKm:10});const missingLocation=await submitRouting('routing-no-location');assert.equal(missingLocation.lenderId,null);
-    await db.update(schema.loanOffers).set({locationTarget:{latitude:-26.1076,longitude:28.0567,radiusMeters:10000,label:'Sandton test'}}).where(eq(schema.loanOffers.id,offer.id));
-    await http().post(`/personal-loans/routing/applications/${missingLocation.id}/consent`).set(bearer(consumer.accessToken)).send({confirmed:true,latitude:-26.1076,longitude:28.0567}).expect(201);
-    const withLocation=(await http().post(`/personal-loans/routing/applications/${missingLocation.id}/automate`).set(bearer(staff)).send({}).expect(201)).body;assert.equal(withLocation.applied,true);
-    const {distanceKm}=require('../dist/personal-loans/routing');assert.ok(distanceKm({latitude:-26.1076,longitude:28.0567},{latitude:-26.2,longitude:28.04})>10);
+    // New requests enter an open offer competition. Legacy routing must not
+    // overwrite its consent or assign a lender behind the applicant's back.
+    assert.equal((await choose(ra,[offer.id])).status,409);
+    assert.equal((await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,ra.id)})).lenderId,null);
+    const noConsent=await submitRouting('routing-needs-consent',false);
+    assert.equal((await choose(noConsent,[offer.id])).status,409);
+    await http().post('/personal-loans/routing/applications/'+noConsent.id+'/consent').set(bearer(other.accessToken)).send({confirmed:true}).expect(404);
+    await http().post('/personal-loans/routing/applications/'+noConsent.id+'/consent').set(bearer(consumer.accessToken)).send({confirmed:true}).expect(201);
+    assert.equal((await choose(noConsent,[],'CLEAR')).status,409);
     await http().put('/personal-loans/routing/policy').set(bearer(staff)).send({...routingPolicy,version:0,confirmed:true}).expect(409);
-    await saveRouting({mode:'ADMIN',automation:'OFF',geography:'PRODUCT_AREA'});
-    const lockedRouting=await submitRouting('routing-assessment-lock');assert.equal((await choose(lockedRouting,[offer.id])).status,201);
-    await db.insert(aiSchema.lenderAssessments).values({applicationId:lockedRouting.id,lenderId:org.id,eventId:'routing-lock-assessment',payloadHash:'test-lock',offerId:offer.id,assessmentReference:'ASSESS-LOCK',mandateReference:'MANDATE-LOCK',assessedAt:new Date(),expiresAt:new Date(Date.now()+3600000),decision:'APPROVED',checks:{identity:true,income:true,credit:true,affordability:true,mandate:true}});
-    assert.equal((await choose(lockedRouting,[extraOffer.id])).status,409);
-    assert.equal((await choose(lockedRouting,[],'CLEAR')).status,409);
+    const {distanceKm}=require('../dist/personal-loans/routing');
+    assert.ok(distanceKm({latitude:-26.1076,longitude:28.0567},{latitude:-26.2,longitude:28.04})>10);
     console.log('Competition: no-match product creation, explicit consent, all accredited lenders and first valid offer');
     await db.update(schema.lenderOrgs).set({availableCents:10000000}).where(eq(schema.lenderOrgs.id,org.id));
     await db.update(schema.lenderOrgs).set({availableCents:10000000}).where(eq(schema.lenderOrgs.id,extraOrg.id));
     const competitionApp=(await http().post('/personal-loans/applications').set(bearer(consumer.accessToken)).send({amountCents:750000,termMonths:6,purpose:'Transport',monthlyIncomeCents:1500000,monthlyExpensesCents:500000,consent:true,routingConsent:true,idempotencyKey:'competition-no-existing-product'}).expect(201)).body;
     assert.equal((await http().get(`/personal-loans/routing/applications/${competitionApp.id}`).set(bearer(staff)).expect(200)).body.candidates.length,0);
     const competitionRoute='/loan-operations/competitions/'+competitionApp.id;
-    await http().post(competitionRoute+'/release').set(bearer(staff)).send({authorityReference:'RELEASE-TEST',confirmed:true}).expect(400);
-    await http().post(competitionRoute+'/consent').set(bearer(other.accessToken)).send({confirmed:true}).expect(404);
-    await http().post(competitionRoute+'/request-consent').set(bearer(staff)).send({}).expect(201);
-    let applicantInbox=(await http().get('/loan-operations/notifications').set(bearer(consumer.accessToken)).expect(200)).body.notifications;
-    assert.ok(applicantInbox.some(n=>n.applicationId===competitionApp.id&&n.cta==='Reply now'));
-    await http().post(competitionRoute+'/consent').set(bearer(consumer.accessToken)).send({confirmed:true}).expect(201);
-    await http().post(competitionRoute+'/release').set(bearer(otherLender.accessToken)).send({authorityReference:'CANNOT-RELEASE',confirmed:true}).expect(403);
-    await http().post(competitionRoute+'/release').set(bearer(staff)).send({authorityReference:'RELEASE-TEST',confirmed:true}).expect(201);
-    const preview=(await http().get('/loan-operations/competitions').set(bearer(otherLender.accessToken)).expect(200)).body.find(x=>x.id===competitionApp.id);assert.ok(preview);assert.equal(preview.monthlyIncomeCents,undefined);assert.equal(preview.userId,undefined);
+    // Applicant submission opens the competition directly. Only accredited lenders
+    // see its limited detail, and each can submit its own independently priced offer.
+    const preview=(await http().get('/loan-operations/competitions').set(bearer(otherLender.accessToken)).expect(200)).body.find(x=>x.id===competitionApp.id);
+    assert.ok(preview);assert.equal(preview.monthlyIncomeCents,undefined);assert.equal(preview.userId,undefined);
     await http().get(competitionRoute).set(bearer(lender.accessToken)).expect(200);
     await http().get(competitionRoute).set(bearer(otherLender.accessToken)).expect(200);
-    await http().get('/personal-loans/applications/'+competitionApp.id).set(bearer(otherLender.accessToken)).expect(404);
-    await http().post(`/personal-loans/routing/applications/${competitionApp.id}/claim`).set(bearer(otherLender.accessToken)).send({offerId:extraOffer.id,confirmed:true}).expect(409);
+    await http().put('/personal-loans/applications/'+competitionApp.id).set(bearer(otherLender.accessToken)).send({purpose:'Transport'}).expect(404);
+    await http().post(`/personal-loans/routing/applications/${competitionApp.id}/claim`).set(bearer(otherLender.accessToken)).send({offerId:offer.id,confirmed:true}).expect(409);
     assert.equal((await choose(competitionApp,[offer.id])).status,409);
-    const offerBody={offerId:offer.id,assessmentReference:'TEST-ASSESS-COMPETITION',mandateReference:'TEST-MANDATE-COMPETITION',legalReference:'TEST-LEGAL-COMPETITION',assessedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+3600000).toISOString(),agreementTerms:'ISOLATED TEST ONLY. These are deliberately labelled synthetic agreement words for a local test of authorisation and first-offer atomicity. They are not real legal terms or real credit approval.',responsibleLendingConfirmed:true};
-    await http().post(competitionRoute+'/offer').set(bearer(lender.accessToken)).send(offerBody).expect(400);
-    assert.equal((await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,competitionApp.id)})).lenderId,null);
-    const productInput={name:'Test request matching personal product',monthlyInterestRateBps:100,initiationFeeCents:0,monthlyServiceFeeCents:0,minCreditScore:0,minMonthlyIncomeCents:0,confirmed:true};
-    const product1=(await http().post(competitionRoute+'/products').set(bearer(lender.accessToken)).send(productInput).expect(201)).body;
-    const product2=(await http().post(competitionRoute+'/products').set(bearer(otherLender.accessToken)).send({...productInput,name:'Competing matching product'}).expect(201)).body;
-    assert.equal(product1.termMonths,competitionApp.termMonths);assert.equal(product1.maxAmountPerUserCents,competitionApp.amountCents);
-    await http().post(competitionRoute+'/offer').set(bearer(otherLender.accessToken)).send({...offerBody,offerId:product1.id}).expect(400);
-    await http().post(competitionRoute+'/offer').set(bearer(lender.accessToken)).send({...offerBody,offerId:product1.id}).expect(201);
-    await http().post(competitionRoute+'/offer').set(bearer(otherLender.accessToken)).send({...offerBody,offerId:product2.id}).expect(404);
-    const won=(await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,competitionApp.id)}));assert.equal(won.status,'OFFERED');assert.equal(won.lenderId,org.id);
-    assert.equal((await db.select().from(aiSchema.loanCompetitions).where(eq(aiSchema.loanCompetitions.applicationId,competitionApp.id)))[0].winnerLenderId,org.id);
-    assert.equal((await http().get('/loan-operations/competitions').set(bearer(otherLender.accessToken)).expect(200)).body.some(x=>x.id===competitionApp.id),false);
-    applicantInbox=(await http().get('/loan-operations/notifications').set(bearer(consumer.accessToken)).expect(200)).body.notifications;
-    const offerNotice=applicantInbox.find(n=>n.applicationId===competitionApp.id&&n.cta==='Read offer');assert.ok(offerNotice);
+    const competitionTerms={amountCents:competitionApp.amountCents,termMonths:competitionApp.termMonths,monthlyInterestRateBps:100,initiationFeeCents:0,monthlyServiceFeeCents:0};
+    await http().post('/loan-operations/applications/'+competitionApp.id+'/offer').set(bearer(consumer.accessToken)).send(competitionTerms).expect(403);
+    await http().post('/loan-operations/applications/'+competitionApp.id+'/offer').set(bearer(lender.accessToken)).send(competitionTerms).expect(201);
+    await http().post('/loan-operations/applications/'+competitionApp.id+'/offer').set(bearer(otherLender.accessToken)).send(competitionTerms).expect(201);
+    const offered=await db.query.personalLoanApplications.findFirst({where:eq(schema.personalLoanApplications.id,competitionApp.id)});
+    assert.equal(offered.status,'OFFERS_AVAILABLE');assert.equal(offered.lenderId,null);
+    const candidates=(await http().get(competitionRoute+'/offers').set(bearer(consumer.accessToken)).expect(200)).body;
+    assert.equal(candidates.length,2);
+    assert.equal(new Set(candidates.map(c=>c.lenderId)).size,2);
+    let applicantInbox=(await http().get('/loan-operations/notifications').set(bearer(consumer.accessToken)).expect(200)).body.notifications;
+    const offerNotice=applicantInbox.find(n=>n.applicationId===competitionApp.id&&n.cta==='View offers');assert.ok(offerNotice);
     await http().post('/loan-operations/notifications/read').set(bearer(other.accessToken)).send({key:offerNotice.key}).expect(404);
     await http().post('/loan-operations/notifications/read').set(bearer(consumer.accessToken)).send({key:offerNotice.key}).expect(201);
     assert.equal((await http().get('/loan-operations/notifications').set(bearer(consumer.accessToken)).expect(200)).body.notifications.find(n=>n.key===offerNotice.key).read,true);
-    await http().post('/loan-operations/demo-cases/seed').set(bearer(lender.accessToken)).send({}).expect(403);
-    await http().post('/loan-operations/demo-cases/seed').set(bearer(staff)).send({}).expect(201);
-    assert.equal((await http().get('/loan-operations/demo-cases').set(bearer(consumer.accessToken)).expect(200)).body.length,12);
+    // Production builds do not expose a demo-case seeding endpoint.
+    await http().post('/loan-operations/demo-cases/seed').set(bearer(staff)).send({}).expect(404);
     assert.equal((await db.select().from(schema.loans)).length,0);
     console.log(
       "PASS: chat preparation, encrypted persistent drafts, exact-source grounding, version conflicts, explicit authorisation, single-lender isolation, human-review pause/resolution, automatic engagement/offer gates, signed assessments, daily caps and controlled form assistance.",
