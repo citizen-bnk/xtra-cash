@@ -61,7 +61,7 @@ export function ProviderAgreements({lenderId}:{lenderId:string}){
       {live.error&&<Alert tone="amber">{live.error}</Alert>}
       {live.loading&&!live.data?<Loading/>:!live.data?.length?<p className="text-xs text-muted">No agreements issued yet.</p>:live.data.map(a=><div key={a.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-line p-3">
         <FileText size={17} className="text-brand-purple"/>
-        <div className="min-w-0 flex-1"><b className="text-sm">Agency agreement · {a.version}</b><p className="text-xs text-muted">{new Date(a.issued_at).toLocaleDateString()} · {a.signatures}/2 signed · {a.downloads} downloads</p></div>
+        <div className="min-w-0 flex-1"><b className="text-sm">Agency agreement Â· {a.version}</b><p className="text-xs text-muted">{new Date(a.issued_at).toLocaleDateString()} Â· {a.signatures}/2 signed Â· {a.downloads} downloads</p></div>
         <StatusBadge status={a.withdrawal_reason?'WITHDRAWN':a.superseded_at?'SUPERSEDED':a.signatures===2?'EXECUTED':a.signatures?'PARTIALLY_SIGNED':'SENT_FOR_SIGNATURE'}/>
         {me?.roles.includes('SUPER_ADMIN')&&<Button size="sm" variant="secondary" onClick={()=>void downloadLive(a.id)}>PDF</Button>}
       </div>)}
