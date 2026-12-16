@@ -77,6 +77,8 @@ export function PersonalSettlementView({
     return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [data.reload]);
   const [signature, setSignature] = useState({ digest: '', image: '' });
+  const [lenderConsent,setLenderConsent]=useState(false);
+  const [lenderImage,setLenderImage]=useState('');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [password, setPassword] = useState(""),
@@ -161,21 +163,12 @@ export function PersonalSettlementView({
         </Button>
       </div>
     );
-  function download() {
-    if (!ag) return;
-    const blob = new Blob(
-      [
-        ag.content +
-          `\n\nDocument fingerprint: ${ag.digest}\nAcceptance: ${ag.acceptedAt ?? "Not accepted"}\n`,
-      ],
-      { type: "text/plain;charset=utf-8" },
-    );
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `XTRA-CASH-agreement-${applicationId}.txt`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  async function download() {
+    try {
+      const blob=await client.blob('/personal-loans/applications/'+applicationId+'/agreement-pdf');
+      const url=URL.createObjectURL(blob);const a=document.createElement('a');
+      a.href=url;a.download='XTRA-CASH-agreement-'+applicationId+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+    } catch {setError('The agreement could not be downloaded. Please try again.');}
   }
   return (
     <div className="space-y-5">
@@ -312,7 +305,16 @@ export function PersonalSettlementView({
           {ag.acceptedAt ? <p className="text-sm text-muted">Signed {new Date(ag.acceptedAt).toLocaleDateString('en-ZA')}</p> :
             <p className="text-xs text-muted">Offer expires {new Date(ag.expiresAt).toLocaleDateString('en-ZA')}</p>}
           {reviewer && !isOffice && d.application.status === 'ACCEPTED' && <p className="rounded-xl bg-brand-soft p-3 text-sm">Pay the principal to the XTRA-CASH settlement account using reference <strong>{d.depositReference}</strong>.</p>}
-          {!reviewer && d.application.status === "OFFERED" && (
+          {ag.lenderSignatureRequired && !ag.lenderSignedAt && d.application.status==='OFFERED' && <Alert tone="amber">Awaiting the lender’s signature.</Alert>}
+          {ag.lenderSignedAt && <p className="text-sm text-muted">Lender signed {new Date(ag.lenderSignedAt).toLocaleString('en-ZA')}.</p>}
+          {reviewer && !officeView && ag.lenderSignatureRequired && !ag.lenderSignedAt && d.application.status==='OFFERED' && <div className="space-y-3 rounded-xl border p-4">
+            <h3 className="font-bold">Lender signature</h3>
+            <p className="text-sm text-muted">Review the exact terms above before signing for the lender.</p>
+            <SignatureInput key={ag.digest} onChange={setLenderImage}/>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={lenderConsent} onChange={e=>setLenderConsent(e.target.checked)}/>I am authorised to sign for this lender and accept these terms.</label>
+            <Button disabled={!lenderConsent||!lenderImage} loading={busy} onClick={()=>act('lender-sign',{digest:ag.digest,signature:lenderImage,accepted:true})}>Sign for lender</Button>
+          </div>}
+          {!reviewer && d.application.status === "OFFERED" && (!ag.lenderSignatureRequired || !!ag.lenderSignedAt) && (
             <div className="space-y-3">
               {!d.configuration.agreementsEnabled && (
                 <Alert tone="amber">

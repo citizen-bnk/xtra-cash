@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, Injectable, NotFoundException, Param, Post, Res } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, Injectable, NotFoundException, Param, Post, Res, ServiceUnavailableException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { and, eq, sql } from 'drizzle-orm';
@@ -120,15 +120,21 @@ export class LenderAgencyContracts {
   async listAll(actor:AuthUser) {
     realSession(actor);
     if(!actor.roles.some(role=>role==='ADMIN'||role==='SUPER_ADMIN')) throw new ForbiddenException();
-    const [agency,uploaded]=await Promise.all([
+    const [agency,uploaded,loans]=await Promise.all([
       this.db.execute(sql`SELECT c.id,c.lender_id,l.name AS lender_name,c.snapshot->>'version' AS version,c.digest,c.issued_at,c.superseded_at,
+        (SELECT reason FROM agreement_register_actions e WHERE e.agency_contract_id=c.id AND e.action='WITHDRAW' ORDER BY e.created_at DESC LIMIT 1) AS withdrawal_reason,
         (SELECT count(*)::int FROM lender_agency_signatures s WHERE s.contract_id=c.id) AS signatures,
         (SELECT count(*)::int FROM lender_agency_downloads d WHERE d.contract_id=c.id) AS downloads
         FROM lender_agency_contracts c JOIN lender_orgs l ON l.id=c.lender_id ORDER BY c.issued_at DESC`),
       this.db.execute(sql`SELECT a.id,a.lender_id,l.name AS lender_name,a.agreement_type,a.title,a.version,a.status,a.original_name,a.source_link,a.signed_by,a.signed_at,a.created_at,
         (a.storage_key IS NOT NULL) AS has_file FROM lender_agreements a JOIN lender_orgs l ON l.id=a.lender_id ORDER BY a.updated_at DESC`),
+      this.db.execute(sql`SELECT a.id,a.application_id,a.status,a.digest,a.created_at,l.name AS lender_name,
+        concat_ws(' ',u.first_name,u.last_name) AS borrower_name,a.signature_protocol,
+        (SELECT s.signed_at FROM personal_lender_signatures s WHERE s.agreement_id=a.id AND s.digest=a.digest) AS lender_signed_at,
+        a.accepted_at FROM personal_agreements a JOIN lender_orgs l ON l.id=a.lender_id
+        JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 500`),
     ]);
-    return {agencyContracts:agency.rows,uploadedAgreements:uploaded.rows};
+    return {agencyContracts:agency.rows,uploadedAgreements:uploaded.rows,loanAgreements:loans.rows};
   }
 
   issue(actor: AuthUser, lenderId: string, input: z.infer<typeof issueInput>) {
@@ -170,9 +176,9 @@ export class LenderAgencyContracts {
     });
   }
 
-  async sign(actor: AuthUser, lenderId: string | undefined, input: z.infer<typeof consent>) {
+  async sign(actor: AuthUser, lenderId: string | undefined, input: z.infer<typeof consent>, authorizationId?:string) {
     if (!enabled()) throw new ForbiddenException('Electronic signing is not enabled.');
-    const authenticatedAt = freshSession(actor);
+    const authenticatedAt = authorizationId ? new Date(actor.authenticatedAt! * 1000) : freshSession(actor);
     const signature=validateSignature(input.signature);
     try {
       const check=await PDFDocument.create();
@@ -185,6 +191,8 @@ export class LenderAgencyContracts {
       const contract = await this.current(tx,org.id);
       if (!contract || contract.id !== input.contractId || contract.digest !== input.digest)
         throw new ConflictException('The agreement changed. Open and review the current version.');
+      const locked=await tx.execute(sql`SELECT id FROM lender_agency_contracts WHERE id=${contract.id} AND superseded_at IS NULL FOR UPDATE`);
+      if(!locked.rows.length)throw new ConflictException('The agreement was withdrawn.');
       if (integrity(contract.snapshot,contract.id,contract.lender_user_id,contract.platform_user_id) !== contract.digest)
         throw new ConflictException('The agreement could not be verified. Contact compliance.');
       if (org.ownerUserId !== contract.lender_user_id || org.name !== contract.snapshot.lenderName ||
@@ -195,13 +203,20 @@ export class LenderAgencyContracts {
       if (authId !== actor.id) throw new ForbiddenException('Only the named representative may sign for this company.');
       const name = side === 'LENDER' ? contract.snapshot.lenderRepresentative : contract.snapshot.platformRepresentative;
       const account = await tx.query.users.findFirst({where:and(eq(users.id,actor.id),eq(users.status,'ACTIVE'))});
-      if (!account || representative(account) !== name)
+      if (!account || (side==='PLATFORM' && !account.roles.includes('SUPER_ADMIN')) || (side==='LENDER' && !account.roles.includes('LENDER')) || representative(account) !== name)
         throw new BadRequestException('The named authorised representative must match the active account profile. Ask compliance to correct the agreement if needed.');
+      if(authorizationId) {
+        const auth=(await tx.execute<{id:string}>(sql`SELECT id FROM agreement_sign_authorizations WHERE id=${authorizationId}
+          AND contract_id=${contract.id} AND user_id=${actor.id} AND side=${side} AND digest=${contract.digest}
+          AND revoked_at IS NULL AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`)).rows[0];
+        if(!auth) throw new ConflictException('This signing authorization expired or was revoked.');
+      }
       const marks = await this.signatures(tx,contract.id);
       if (marks.some(m=>m.side===side)) return { signed:true, fullySigned:marks.length===2 };
       if (side === 'PLATFORM' && !marks.some(m=>m.side==='LENDER')) throw new ConflictException('The lender must sign first.');
       await tx.execute(sql`INSERT INTO lender_agency_signatures(contract_id,side,user_id,mark,authentication_at,consent_version,image_encrypted)
         VALUES(${contract.id},${side},${actor.id},${name},${authenticatedAt},'agency-image-consent-v1',${image})`);
+      if(authorizationId) await tx.execute(sql`UPDATE agreement_sign_authorizations SET consumed_at=now() WHERE id=${authorizationId}`);
       if (input.saveProfile) await tx.execute(sql`INSERT INTO user_signatures(user_id,image_encrypted) VALUES(${actor.id},${image})
         ON CONFLICT(user_id) DO UPDATE SET image_encrypted=excluded.image_encrypted,updated_at=now()`);
       await this.audit.log(actor,'lender.agency_contract_signed','lender',org.id,
@@ -214,6 +229,118 @@ export class LenderAgencyContracts {
     });
   }
 
+  async authorize(actor:AuthUser,lenderId:string|undefined,input:z.infer<typeof consent>) {
+    if(!enabled()) throw new ForbiddenException('Electronic signing is not enabled.');
+    const authenticatedAt=freshSession(actor);
+    const signature=validateSignature(input.signature);
+    try {const pdf=await PDFDocument.create();await pdf.embedPng(Buffer.from(signature.split(',')[1],'base64'));}
+    catch {throw new BadRequestException('The signature image could not be read.');}
+    return this.db.transaction(async tx=>{
+      const org=await this.organisation(tx,actor,lenderId,true);
+      if(!org?.agencyOnboarding) throw new NotFoundException();
+      const c=await this.current(tx,org.id);
+      if(!c || c.id!==input.contractId || c.digest!==input.digest ||
+        integrity(c.snapshot,c.id,c.lender_user_id,c.platform_user_id)!==c.digest)
+        throw new ConflictException('The agreement changed. Review it again.');
+      const side:Side=lenderId?'PLATFORM':'LENDER';
+      if((side==='LENDER'?c.lender_user_id:c.platform_user_id)!==actor.id) throw new ForbiddenException();
+      const marks=await this.signatures(tx,c.id);
+      if(marks.some(m=>m.side===side)) throw new ConflictException('You already signed this agreement.');
+      const user=await tx.query.users.findFirst({where:and(eq(users.id,actor.id),eq(users.status,'ACTIVE'))});
+      if(!user || representative(user)!==(side==='LENDER'?c.snapshot.lenderRepresentative:c.snapshot.platformRepresentative))
+        throw new ForbiddenException('The named representative must authorise this signature.');
+      await tx.execute(sql`UPDATE agreement_sign_authorizations SET revoked_at=now() WHERE contract_id=${c.id} AND user_id=${actor.id} AND revoked_at IS NULL AND consumed_at IS NULL`);
+      const image=encryptIdentity(signature);
+      await tx.execute(sql`INSERT INTO agreement_sign_authorizations(contract_id,user_id,side,digest,image_encrypted,authenticated_at,expires_at)
+        VALUES(${c.id},${actor.id},${side},${c.digest},${image},${authenticatedAt},now()+interval '24 hours')`);
+      if(input.saveProfile) await tx.execute(sql`INSERT INTO user_signatures(user_id,image_encrypted) VALUES(${actor.id},${image}) ON CONFLICT(user_id) DO UPDATE SET image_encrypted=excluded.image_encrypted,updated_at=now()`);
+      await this.audit.log(actor,'legal.signature_pre_authorized','lender_agency_contract',c.id,{side,digest:c.digest,expiresInHours:24},tx);
+      return {authorized:true};
+    });
+  }
+
+  async activity(actor:AuthUser,contractId:string) {
+    realSession(actor);
+    if(!actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN'))throw new ForbiddenException();
+    const exists=await this.db.execute(sql`SELECT id FROM lender_agency_contracts WHERE id=${contractId}`);
+    if(!exists.rows.length)throw new NotFoundException();
+    return (await this.db.execute(sql`
+      SELECT 'SIGNED' AS action,s.side AS detail,s.signed_at AS occurred_at FROM lender_agency_signatures s WHERE s.contract_id=${contractId}
+      UNION ALL SELECT 'DOWNLOADED',d.format,d.downloaded_at FROM lender_agency_downloads d WHERE d.contract_id=${contractId}
+      UNION ALL SELECT e.action,COALESCE(e.reason,e.status),e.created_at FROM agreement_register_actions e WHERE e.agency_contract_id=${contractId}
+      ORDER BY occurred_at DESC`)).rows;
+  }
+
+  async requestSignature(actor:AuthUser,contractId:string) {
+    if (!platformRole(actor)) throw new ForbiddenException();
+    freshSession(actor);
+    if (!enabled()) throw new ForbiddenException('Electronic signing is not enabled.');
+    if (!process.env.RESEND_API_KEY || !process.env.NOTIFICATION_FROM_EMAIL)
+      throw new ServiceUnavailableException('Signing emails are not configured.');
+    const request = await this.db.transaction(async tx => {
+      const c=(await tx.execute<Contract & {superseded_at:Date|null}>(sql`SELECT * FROM lender_agency_contracts WHERE id=${contractId} FOR UPDATE`)).rows[0];
+      if(!c || c.superseded_at) throw new ConflictException('This agreement is no longer active.');
+      const marks=await this.signatures(tx,c.id);
+      if(marks.length===2) throw new ConflictException('Both representatives have already signed.');
+      const side:Side=marks.some(m=>m.side==='LENDER')?'PLATFORM':'LENDER';
+      const userId=side==='LENDER'?c.lender_user_id:c.platform_user_id;
+      const user=await tx.query.users.findFirst({where:and(eq(users.id,userId),eq(users.status,'ACTIVE'))});
+      if(!user) throw new ConflictException('The named signatory is not active. Reissue the agreement with an authorised representative.');
+      const recent=await tx.execute(sql`SELECT id FROM agreement_register_actions WHERE agency_contract_id=${c.id} AND signatory_id=${userId} AND action='REQUEST_SIGNATURE' AND status IN ('QUEUED','SENT') AND created_at > now()-interval '15 minutes' LIMIT 1`);
+      if(recent.rows.length) throw new ConflictException('A request was already sent recently. Please wait 15 minutes before sending another.');
+      const event=(await tx.execute<{id:string}>(sql`INSERT INTO agreement_register_actions(agency_contract_id,actor_id,action,signatory_id,status) VALUES(${c.id},${actor.id},'REQUEST_SIGNATURE',${userId},'QUEUED') RETURNING id`)).rows[0]!;
+      await this.notify(tx,userId,'agency-sign-request:'+event.id,'Agreement signature requested','Open the agreement to review and sign.',side==='PLATFORM',c.lender_id);
+      return {eventId:event.id,email:user.email,side,lenderId:c.lender_id};
+    });
+    const authorization=(await this.db.execute<{id:string;user_id:string;digest:string;image_encrypted:string;authenticated_at:Date;email:string|null}>(sql`SELECT a.*,u.email FROM agreement_sign_authorizations a
+      JOIN users u ON u.id=a.user_id JOIN lender_agency_contracts c ON c.id=a.contract_id
+      WHERE a.contract_id=${contractId} AND a.side=${request.side} AND a.revoked_at IS NULL AND a.consumed_at IS NULL AND a.expires_at>now() LIMIT 1`)).rows[0];
+    if(authorization) {
+      const signer:AuthUser={id:authorization.user_id,email:authorization.email,roles:request.side==='PLATFORM'?['SUPER_ADMIN']:['LENDER'],
+        authenticatedAt:Math.floor(new Date(authorization.authenticated_at).getTime()/1000)};
+      try {
+        await this.sign(signer,request.side==='PLATFORM'?request.lenderId:undefined,{contractId,digest:authorization.digest,accept:true,
+          signature:decryptIdentity(authorization.image_encrypted),saveProfile:false},authorization.id);
+        await this.db.execute(sql`UPDATE agreement_register_actions SET status='RECORDED' WHERE id=${request.eventId}`);
+        await this.audit.log(actor,'legal.pre_authorized_signature_applied','lender_agency_contract',contractId,{side:request.side,authorizationId:authorization.id});
+        return {sent:false,signed:true};
+      } catch {
+        await this.db.execute(sql`UPDATE agreement_register_actions SET status='FAILED' WHERE id=${request.eventId}`);
+        throw new ConflictException('The pre-authorized signature could not be applied. Ask the signatory to review the agreement.');
+      }
+    }
+    if(!request.email){
+      await this.db.execute(sql`UPDATE agreement_register_actions SET status='FAILED' WHERE id=${request.eventId}`);
+      throw new ConflictException('The signatory needs a verified email address before a request can be sent.');
+    }
+    const origin=request.side==='PLATFORM' ? process.env.ADMIN_APP_URL||'https://admin.xtra-cash.com' : process.env.CUSTOMER_APP_URL||'https://xtra-cash.com';
+    const link=new URL(request.side==='PLATFORM'?'/lenders/'+request.lenderId:'/lender/accreditation',origin);
+    link.hash='agency-agreement';
+    let messageId:string|undefined;
+    try {
+      if(link.protocol!=='https:') throw new Error('HTTPS required');
+      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'agreement-sign/'+request.eventId},body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[request.email],reply_to:process.env.NOTIFICATION_REPLY_TO_EMAIL||undefined,subject:'XTRA-CASH agreement ready to sign',text:'Please sign in to XTRA-CASH to review and sign your agreement: '+link.toString()}),signal:AbortSignal.timeout(12000)});
+      if(response.ok) messageId=(await response.json() as {id?:string}).id;
+    } catch { /* Record delivery failure without exposing provider details. */ }
+    await this.db.execute(sql`UPDATE agreement_register_actions SET status=${messageId?'SENT':'FAILED'},provider_message_id=${messageId||null} WHERE id=${request.eventId}`);
+    await this.audit.log(actor,'legal.signature_requested','lender_agency_contract',contractId,{eventId:request.eventId,side:request.side,emailAccepted:!!messageId});
+    if(!messageId) throw new ServiceUnavailableException('The in-app request was recorded, but email could not be sent. Check email delivery and retry.');
+    return {sent:true};
+  }
+
+  async withdraw(actor:AuthUser,contractId:string,reason:string) {
+    if(!platformRole(actor)) throw new ForbiddenException();
+    freshSession(actor);
+    return this.db.transaction(async tx=>{
+      const c=(await tx.execute<Contract & {superseded_at:Date|null}>(sql`SELECT * FROM lender_agency_contracts WHERE id=${contractId} FOR UPDATE`)).rows[0];
+      if(!c || c.superseded_at) throw new ConflictException('This agreement is already withdrawn or superseded.');
+      await tx.execute(sql`UPDATE lender_agency_contracts SET superseded_at=now() WHERE id=${contractId}`);
+      await tx.execute(sql`INSERT INTO agreement_register_actions(agency_contract_id,actor_id,action,status,reason) VALUES(${contractId},${actor.id},'WITHDRAW','RECORDED',${reason})`);
+      await this.audit.log(actor,'legal.agreement_withdrawn','lender_agency_contract',contractId,{reason,digest:c.digest},tx);
+      return {withdrawn:true};
+    });
+  }
+
   async download(actor: AuthUser, lenderId: string | undefined, contractId: string, format: string) {
     if (format !== 'pdf' && format !== 'docx') throw new NotFoundException();
     const org = await this.organisation(this.db,actor,lenderId);
@@ -223,7 +350,8 @@ export class LenderAgencyContracts {
     if (!c || (lenderId === undefined && c.lender_user_id !== actor.id)) throw new NotFoundException();
     if (integrity(c.snapshot,c.id,c.lender_user_id,c.platform_user_id) !== c.digest) throw new ConflictException('Agreement check failed.');
     const marks = await this.signatures(this.db,c.id);
-    const status = c.superseded_at ? 'SUPERSEDED (not operative)' : marks.length === 2 ? 'EXECUTED (payments not activated)' : marks.length ? 'PARTIALLY SIGNED' : 'ISSUED FOR SIGNATURE';
+    const withdrawn=c.superseded_at ? (await this.db.execute(sql`SELECT id FROM agreement_register_actions WHERE agency_contract_id=${c.id} AND action='WITHDRAW' LIMIT 1`)).rows.length>0 : false;
+    const status = withdrawn ? 'WITHDRAWN from platform use' : c.superseded_at ? 'SUPERSEDED (not operative)' : marks.length === 2 ? 'EXECUTED (payments not activated)' : marks.length ? 'PARTIALLY SIGNED' : 'ISSUED FOR SIGNATURE';
     const s = c.snapshot;
     const lines = [
       'Limited credit agency and software services agreement', status,
@@ -265,6 +393,8 @@ function sendDocument(res: Response, bytes: Uint8Array, format: string) {
 export class LenderAgencyContractController {
   constructor(private agency:LenderAgencyContracts) {}
   @Get() @Header('Cache-Control','private, no-store') read(@CurrentUser() actor:AuthUser) { return this.agency.read(actor); }
+  @Post('preauthorize') @Throttle({default:{limit:5,ttl:60000}})
+  authorize(@CurrentUser() actor:AuthUser,@Body() input:unknown){return this.agency.authorize(actor,undefined,parse(consent,input));}
   @Post('sign') @Throttle({default:{limit:5,ttl:60000}})
   sign(@CurrentUser() actor:AuthUser,@Body() input:unknown) { return this.agency.sign(actor,undefined,parse(consent,input)); }
   @Get(':contractId/export/:format')
@@ -280,6 +410,8 @@ export class OfficeAgencyContractController {
   @Get() @Header('Cache-Control','private, no-store') read(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string) { return this.agency.read(actor,id(lenderId)); }
   @Post('issue') @Throttle({default:{limit:5,ttl:60000}})
   issue(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown) { return this.agency.issue(actor,id(lenderId),parse(issueInput,input)); }
+  @Post('preauthorize') @Throttle({default:{limit:5,ttl:60000}})
+  authorize(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown){return this.agency.authorize(actor,id(lenderId),parse(consent,input));}
   @Post('sign') @Throttle({default:{limit:5,ttl:60000}})
   sign(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown) { return this.agency.sign(actor,id(lenderId),parse(consent,input)); }
   @Get(':contractId/export/:format')
@@ -293,4 +425,12 @@ export class OfficeAgencyContractController {
 export class OfficeAgencyContractListController {
   constructor(private agency:LenderAgencyContracts) {}
   @Get() list(@CurrentUser() actor:AuthUser) { return this.agency.listAll(actor); }
+  @Get(':id/activity') activity(@CurrentUser() actor:AuthUser,@Param('id') contractId:string){return this.agency.activity(actor,id(contractId));}
+  @Post(':id/request-signature') @Throttle({default:{limit:5,ttl:60000}})
+  request(@CurrentUser() actor:AuthUser,@Param('id') contractId:string) { return this.agency.requestSignature(actor,id(contractId)); }
+  @Post(':id/withdraw')
+  withdraw(@CurrentUser() actor:AuthUser,@Param('id') contractId:string,@Body() body:unknown) {
+    const input=parse(z.object({reason:z.string().trim().min(10).max(1000),confirmed:z.literal(true)}).strict(),body);
+    return this.agency.withdraw(actor,id(contractId),input.reason);
+  }
 }

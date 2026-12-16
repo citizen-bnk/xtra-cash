@@ -41,6 +41,9 @@ import { SettingsService } from "../common/settings.service";
 import { CreditService } from '../consumer/credit.service';
 import { LoansService } from '../consumer/loans.service';
 import { offerCapacity } from '../consumer/credit-engine';
+import { PDFDocument } from 'pdf-lib';
+import { makeAgencyPdf, validateContractText } from '../lender/agency-exports';
+import { validateSignature } from '../auth/signature-image';
 import { saveAgreementSignature } from './account-wallet';
 import { createApplicationOffer } from './application-offer';
 import { AuthUser } from "../common/auth";
@@ -197,6 +200,8 @@ export class SettlementService {
       .select()
       .from(agreements)
       .where(eq(agreements.applicationId, id));
+    const signing=agreement ? (await this.db.execute<{signature_protocol:number; signed_at:Date|null}>(sql`SELECT a.signature_protocol,s.signed_at
+      FROM personal_agreements a LEFT JOIN personal_lender_signatures s ON s.agreement_id=a.id AND s.digest=a.digest WHERE a.id=${agreement.id}`)).rows[0] : undefined;
     const timeline = await this.db
       .select()
       .from(applicationEvents)
@@ -234,7 +239,7 @@ export class SettlementService {
       humanReviewPending:!!humanReview,
       application: app,
       documents: linkedDocuments.map(({ document }) => ({ id: document.id, type: document.type, originalName: document.originalName, status: document.status, processingNote: document.processingNote, createdAt: document.createdAt, reviews: docReviews.filter(review => review.documentId === document.id).map(review => ({ status: review.status, comment: review.comment, createdAt: review.createdAt })) })),
-      agreement: visible,
+      agreement: visible ? {...visible,lenderSignatureRequired:signing?.signature_protocol===2,lenderSignedAt:signing?.signed_at??null} : null,
       timeline,
       funding: funding.map(safeMovement),
       configuration: this.configuration(),
@@ -452,6 +457,97 @@ export class SettlementService {
     };
     return conn ? perform(conn) : this.db.transaction(perform);
   }
+  async requestLoanSignature(a:AuthUser,id:string) {
+    const now=Math.floor(Date.now()/1000);
+    if(a.supportSessionId||!a.roles.includes('SUPER_ADMIN')||!a.sessionId||!a.authenticatedAt||now-a.authenticatedAt>300||a.authenticatedAt>now+10)
+      throw new ForbiddenException('Sign in again as super admin to request a signature.');
+    if(!process.env.RESEND_API_KEY||!process.env.NOTIFICATION_FROM_EMAIL)throw new ServiceUnavailableException('Email delivery is not configured.');
+    const request=await this.db.transaction(async tx=>{
+      const [ag]=await tx.select().from(agreements).where(eq(agreements.applicationId,id)).for('update');
+      if(!ag||ag.status!=='OFFERED'||ag.expiresAt.getTime()<=Date.now())throw new ConflictException('This offer is no longer open.');
+      const protocol=(await tx.execute<{signature_protocol:number; signed:boolean}>(sql`SELECT g.signature_protocol,
+        EXISTS(SELECT 1 FROM personal_lender_signatures s WHERE s.agreement_id=g.id AND s.digest=g.digest) AS signed
+        FROM personal_agreements g WHERE g.id=${ag.id}`)).rows[0];
+      const lenderPending=protocol?.signature_protocol===2&&!protocol.signed;
+      const [org]=await tx.select().from(lenderOrgs).where(eq(lenderOrgs.id,ag.lenderId));
+      const userId=lenderPending?org?.ownerUserId:ag.userId;
+      if(!userId)throw new ConflictException('The signatory is unavailable.');
+      const [user]=await tx.select().from(users).where(eq(users.id,userId));
+      if(!user?.email||user.status!=='ACTIVE')throw new ConflictException('The signatory needs an active email account.');
+      const recent=await tx.execute(sql`SELECT id FROM agreement_register_actions WHERE personal_agreement_id=${ag.id}
+        AND signatory_id=${userId} AND status IN ('QUEUED','SENT') AND created_at>now()-interval '15 minutes'`);
+      if(recent.rows.length)throw new ConflictException('A request was sent recently. Wait 15 minutes before resending.');
+      const event=(await tx.execute<{id:string}>(sql`INSERT INTO agreement_register_actions(personal_agreement_id,actor_id,action,signatory_id,status)
+        VALUES(${ag.id},${a.id},'REQUEST_SIGNATURE',${userId},'QUEUED') RETURNING id`)).rows[0]!;
+      const path=lenderPending?'/lender/applications/'+id:'/app/applications/'+id;
+      await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+        VALUES(${userId},${'loan-sign-request:'+event.id},'Loan signature requested','Review the agreement before signing.',
+        ${path},'Review agreement',${lenderPending?'Lender':'Customer'}) ON CONFLICT DO NOTHING`);
+      return {eventId:event.id,email:user.email,path};
+    });
+    let messageId:string|undefined;
+    try {
+      const url=new URL(request.path,process.env.CUSTOMER_APP_URL||'https://xtra-cash.com');
+      if(url.protocol!=='https:')throw new Error();
+      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'loan-sign/'+request.eventId},
+        body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[request.email],subject:'XTRA-CASH loan agreement ready to sign',text:'Sign in to review your agreement: '+url.toString()}),signal:AbortSignal.timeout(12000)});
+      if(response.ok)messageId=(await response.json() as {id?:string}).id;
+    } catch { /* Record failure without exposing provider details. */ }
+    await this.db.execute(sql`UPDATE agreement_register_actions SET status=${messageId?'SENT':'FAILED'},provider_message_id=${messageId||null} WHERE id=${request.eventId}`);
+    await this.audit.log(a,'legal.loan_signature_requested','personal_loan_application',id,{eventId:request.eventId,emailAccepted:!!messageId});
+    if(!messageId)throw new ServiceUnavailableException('The in-app request was recorded, but the email could not be sent.');
+    return {sent:true};
+  }
+
+  async agreementPdf(a:AuthUser,id:string) {
+    if(a.supportSessionId)throw new ForbiddenException();
+    await this.app(a,id);
+    const [ag]=await this.db.select().from(agreements).where(eq(agreements.applicationId,id));
+    if(!ag)throw new NotFoundException('Agreement not found.');
+    const signatures=(await this.db.execute<{label:string;image_encrypted:string}>(sql`
+      SELECT 'Borrower' AS label,image_encrypted FROM agreement_signatures WHERE agreement_id=${ag.id} AND digest=${ag.digest}
+      UNION ALL SELECT 'Lender',image_encrypted FROM personal_lender_signatures WHERE agreement_id=${ag.id} AND digest=${ag.digest}`)).rows;
+    const lines=[...ag.content.split('\n'),'','Agreement fingerprint: '+ag.digest,'Status: '+ag.status];
+    await validateContractText(lines);
+    const images=signatures.map(s=>({label:s.label,png:Buffer.from(decryptIdentity(s.image_encrypted).split(',')[1],'base64')}));
+    const bytes=await makeAgencyPdf(lines,undefined,images);
+    await this.audit.log(a,'personal_loan.agreement_downloaded','personal_agreement',ag.id,{digest:ag.digest});
+    return bytes;
+  }
+
+  async signForLender(a:AuthUser,id:string,input:{digest:string;signature:string;accepted:true;saveProfile:boolean}) {
+    const now=Math.floor(Date.now()/1000);
+    if(a.supportSessionId || !a.roles.includes('LENDER') || !a.sessionId || !a.authenticatedAt || now-a.authenticatedAt>300 || a.authenticatedAt>now+10)
+      throw new ForbiddenException('The authorised lender must sign in again before signing.');
+    const image=validateSignature(input.signature);
+    try {const pdf=await PDFDocument.create();await pdf.embedPng(Buffer.from(image.split(',')[1],'base64'));}
+    catch {throw new BadRequestException('The signature image could not be read.');}
+    return this.db.transaction(async tx=>{
+      const [org]=await tx.select().from(lenderOrgs).where(eq(lenderOrgs.ownerUserId,a.id));
+      const app=await this.app(a,id,tx,true);
+      const [ag]=await tx.select().from(agreements).where(eq(agreements.applicationId,id)).for('update');
+      if(!org || org.accreditationStatus!=='ACCREDITED' || org.id!==ag?.lenderId)
+        throw new ForbiddenException('Only the selected accredited lender can sign.');
+      if(!ag || ag.digest!==input.digest || ag.status!=='OFFERED' || app.status!=='OFFERED' || ag.expiresAt.getTime()<=Date.now())
+        throw new ConflictException('This offer changed or expired. Review the current agreement.');
+      const protocol=(await tx.execute<{signature_protocol:number}>(sql`SELECT signature_protocol FROM personal_agreements WHERE id=${ag.id}`)).rows[0];
+      if(protocol?.signature_protocol!==2)throw new ConflictException('This offer uses the earlier signing process.');
+      const existing=await tx.execute(sql`SELECT agreement_id FROM personal_lender_signatures WHERE agreement_id=${ag.id}`);
+      if(existing.rows.length)return {signed:true};
+      const encrypted=encryptIdentity(image);
+      await tx.execute(sql`INSERT INTO personal_lender_signatures(agreement_id,user_id,digest,image_encrypted,authenticated_at)
+        VALUES(${ag.id},${a.id},${ag.digest},${encrypted},${new Date(a.authenticatedAt!*1000)})`);
+      if(input.saveProfile)await tx.execute(sql`INSERT INTO user_signatures(user_id,image_encrypted) VALUES(${a.id},${encrypted})
+        ON CONFLICT(user_id) DO UPDATE SET image_encrypted=excluded.image_encrypted,updated_at=now()`);
+      await this.audit.log(a,'personal_loan.lender_signed','personal_agreement',ag.id,{digest:ag.digest},tx);
+      await this.event(tx,id,a.id,'LENDER_SIGNED','The lender signed your agreement. You may now review and sign.');
+      await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+        VALUES(${app.userId},${'loan-lender-signed:'+ag.id},'Loan agreement ready to sign','Your lender signed the agreement.',
+        ${'/app/loans/'+id},'Review agreement','Customer') ON CONFLICT DO NOTHING`);
+      return {signed:true};
+    });
+  }
+
   async accept(a: AuthUser, id: string, input: z.infer<typeof acceptInput>) {
     if (!this.configuration().agreementsEnabled)
       throw new ServiceUnavailableException(
@@ -479,8 +575,13 @@ export class SettlementService {
         ag.expiresAt.getTime() <= Date.now()
       )
         throw new ConflictException("Offer expired or no longer available.");
+      const lenderSignature=(await tx.execute<{signature_protocol:number;signed:boolean}>(sql`SELECT a.signature_protocol,
+        EXISTS(SELECT 1 FROM personal_lender_signatures s WHERE s.agreement_id=a.id AND s.digest=a.digest) AS signed
+        FROM personal_agreements a WHERE a.id=${ag.id}`)).rows[0];
+      if(lenderSignature?.signature_protocol===2&&!lenderSignature.signed)
+        throw new ConflictException('The lender must sign this agreement before you can accept it.');
       await this.eligibleUser(a.id, tx);
-      await saveAgreementSignature(tx,ag.id,a.id,ag.digest,input.signature);
+      await saveAgreementSignature(tx,ag.id,a.id,ag.digest,input.signature,input.saveProfile);
       await tx
         .update(agreements)
         .set({ status: "ACCEPTED", acceptedBy: a.id, acceptedAt: new Date() })

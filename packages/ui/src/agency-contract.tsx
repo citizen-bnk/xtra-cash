@@ -69,19 +69,23 @@ function Sign({url,id,digest,name,onChange}:{url:string;id:string;digest:string;
   const [accept,setAccept]=useState(false);
   const [signature,setSignature]=useState('');
   const [saveProfile,setSaveProfile]=useState(false);
+  const [mode,setMode]=useState<'now'|'request'>('now');
+  const [authorized,setAuthorized]=useState(false);
   const action=useAction(async()=>{
-    await client.request('POST',url+'/sign',{contractId:id,digest,accept,signature,saveProfile});
-    setAccept(false);await onChange();
+    await client.request('POST',url+(mode==='request'?'/preauthorize':'/sign'),{contractId:id,digest,accept,signature,saveProfile});
+    setAccept(false);setAuthorized(mode==='request');await onChange();
   });
   return <form className="space-y-3 rounded-xl border p-4" onSubmit={e=>{e.preventDefault();if(accept) action.run();}}>
     <p className="text-sm">Signing as <strong>{name}</strong>. The signature record is attached to this exact agreement version and your authenticated account.</p>
+    {authorized&&<Alert tone="green">Signing authorised for this agreement for 24 hours. You can revoke it in your signature settings.</Alert>}
     <SignatureInput onChange={setSignature}/>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mode==='request'} onChange={e=>setMode(e.target.checked?'request':'now')}/>Apply this signature when requested (within 24 hours)</label>
     <label className="flex gap-2 text-sm"><input type="checkbox" checked={saveProfile} onChange={e=>setSaveProfile(e.target.checked)}/> Save this signature to my profile</label>
     <label className="flex gap-2 text-sm"><input type="checkbox" checked={accept} onChange={e=>setAccept(e.target.checked)} required/>
-      I am authorised to sign for my company, have reviewed this exact agreement, and agree to sign it electronically.</label>
+      I am authorised to sign for my company, have reviewed this exact agreement, and consent to applying this signature to this version.</label>
     <p className="text-xs text-muted">Sign in again if more than five minutes have passed since you last authenticated.</p>
     {action.error && <Alert tone="red">{action.error}</Alert>}
-    <Button type="submit" loading={action.loading} disabled={!accept || !signature}>Agree & sign</Button>
+    <Button type="submit" loading={action.loading} disabled={!accept || !signature}>{mode==='request'?'Authorise signing':'Agree & sign'}</Button>
   </form>;
 }
 

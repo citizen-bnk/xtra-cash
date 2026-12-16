@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { CandidateOffers, useApi, useAuth } from '@xtra/ui';
+import { useEffect, useState } from 'react';
+import { CandidateOffers, SignatureInput, useApi, useAuth } from '@xtra/ui';
 import { formatZAR } from '@xtra/shared';
 import { SimpleLoanRequest } from '@/components/SimpleLoanRequest';
 
@@ -23,8 +23,6 @@ export default function PersonalLoanCheckout({ tableToken, shortfall, onClose }:
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const point = useRef<{x:number;y:number}|null>(null);
   const offer = data.data?.offers.find(item => item.id === selected);
   const applications = useApi(c => applicationId ? c.consumer.personalApplications() : Promise.resolve(undefined), [applicationId]);
   const application = applications.data?.find(item => item.id === applicationId);
@@ -91,27 +89,7 @@ export default function PersonalLoanCheckout({ tableToken, shortfall, onClose }:
           window.location.assign(result.url);
         })}>Link repayment card</button>
         <label className="sq-checkbox"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} /><span>I have read and accept this quotation and loan agreement.</span></label>
-        <div className="rounded-xl border border-purple-200 bg-white p-2">
-          <canvas key={offer.id} ref={canvas} width={640} height={220} aria-label="Sign your loan agreement" className="w-full touch-none"
-            onPointerDown={event => {
-              event.currentTarget.setPointerCapture(event.pointerId);
-              const rect=event.currentTarget.getBoundingClientRect();
-              point.current={x:(event.clientX-rect.left)*640/rect.width,y:(event.clientY-rect.top)*220/rect.height};
-            }}
-            onPointerMove={event => {
-              if (!point.current) return;
-              const rect=event.currentTarget.getBoundingClientRect();
-              const next={x:(event.clientX-rect.left)*640/rect.width,y:(event.clientY-rect.top)*220/rect.height};
-              const context=event.currentTarget.getContext('2d');
-              if (!context) return;
-              context.lineWidth=3; context.lineCap='round'; context.strokeStyle='#32134b';
-              context.beginPath(); context.moveTo(point.current.x,point.current.y); context.lineTo(next.x,next.y); context.stroke();
-              point.current=next;
-              setSignature(event.currentTarget.toDataURL('image/png'));
-            }}
-            onPointerUp={() => {point.current=null;}} onPointerCancel={() => {point.current=null;}} onLostPointerCapture={() => {point.current=null;}} />
-          <button type="button" className="sq-text-button" onClick={() => {canvas.current?.getContext('2d')?.clearRect(0,0,640,220);setSignature('');}}>Clear signature</button>
-        </div>
+        <SignatureInput key={offer.digest} onChange={setSignature}/>
         <label className="sq-id-label">Confirm account password<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
         <button className="sq-primary" type="button" disabled={busy || !signature || !password || !acknowledged || !data.data?.configuration.enabled || !data.data.configuration.agreementsEnabled} onClick={() => void run(async () => {
           await client.request('POST', `/personal-checkout/${offer.id}/complete`, {digest:offer.digest,acknowledged:true,signature,password});

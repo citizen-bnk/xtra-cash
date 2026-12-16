@@ -1,3 +1,4 @@
+import type { Response } from "express";
 import { RequiresLiveFeature } from '../common/launch-controls';
 import {
   Body,
@@ -8,6 +9,8 @@ import {
   Param,
   Post,
   Req,
+  Res,
+  Header,
   UnauthorizedException,
 } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
@@ -18,6 +21,7 @@ import { SettlementService } from "./settlement.service";
 import { MoneyConnector, providerEvent } from "./money-connector";
 import {
   approveInput,
+  lenderSignInput,
   acceptInput,
   beneficiaryInput,
   withdrawInput,
@@ -36,6 +40,13 @@ export class SettlementController {
   ) {
     return this.service.detail(a, id);
   }
+  @Roles("SUPER_ADMIN") @Post("applications/:id/request-signature") @Throttle({default:{limit:5,ttl:60000}})
+  requestSignature(@CurrentUser() a:AuthUser,@Param('id') id:string){return this.service.requestLoanSignature(a,id);}
+  @Get("applications/:id/agreement-pdf") @Header("Cache-Control","private, no-store")
+  async agreementPdf(@CurrentUser() a:AuthUser,@Param("id") id:string,@Res() res:Response){
+    const bytes=await this.service.agreementPdf(a,id);
+    res.type('application/pdf').setHeader('Content-Disposition','attachment; filename="xtra-cash-loan-agreement.pdf"').send(Buffer.from(bytes));
+  }
   @Roles("ADMIN", "SUPER_ADMIN", "LENDER")
   @Post("applications/:id/approve")
   approve(
@@ -44,6 +55,10 @@ export class SettlementController {
     @Body() body: unknown,
   ) {
     return this.service.approve(a, id, parse(approveInput, body));
+  }
+  @Roles("LENDER") @Post("applications/:id/lender-sign") @Throttle({default:{limit:5,ttl:60000}})
+  lenderSign(@CurrentUser() a:AuthUser,@Param('id') id:string,@Body() body:unknown){
+    return this.service.signForLender(a,id,parse(lenderSignInput,body));
   }
   @Roles("ADMIN", "SUPER_ADMIN", "LENDER")
   @Post("applications/:id/information")

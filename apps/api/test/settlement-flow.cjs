@@ -283,6 +283,13 @@ async function main() {
       .set(bearer(c.accessToken))
       .send({ digest: approved.digest, acknowledged: true, signature: signature, password: "wrong" })
       .expect(401);
+    await http().post(route + "/accept").set(bearer(c.accessToken))
+      .send({digest:approved.digest,acknowledged:true,signature,password}).expect(409);
+    const lenderSignature='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAABACAAAAADQNvZiAAAA7ElEQVR4nO3ZkQLCAABF0cfjOI7jOI7HcRzHcRzHcTwej8d9Qp9xoMdHrt9k2Gx3+8PxNJ4v19v98Xy9P9O8rN8/gegADdEBGqIDNEQHaIgO0BAdoCE6QEN0gIboAA3RARqiAzREB2iIDtAQHaAhOkBDdIAGHqAhOkBDdICG6AAN0QEaogM0RAdw4AEYogM0dIzoAA0dIzpAQ8eIDtDQMaIDNHSM6AANHSM6QEPHiA7Q0DGiAzTwAA0dIzpAQ8eIDtDQMaIDOPAADB0jOkBDx4gO0NAxogM0dIzoAA0dIzpAQ8eIDtDQMaIDNPwA0H3+YhQmS8UAAAAASUVORK5CYII=';
+    await http().post(route + "/lender-sign").set(bearer(outsider.accessToken))
+      .send({digest:approved.digest,accepted:true,signature:lenderSignature}).expect(404);
+    await http().post(route + "/lender-sign").set(bearer(l.accessToken))
+      .send({digest:approved.digest,accepted:true,signature:lenderSignature}).expect(201);
     await http()
       .post(route + "/accept")
       .set(bearer(c.accessToken))
@@ -525,6 +532,7 @@ async function main() {
     const secondApplication = (await http().post('/personal-loans/applications').set(bearer(c.accessToken)).send({...input,amountCents:50000,idempotencyKey:'settlement-funding-failure'}).expect(201)).body;
     const failureRoute='/personal-loans/applications/'+secondApplication.id;
     const secondOffer=(await http().post(failureRoute+'/approve').set(bearer(staff)).send(approval).expect(201)).body;
+    await http().post(failureRoute+'/lender-sign').set(bearer(l.accessToken)).send({digest:secondOffer.digest,accepted:true,signature:lenderSignature}).expect(201);
     await http().post(failureRoute+'/accept').set(bearer(c.accessToken)).send({digest:secondOffer.digest,acknowledged:true,signature:signature,password}).expect(201);
     const secondFunding=(await http().post(failureRoute+'/fund').set(bearer(staff2)).send({}).expect(201)).body;
     const fundingFailure=event(secondFunding,'FAILED');await hook(fundingFailure);await hook(fundingFailure);

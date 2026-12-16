@@ -74,7 +74,7 @@ export class ProviderOnboardingService {
         (l.contact_email IS NOT NULL AND p.contact_email IS NOT NULL AND
           (SELECT count(DISTINCT a.agreement_type) FROM (
             SELECT a.agreement_type FROM lender_agreements a WHERE a.lender_id=l.id AND a.status='EXECUTED'
-            UNION SELECT a.agreement_type FROM platform_agreement_acceptances a WHERE a.lender_id=l.id
+            UNION SELECT a.agreement_type FROM platform_agreement_acceptances a WHERE a.lender_id=l.id AND NOT EXISTS (SELECT 1 FROM agreement_register_actions e WHERE e.acceptance_id=a.id AND e.action='WITHDRAW')
             UNION SELECT 'XTRACASH_AGENCY_SAAS'::text WHERE EXISTS(SELECT 1 FROM lender_agency_contracts c WHERE c.lender_id=l.id AND c.superseded_at IS NULL AND (SELECT count(*) FROM lender_agency_signatures s WHERE s.contract_id=c.id)=2)
           ) a WHERE a.agreement_type IN ('XTRACASH_AGENCY_SAAS','SERVICE_FEES_SLA','DATA_PROCESSING','COLLECTIONS_ADMIN_AUTHORITY','NDA_NON_CIRCUMVENTION'))=5
          AND EXISTS(SELECT 1 FROM partner_compliance_cases pc WHERE pc.lender_id=l.id AND pc.inbox_enabled=true)
@@ -142,7 +142,7 @@ export class ProviderOnboardingService {
       ? await this.pool.query(`SELECT c.id,a.id AS document_id,a.type AS title,a.file_name FROM lender_provider_cases c JOIN accreditation_documents a ON a.lender_id=c.lender_id WHERE c.id=$1 AND a.id=$2`,[caseId,input.documentId])
       : input.sourceKind==='AGREEMENT'
         ? await this.pool.query(`SELECT c.id,a.id AS document_id,a.agreement_type AS title,COALESCE(a.original_name,a.title) AS file_name FROM lender_provider_cases c JOIN lender_agreements a ON a.lender_id=c.lender_id WHERE c.id=$1 AND a.id=$2`,[caseId,input.documentId])
-        : await this.pool.query(`SELECT c.id,a.id AS document_id,a.agreement_type AS title,a.title AS file_name FROM lender_provider_cases c JOIN platform_agreement_acceptances a ON a.lender_id=c.lender_id WHERE c.id=$1 AND a.id=$2`,[caseId,input.documentId]);
+        : await this.pool.query(`SELECT c.id,a.id AS document_id,a.agreement_type AS title,a.title AS file_name FROM lender_provider_cases c JOIN platform_agreement_acceptances a ON a.lender_id=c.lender_id WHERE c.id=$1 AND a.id=$2 AND NOT EXISTS (SELECT 1 FROM agreement_register_actions e WHERE e.acceptance_id=a.id AND e.action='WITHDRAW')`,[caseId,input.documentId]);
     if(!check.rowCount) throw new NotFoundException('Choose a file from this microlender’s profile.');
     const id=randomUUID();
     await this.pool.query(`INSERT INTO lender_provider_case_documents(id,case_id,source_kind,${column},required_by_provider,linked_by)
@@ -263,7 +263,7 @@ export class ProviderOnboardingService {
         SELECT l.accreditation_status, sp.status AS platform_status, provider.commercial_status, provider.commercial_evidence_url,
           ARRAY(SELECT DISTINCT a.agreement_type FROM (
             SELECT a.agreement_type FROM lender_agreements a WHERE a.lender_id=l.id AND a.status='EXECUTED'
-            UNION SELECT a.agreement_type FROM platform_agreement_acceptances a WHERE a.lender_id=l.id
+            UNION SELECT a.agreement_type FROM platform_agreement_acceptances a WHERE a.lender_id=l.id AND NOT EXISTS (SELECT 1 FROM agreement_register_actions e WHERE e.acceptance_id=a.id AND e.action='WITHDRAW')
             UNION SELECT 'XTRACASH_AGENCY_SAAS'::text WHERE EXISTS(SELECT 1 FROM lender_agency_contracts c WHERE c.lender_id=l.id AND c.superseded_at IS NULL AND (SELECT count(*) FROM lender_agency_signatures s WHERE s.contract_id=c.id)=2)
           ) a) AS agreements
         FROM lender_provider_cases c JOIN lender_orgs l ON l.id=c.lender_id
@@ -371,7 +371,7 @@ export class ProviderOnboardingService {
         p.id AS provider_id,p.contact_name,p.contact_email AS provider_email,sp.name AS platform_name,
         ARRAY(SELECT DISTINCT a.agreement_type FROM (
           SELECT a.agreement_type FROM lender_agreements a WHERE a.lender_id=l.id AND a.status='EXECUTED'
-          UNION SELECT a.agreement_type FROM platform_agreement_acceptances a WHERE a.lender_id=l.id
+          UNION SELECT a.agreement_type FROM platform_agreement_acceptances a WHERE a.lender_id=l.id AND NOT EXISTS (SELECT 1 FROM agreement_register_actions e WHERE e.acceptance_id=a.id AND e.action='WITHDRAW')
           UNION SELECT 'XTRACASH_AGENCY_SAAS'::text WHERE EXISTS(SELECT 1 FROM lender_agency_contracts c WHERE c.lender_id=l.id AND c.superseded_at IS NULL AND (SELECT count(*) FROM lender_agency_signatures s WHERE s.contract_id=c.id)=2)
         ) a) AS agreements,
         (SELECT inbox_address FROM partner_compliance_cases pc WHERE pc.lender_id=l.id AND pc.inbox_enabled=true) AS partner_email,

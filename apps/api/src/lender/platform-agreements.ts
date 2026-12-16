@@ -80,7 +80,7 @@ export class PlatformAgreementsService {
       a.id AS acceptance_id,a.digest,a.signature_name,a.accepted_at,a.rendered_terms AS accepted_terms,
       (SELECT count(*)::int FROM platform_agreement_events e WHERE e.acceptance_id=a.id AND e.event_type='DOWNLOAD') AS downloads
       FROM platform_agreement_templates t LEFT JOIN LATERAL
-        (SELECT * FROM platform_agreement_acceptances x WHERE x.template_id=t.id AND x.lender_id=$1 ORDER BY x.accepted_at DESC LIMIT 1) a ON true
+        (SELECT * FROM platform_agreement_acceptances x WHERE x.template_id=t.id AND x.lender_id=$1 AND NOT EXISTS(SELECT 1 FROM agreement_register_actions e WHERE e.acceptance_id=x.id AND e.action='WITHDRAW') ORDER BY x.accepted_at DESC LIMIT 1) a ON true
       WHERE t.status='ACTIVE' AND t.audience='LENDER' ORDER BY t.agreement_type`,[o.id]);
     return templates.rows.map(t=>{
       const fields:Record<string,string>={'{{lender.name}}':o.name,'{{lender.registrationNumber}}':o.registration_number||'Not supplied','{{lender.ncrNumber}}':o.ncr_number||'Not supplied','{{lender.contactEmail}}':o.contact_email||'Not supplied','{{signatory.name}}':signer,'{{platform.name}}':'XTRA-CASH (Pty) Ltd','{{effectiveDate}}':new Date().toLocaleDateString('en-ZA',{dateStyle:'long'})};
@@ -110,7 +110,8 @@ export class PlatformAgreementsService {
     if(/\{\{[^}]+\}\}/.test(rendered))throw new BadRequestException('This agreement contains an unknown profile field. Ask the administrator to correct the template.');
     const digest=createHash('sha256').update(JSON.stringify([t.id,t.version,o.id,actor.id,t.title,t.legal_approval_ref,rendered])).digest('hex');
     if(digest!==reviewedDigest)throw new BadRequestException('The agreement changed. Refresh and review it again.');
-    const existing=await this.pool.query('SELECT id,digest FROM platform_agreement_acceptances WHERE template_id=$1 AND lender_id=$2 AND user_id=$3 ORDER BY accepted_at DESC LIMIT 1',[templateId,o.id,actor.id]);
+    const existing=await this.pool.query(`SELECT a.id,a.digest,EXISTS(SELECT 1 FROM agreement_register_actions e WHERE e.acceptance_id=a.id AND e.action='WITHDRAW') AS withdrawn FROM platform_agreement_acceptances a WHERE template_id=$1 AND lender_id=$2 AND user_id=$3 ORDER BY accepted_at DESC LIMIT 1`,[templateId,o.id,actor.id]);
+    if(existing.rowCount&&existing.rows[0].withdrawn)throw new BadRequestException('This version was withdrawn. Ask the administrator to issue a new version.');
     if(existing.rowCount&&existing.rows[0].digest===digest)return {id:existing.rows[0].id,digest,accepted:true,alreadyAccepted:true};
     const inserted=await this.pool.query(`INSERT INTO platform_agreement_acceptances(template_id,lender_id,user_id,title,agreement_type,version,legal_approval_ref,rendered_terms,party_snapshot,digest,signature_name,authentication_at,image_encrypted)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13) RETURNING id,accepted_at`,[templateId,o.id,actor.id,t.title,t.agreement_type,t.version,t.legal_approval_ref,rendered,JSON.stringify(fields),digest,signer,authenticatedAt,image]);
@@ -121,7 +122,8 @@ export class PlatformAgreementsService {
   }
   private async accepted(actor:AuthUser,id:string,admin=false){
     if(admin)requireRole(actor,'ADMIN');else requireRole(actor,'LENDER');
-    const result=await this.pool.query(`SELECT a.*,l.name AS lender_name,l.registration_number,l.ncr_number,u.first_name,u.last_name
+    const result=await this.pool.query(`SELECT a.*,l.name AS lender_name,l.registration_number,l.ncr_number,u.first_name,u.last_name,
+      (SELECT reason FROM agreement_register_actions e WHERE e.acceptance_id=a.id AND e.action='WITHDRAW' LIMIT 1) AS withdrawal_reason
       FROM platform_agreement_acceptances a JOIN lender_orgs l ON l.id=a.lender_id JOIN users u ON u.id=a.user_id WHERE a.id=$1`,[id]);
     if(!result.rowCount)throw new NotFoundException('Signed agreement record not found.');
     const row=result.rows[0];if(!admin&&row.user_id!==actor.id)throw new ForbiddenException();
@@ -130,7 +132,7 @@ export class PlatformAgreementsService {
     return row as Accepted&{lender_name:string;registration_number:string|null;ncr_number:string|null;first_name:string;last_name:string};
   }
   private async pdfBytes(row:Accepted&{lender_name:string;registration_number:string|null;ncr_number:string|null;first_name:string;last_name:string;image_encrypted?:string|null}){
-    const lines=[row.title,`${row.agreement_type.replaceAll('_',' ')} · version ${row.version}`,'Agreement ID: '+row.id,'Digest: '+row.digest,'Legal approval reference: '+row.legal_approval_ref,'Accepted: '+new Date(row.accepted_at).toISOString(),'','Parties',`Lender: ${row.lender_name} · ${row.registration_number||''} · ${row.ncr_number||''}`,`Signatory: ${row.signature_name}`, 'Platform: XTRA-CASH (Pty) Ltd','','Agreement terms',...row.rendered_terms.split('\n'),'','Electronic signing record',`Accepted by ${row.signature_name} through the authenticated XTRA-CASH account at ${new Date(row.accepted_at).toISOString()}.`,`Consent: checkbox-e-sign-v1 · ${row.digest}`];
+    const lines=[row.title,...((row as {withdrawal_reason?:string}).withdrawal_reason?['WITHDRAWN from platform use: '+(row as {withdrawal_reason?:string}).withdrawal_reason]:[]),`${row.agreement_type.replaceAll('_',' ')} · version ${row.version}`,'Agreement ID: '+row.id,'Digest: '+row.digest,'Legal approval reference: '+row.legal_approval_ref,'Accepted: '+new Date(row.accepted_at).toISOString(),'','Parties',`Lender: ${row.lender_name} · ${row.registration_number||''} · ${row.ncr_number||''}`,`Signatory: ${row.signature_name}`, 'Platform: XTRA-CASH (Pty) Ltd','','Agreement terms',...row.rendered_terms.split('\n'),'','Electronic signing record',`Accepted by ${row.signature_name} through the authenticated XTRA-CASH account at ${new Date(row.accepted_at).toISOString()}.`,`Consent: checkbox-e-sign-v1 · ${row.digest}`];
     await validateContractText(lines);
     const images=row.image_encrypted?[{label:row.signature_name,png:Buffer.from(decryptIdentity(row.image_encrypted).split(',')[1],'base64')}]:[];
     const bytes=await makeAgencyPdf(lines,undefined,images);
@@ -147,7 +149,9 @@ export class PlatformAgreementsService {
     requireRole(actor,'ADMIN');
     if(!process.env.RESEND_API_KEY||!process.env.NOTIFICATION_FROM_EMAIL)throw new ServiceUnavailableException('Branded email delivery is not configured.');
     const to=parse(z.email().max(254),recipient).toLowerCase();
-    const row=await this.accepted(actor,id,true);const result=await this.pdfBytes(row);
+    const row=await this.accepted(actor,id,true);
+    if((row as {withdrawal_reason?:string}).withdrawal_reason)throw new BadRequestException('Withdrawn agreements cannot be sent as active copies.');
+    const result=await this.pdfBytes(row);
     const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-legal-share/'+randomUUID()},body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[to],reply_to:process.env.NOTIFICATION_REPLY_TO_EMAIL||undefined,subject:`Signed agreement — ${row.lender_name} — ${row.title}`,text:`Attached is the signed ${row.title} for ${row.lender_name}. Agreement version ${row.version}; digest ${row.digest}.`,attachments:[{filename:result.name,content:Buffer.from(result.bytes).toString('base64')}]}),signal:AbortSignal.timeout(12000)});
     if(!response.ok)throw new ServiceUnavailableException('The agreement email could not be sent. No share was recorded.');
     const sent=await response.json() as {id?:string};if(!sent.id)throw new ServiceUnavailableException('The email provider did not confirm delivery.');
@@ -157,15 +161,26 @@ export class PlatformAgreementsService {
   }
   async acceptances(actor:AuthUser,lenderId?:string){
     requireRole(actor,'ADMIN');
-    return (await this.pool.query(`SELECT a.id,a.lender_id,l.name AS lender_name,a.user_id,u.email,a.title,a.agreement_type,a.version,a.digest,a.signature_name,a.accepted_at,
+    return (await this.pool.query(`SELECT a.id,a.lender_id,l.name AS lender_name,a.user_id,u.email,a.title,a.agreement_type,a.version,a.digest,a.signature_name,a.accepted_at,(SELECT reason FROM agreement_register_actions e WHERE e.acceptance_id=a.id AND e.action='WITHDRAW' LIMIT 1) AS withdrawal_reason,
       (SELECT count(*)::int FROM platform_agreement_events e WHERE e.acceptance_id=a.id AND e.event_type='DOWNLOAD') AS downloads,
       (SELECT count(*)::int FROM platform_agreement_events e WHERE e.acceptance_id=a.id AND e.event_type='SHARED') AS shares
       FROM platform_agreement_acceptances a JOIN lender_orgs l ON l.id=a.lender_id JOIN users u ON u.id=a.user_id
       WHERE ($1::text IS NULL OR a.lender_id=$1) ORDER BY a.accepted_at DESC LIMIT 500`,[lenderId??null])).rows;
   }
+  async withdraw(actor:AuthUser,id:string,reason:string){
+    if(actor.supportSessionId||!actor.roles.includes('SUPER_ADMIN'))throw new ForbiddenException();
+    fresh(actor);
+    await this.accepted(actor,id,true);
+    const result=await this.pool.query(`INSERT INTO agreement_register_actions(acceptance_id,actor_id,action,status,reason)
+      VALUES($1,$2,'WITHDRAW','RECORDED',$3) ON CONFLICT DO NOTHING RETURNING id`,[id,actor.id,reason]);
+    if(!result.rowCount)throw new BadRequestException('This agreement is already withdrawn.');
+    await this.audit.log(actor,'legal.agreement_withdrawn','platform_agreement_acceptance',id,{reason});
+    return {withdrawn:true};
+  }
   async renderForAdminShare(actor:AuthUser,id:string,lenderId:string){
     requireRole(actor,'ADMIN');const row=await this.accepted(actor,id,true);
     if(row.lender_id!==lenderId)throw new NotFoundException('Agreement does not belong to this lender.');
+    if((row as {withdrawal_reason?:string}).withdrawal_reason)throw new BadRequestException('This agreement has been withdrawn.');
     return this.pdfBytes(row);
   }
   async recordProviderCaseShare(actor:AuthUser,id:string,lenderId:string,recipient:string,providerMessageId:string){
@@ -193,5 +208,9 @@ export class AdminPlatformAgreementsController{
   @Post('templates/:id/retire') retire(@CurrentUser() actor:AuthUser,@Param('id') id:string){return this.service.retireTemplate(actor,id);}
   @Get('acceptances') acceptances(@CurrentUser() actor:AuthUser,@Query('lenderId') lenderId?:string){return this.service.acceptances(actor,lenderId);}
   @Get('acceptances/:id/pdf') @Header('Cache-Control','private, no-store') async download(@CurrentUser() actor:AuthUser,@Param('id') id:string,@Res() res:Response){const file=await this.service.pdf(actor,id,true);res.type('application/pdf').setHeader('Content-Disposition',`attachment; filename="${encodeURIComponent(file.name)}"`).send(Buffer.from(file.bytes));}
+  @Post('acceptances/:id/withdraw') withdraw(@CurrentUser() actor:AuthUser,@Param('id') id:string,@Body() body:unknown){
+    const input=parse(z.object({reason:z.string().trim().min(10).max(1000),confirmed:z.literal(true)}).strict(),body);
+    return this.service.withdraw(actor,id,input.reason);
+  }
   @Post('acceptances/:id/share') share(@CurrentUser() actor:AuthUser,@Param('id') id:string,@Body() body:unknown){const input=parse(z.object({recipient:z.email().max(254)}).strict(),body);return this.service.share(actor,id,input.recipient);}
 }

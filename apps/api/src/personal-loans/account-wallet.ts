@@ -22,11 +22,11 @@ import { cloudVisionCredential } from './google-cloud-auth';
 
 import { validateSignature } from '../auth/signature-image';
 export { validateSignature } from '../auth/signature-image';
-export async function saveAgreementSignature(tx: DbOrTx, agreementId: string, userId: string, digest: string, image: string) {
+export async function saveAgreementSignature(tx: DbOrTx, agreementId: string, userId: string, digest: string, image: string, saveProfile = false) {
   const encrypted = encryptIdentity(validateSignature(image));
   await tx.execute(sql`INSERT INTO agreement_signatures(agreement_id,user_id,digest,image_encrypted)
     VALUES(${agreementId},${userId},${digest},${encrypted}) ON CONFLICT(agreement_id) DO NOTHING`);
-  await tx.execute(sql`INSERT INTO user_signatures(user_id,image_encrypted) VALUES(${userId},${encrypted})
+  if(saveProfile) await tx.execute(sql`INSERT INTO user_signatures(user_id,image_encrypted) VALUES(${userId},${encrypted})
     ON CONFLICT(user_id) DO UPDATE SET image_encrypted=excluded.image_encrypted,updated_at=now()`);
 }
 
@@ -52,6 +52,20 @@ function verifyResend(raw: Buffer | undefined, headers: Record<string, unknown>,
 @Injectable()
 export class AccountWalletService {
   constructor(@InjectDb() private db: Db, private ledger: LedgerService, private audit: AuditService, private loans: LoansService, @Inject(FILE_STORAGE) private storage: FileStorage) {}
+  async listSignatureAuthorizations(userId:string) {
+    return (await this.db.execute(sql`SELECT a.id,a.contract_id,a.side,a.expires_at,c.snapshot->>'version' AS version,
+      c.snapshot->>'lenderName' AS lender_name FROM agreement_sign_authorizations a
+      JOIN lender_agency_contracts c ON c.id=a.contract_id
+      WHERE a.user_id=${userId} AND a.revoked_at IS NULL AND a.consumed_at IS NULL
+      AND a.expires_at>now() AND c.superseded_at IS NULL ORDER BY a.created_at DESC`)).rows;
+  }
+  async revokeSignatureAuthorization(actor:AuthUser,id:string) {
+    const row=await this.db.execute(sql`UPDATE agreement_sign_authorizations SET revoked_at=now()
+      WHERE id=${id} AND user_id=${actor.id} AND revoked_at IS NULL AND consumed_at IS NULL RETURNING id`);
+    if(!row.rows.length)throw new NotFoundException('Active authorization not found.');
+    await this.audit.log(actor,'profile.signature_authorization_revoked','agreement_sign_authorization',id,{});
+    return {revoked:true};
+  }
   async signature(userId: string) {
     const result = await this.db.execute<{ image_encrypted: string }>(sql`SELECT image_encrypted FROM user_signatures WHERE user_id=${userId}`);
     return { signature: result.rows[0] ? decryptIdentity(result.rows[0].image_encrypted) : null };
@@ -65,6 +79,7 @@ export class AccountWalletService {
     this.signatureSession(actor);
     await this.db.transaction(async tx=>{
       await tx.execute(sql`DELETE FROM user_signatures WHERE user_id=${actor.id}`);
+      await tx.execute(sql`UPDATE agreement_sign_authorizations SET revoked_at=now() WHERE user_id=${actor.id} AND revoked_at IS NULL AND consumed_at IS NULL`);
       await this.audit.log(actor,'profile.signature_removed','user',actor.id,{},tx);
     });
     return {ok:true};
@@ -423,6 +438,17 @@ export class AccountWalletService {
 @Controller('me')
 export class AccountWalletController {
   constructor(private service: AccountWalletService) {}
+  @Get('signature/authorizations') @Header('Cache-Control','private, no-store')
+  async signatureAuthorizations(@CurrentUser() actor:AuthUser) {
+    this.service.signatureSession(actor);
+    const result=await this.service.listSignatureAuthorizations(actor.id);
+    return result;
+  }
+  @Delete('signature/authorizations/:id')
+  revokeSignatureAuthorization(@CurrentUser() actor:AuthUser,@Param('id') id:string){
+    this.service.signatureSession(actor);
+    return this.service.revokeSignatureAuthorization(actor,id);
+  }
   @Get('signature') @Header('Cache-Control','private, no-store') signature(@CurrentUser() actor: AuthUser) {
     this.service.signatureSession(actor);
     return this.service.signature(actor.id);

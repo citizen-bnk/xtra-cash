@@ -14,6 +14,7 @@ const identifier = z.string().uuid();
 const sessionInput = z.object({ tableToken: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 const completeInput = z.object({
   password: z.string().min(1).max(128), digest: z.string().length(64), acknowledged: z.literal(true),
+  saveProfile:z.boolean().default(false),
   signature: z.string().max(180000).regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/),
 }).strict();
 
@@ -33,7 +34,7 @@ export class PersonalCheckoutController {
       JOIN lender_orgs l ON l.id=g.lender_id
       JOIN loan_offers o ON o.id=g.terms->>'offerId'
       WHERE a.user_id=${actor.id} AND l.accreditation_status='ACCREDITED'
-      AND ((a.status='OFFERED' AND g.status='OFFERED' AND g.expires_at>now() AND o.active)
+      AND ((a.status='OFFERED' AND g.status='OFFERED' AND g.expires_at>now() AND o.active AND (g.signature_protocol=1 OR EXISTS(SELECT 1 FROM personal_lender_signatures s WHERE s.agreement_id=g.id AND s.digest=g.digest)))
         OR (a.status IN ('ACCEPTED','FUNDING_PENDING') AND g.status='ACCEPTED'))
       ORDER BY g.created_at DESC LIMIT 10`);
     const configuration = this.settlement.configuration();
@@ -88,7 +89,7 @@ export class PersonalCheckoutController {
     const result = z.object({ verified:z.literal(true), userId:z.literal(actor.id), applicationId:z.literal(id), mandateReference:z.string().min(1).max(300) }).parse(
       await this.connector.call('/v1/repayment-methods/verify',{ sessionReference:session.repayment_session,userId:actor.id,applicationId:id }),
     );
-    await this.settlement.accept(actor,id,{digest:input.digest,password:input.password,acknowledged:true,signature:input.signature});
+    await this.settlement.accept(actor,id,{digest:input.digest,password:input.password,acknowledged:true,signature:input.signature,saveProfile:input.saveProfile});
     await this.db.transaction(async tx => {
       await tx.execute(sql`UPDATE personal_checkout SET mandate_reference=${result.mandateReference},
         agreement_digest=${input.digest},signed_at=now()

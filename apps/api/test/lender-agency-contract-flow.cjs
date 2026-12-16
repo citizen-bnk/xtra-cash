@@ -51,7 +51,7 @@ async function main() {
     const auth = token => ({ Authorization: 'Bearer ' + token });
     const check = status => response => assert.equal(response.status, status, JSON.stringify(response.body));
     const [admin] = await db.insert(schema.users).values({
-      firstName: 'Test', lastName: 'Admin', roles: ['SUPER_ADMIN'], referralCode: 'ONBOARDADMIN',
+      email:'admin@test.invalid', firstName: 'Test', lastName: 'Admin', roles: ['SUPER_ADMIN'], referralCode: 'ONBOARDADMIN',
     }).returning();
     const staff = auth((await app.get(AuthService).issueTokens(admin)).accessToken);
     const email = 'lender-onboarding@test.invalid';
@@ -96,6 +96,17 @@ async function main() {
     const lu=await db.query.users.findFirst({where:(t,{eq})=>eq(t.email,email)});
     const stale=auth((await app.get(AuthService).issueTokens(lu,new Date(Date.now()-301000))).accessToken);
     await lenderSign(stale,approval(second,'Test Lender'),403);
+    await http().post(lenderPath+'/preauthorize').set(lender).send(approval(second,'Test Lender',true)).expect(check(201));
+    const {body:auths}=await http().get('/me/signature/authorizations').set(lender).expect(check(200));
+    assert.equal(auths.length,1);
+    await http().delete('/me/signature/authorizations/'+auths[0].id).set(lender).expect(check(200));
+    await http().post(lenderPath+'/preauthorize').set(lender).send(approval(second,'Test Lender',true)).expect(check(201));
+    const {body:automatic}=await http().post('/admin/agency-contracts/'+second.id+'/request-signature').set(staff).send({}).expect(check(201));
+    assert.equal(automatic.signed,true);
+
+    await http().post('/admin/agency-contracts/'+second.id+'/request-signature').set(staff).send({}).expect(check(201));
+    assert.ok(emails.some(mail=>mail.to.includes('admin@test.invalid')&&mail.text.includes('/lenders/'+invite.id+'#agency-agreement')));
+    await http().post('/admin/agency-contracts/'+second.id+'/request-signature').set(staff).send({}).expect(check(409));
     await lenderSign(lender,approval(second,'Test Lender',true),201);
     await lenderSign(lender,approval(second,'Test Lender',true),201);
     const {body:done}=await http().post(officePath+'/sign').set(staff).send(approval(second,'Test Admin')).expect(check(201));
@@ -127,6 +138,11 @@ async function main() {
     assert.ok(word.body.includes(Buffer.from('Editable reference copy')));
     const rows=(await pg.query('SELECT side,mark FROM lender_agency_signatures WHERE contract_id=$1',[second.id])).rows;
     assert.equal(rows.length,2);
+    await http().post('/admin/agency-contracts/'+second.id+'/withdraw').set(staff).send({reason:'Synthetic withdrawal test',confirmed:true}).expect(check(201));
+    const {body:register}=await http().get('/admin/agency-contracts').set(staff).expect(check(200));
+    assert.equal(register.agencyContracts.find(x=>x.id===second.id).withdrawal_reason,'Synthetic withdrawal test');
+    assert.equal((await pg.query('SELECT count(*)::int AS n FROM lender_agency_signatures WHERE contract_id=$1',[second.id])).rows[0].n,2);
+
     console.log('PASS: invitation, isolation, stale session and versions, two-party signing, PDF/DOCX, and live-funding hold');
   } finally {
     global.fetch = originalFetch;

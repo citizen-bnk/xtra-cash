@@ -41,6 +41,8 @@ export interface PersonalSettlement {
     expiresAt: string;
     acceptedAt: string | null;
     approvedBy: string;
+    lenderSignatureRequired?: boolean;
+    lenderSignedAt?: string | null;
     loanId: string | null;
     terms: {
       principalCents: number;

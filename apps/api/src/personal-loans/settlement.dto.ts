@@ -27,6 +27,7 @@ export const acceptInput = z
     digest: z.string().length(64),
     acknowledged: z.literal(true),
     signature: z.string().max(180000),
+    saveProfile: z.boolean().default(false),
     password: z.string().min(1).max(128),
   })
   .strict();
@@ -73,3 +74,5 @@ export const externalPaymentInput = z.union([
   }).strict(),
 ]);
 export type ExternalPaymentInput = z.infer<typeof externalPaymentInput>;
+
+export const lenderSignInput=z.object({digest:z.string().regex(/^[0-9a-f]{64}$/),signature:z.string().max(180000),accepted:z.literal(true),saveProfile:z.boolean().default(false)}).strict();
