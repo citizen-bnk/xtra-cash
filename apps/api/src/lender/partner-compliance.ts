@@ -3,6 +3,7 @@ import { Throttle } from '@nestjs/throttler';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { convert } from 'html-to-text';
 import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
 import { InjectDb } from '../common/db.module';
 import { AuditService } from '../common/audit.service';
@@ -36,7 +37,7 @@ export function correspondenceCopy(key:string) {
  const keys=(process.env.PARTNER_CORRESPONDENCE_COPY_CASE_KEYS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
  return address && z.string().email().safeParse(address).success && keys.includes(key.toLowerCase()) ? address : null;
 }
-function transportReady() {
+export function partnerTransportReady() {
  return process.env.PARTNER_INBOX_ENABLED === 'true' && process.env.PARTNER_RESEND_API_KEY && process.env.PARTNER_RESEND_RECEIVING_KEY &&
   process.env.PARTNER_RESEND_WEBHOOK_SECRET && process.env.PARTNER_INBOX_DOMAIN_VERIFIED === 'true';
 }
@@ -75,7 +76,7 @@ export class PartnerCompliance {
  async read(actor:AuthUser,key:string) {
   const org=await this.access(actor,key);
   const c=(await this.db.execute<Case>(sql`SELECT * FROM partner_compliance_cases WHERE entity_key=${key}`)).rows[0];
-  const messages=c ? (await this.db.execute(sql`SELECT id,direction,sender,recipient,subject,body,thread_ref,status,created_at,sent_at
+  const messages=c ? (await this.db.execute(sql`SELECT id,direction,sender,recipient,subject,CASE WHEN direction='INBOUND' AND status<>'REVIEWED' THEN '' ELSE body END AS body,thread_ref,status,created_at,sent_at
     FROM partner_correspondence WHERE case_id=${c.id} ORDER BY created_at DESC LIMIT 100`)).rows : [];
   const owner=org.id ? (await this.db.select({owner:lenderOrgs.ownerUserId}).from(lenderOrgs).where(eq(lenderOrgs.id,org.id)))[0]?.owner : null;
   const membership=c ? (await this.db.execute<{access:string}>(sql`SELECT access FROM partner_inbox_members WHERE case_id=${c.id} AND user_id=${actor.id}`)).rows[0] : null;
@@ -83,7 +84,7 @@ export class PartnerCompliance {
   if(owner!==actor.id && !office && membership) {
    return {entity:org.name,key,inboxOnly:true,canManageMembers:false,canDraft:membership.access==='EDITOR',
     members:[],case:c?{inbox_address:c.inbox_address,inbox_enabled:c.inbox_enabled,tasks:{},provider_reference:null}:null,
-    messages:messages.filter((m:any)=>m.direction!=='INBOUND'||m.status==='REVIEWED'),keys:[],states:[],portals:{veriflow:null,click2pay:null},
+    messages,keys:[],states:[],portals:{veriflow:null,click2pay:null},
     transportReady:false,reviewReady:false,agencySigned:false,livePayments:false};
   }
   const t=c?.tasks ?? {};
@@ -101,7 +102,7 @@ export class PartnerCompliance {
   const members=c && owner===actor.id ? (await this.db.execute(sql`SELECT m.user_id,m.access,u.email FROM partner_inbox_members m JOIN users u ON u.id=m.user_id WHERE m.case_id=${c.id}`)).rows : [];
   return { entity:org.name, key, inboxOnly:false, canManageMembers:owner===actor.id, canDraft:!!actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN')||owner===actor.id||membership?.access==='EDITOR',
    members, case:c ?? null, messages, keys:[...keys,...Object.keys(t).filter(k=>k.startsWith('PERSON_'))], states, portals:{veriflow:portal('VERIFLOW'),click2pay:portal('CLICK2PAY')},
-   transportReady:!!transportReady(), reviewReady:ready, agencySigned:signed, livePayments:false };
+   transportReady:!!partnerTransportReady(), reviewReady:ready, agencySigned:signed, livePayments:false };
  }
  async cover(actor:AuthUser,key:string,format:string) {
   if(format!=='pdf' && format!=='docx') throw new NotFoundException();
@@ -239,7 +240,7 @@ export class PartnerCompliance {
   if(key==='PLATFORM') throw new BadRequestException('Partner inboxes are for lender entities.');
   return this.db.transaction(async tx=>{
    const c=await this.ensure(actor,key,tx), org=await this.access(actor,key,tx);
-   if(!transportReady()) throw new ServiceUnavailableException('Verify the partner domain and configure the mail transport first.');
+   if(!partnerTransportReady()) throw new ServiceUnavailableException('Verify the partner domain and configure the mail transport first.');
    const slug=org.name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60);
    if(!slug) throw new BadRequestException('A valid lender name is required.');
    const requested=d.address || null;
@@ -270,9 +271,42 @@ export class PartnerCompliance {
    return {saved:true};
   });
  }
+ // Read a single provider message on demand. The signed event and case membership
+ // determine access; message bodies and attachments are never copied into the database.
+ async readInbound(actor:AuthUser,key:string,id:string) {
+  if(!z.string().uuid().safeParse(id).success || !partnerTransportReady()) throw new NotFoundException();
+  const org=await this.access(actor,key);
+  if(!org.id) throw new NotFoundException();
+  const row=(await this.db.execute<{provider_event_id:string;sender:string;inbox_address:string}>(sql`
+   SELECT m.provider_event_id,m.sender,c.inbox_address FROM partner_correspondence m
+   JOIN partner_compliance_cases c ON c.id=m.case_id
+   WHERE m.id=${id} AND c.entity_key=${key} AND c.inbox_enabled=true
+   AND m.direction='INBOUND' AND m.status IN ('QUARANTINED','REVIEWED')`)).rows[0];
+  if(!row?.sender || !row.inbox_address || !z.string().uuid().safeParse(row.provider_event_id).success) throw new NotFoundException();
+  let response:Awaited<ReturnType<typeof fetch>>;
+  try {
+   response=await fetch('https://api.resend.com/emails/receiving/'+row.provider_event_id+'?html_format=cid',{
+    headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_RECEIVING_KEY},redirect:'error',signal:AbortSignal.timeout(8000)});
+  } catch { throw new ServiceUnavailableException('Email is temporarily unavailable. Try again.'); }
+  if(!response.ok) throw new ServiceUnavailableException('Email is temporarily unavailable. Try again.');
+  const parsed=z.object({from:z.string(),to:z.array(z.string()),subject:z.string().optional(),text:z.string().nullable().optional(),html:z.string().nullable().optional()})
+   .safeParse(await response.json());
+  if(!parsed.success) throw new ServiceUnavailableException('Email content is unavailable.');
+  const data=parsed.data;
+  const address=(v:string)=>v.match(/(?:^|<)([^<>\s]+@[^<>\s]+)(?:>|$)/)?.[1]?.toLowerCase();
+  if(address(data.from)!==row.sender || !data.to.some(v=>address(v)===row.inbox_address)) throw new ForbiddenException();
+  const subject=(data.subject??'Email').replace(/[\r\n]/g,' ').slice(0,200);
+  const body=(data.text || (data.html ? convert(data.html.slice(0,200000),{
+   wordwrap:false,selectors:[{selector:'a',options:{ignoreHref:true}},{selector:'img',format:'skip'}]
+  }) : '')).slice(0,30000);
+  const sensitive=/liveness|one.time|verification code|password|sign.in|biometric|security code|authentication code|bank account|identity number|id number/i;
+  await this.audit.log(actor,'partner.inbound_read','partner_message',id,{});
+  if(sensitive.test(subject+' '+body)) return {held:true,subject:'Private verification message',body:''};
+  return {held:false,subject,body:body||'This message has no plain-text content.'};
+ }
  async previewInbound(actor:AuthUser,key:string,id:string) {
   this.office(actor);
-  if(!z.string().uuid().safeParse(id).success || !transportReady()) throw new NotFoundException();
+  if(!z.string().uuid().safeParse(id).success || !partnerTransportReady()) throw new NotFoundException();
   const c=(await this.db.execute<Case>(sql`SELECT * FROM partner_compliance_cases WHERE entity_key=${key}`)).rows[0];
   await this.access(actor,key);
   if(!c || !c.inbox_enabled) throw new NotFoundException();
@@ -312,7 +346,7 @@ export class PartnerCompliance {
  // Only an approved, link-free summary is copied. Raw messages and attachments stay private.
  async copyReviewed(actor:AuthUser,key:string,id:string) {
   this.office(actor);
-  if(!z.string().uuid().safeParse(id).success || !transportReady()) return 'UNAVAILABLE';
+  if(!z.string().uuid().safeParse(id).success || !partnerTransportReady()) return 'UNAVAILABLE';
   const row=(await this.db.execute<{body:string;inbox_address:string;office_copy_email:string|null}>(sql`SELECT m.body,c.inbox_address,c.office_copy_email FROM partner_correspondence m
    JOIN partner_compliance_cases c ON c.id=m.case_id WHERE m.id=${id} AND c.entity_key=${key}
    AND c.inbox_enabled=true AND m.direction='INBOUND' AND m.status='REVIEWED'`)).rows[0];
@@ -357,7 +391,7 @@ export class PartnerCompliance {
  async send(actor:AuthUser,key:string,messageId:string) {
   this.office(actor);
   if(!z.string().uuid().safeParse(messageId).success) throw new NotFoundException();
-  if(!transportReady()) throw new ServiceUnavailableException('Partner mail transport is not configured.');
+  if(!partnerTransportReady()) throw new ServiceUnavailableException('Partner mail transport is not configured.');
   const allowed=(process.env.PARTNER_PROVIDER_RECIPIENTS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
   // Claim before sending. A failed or uncertain delivery requires review and must never be resent automatically.
   const item=await this.db.transaction(async tx=>{
@@ -380,7 +414,7 @@ export class PartnerCompliance {
   try {
    const response=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
     headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'partner-'+messageId},
-    body:JSON.stringify({from:'XTRA-CASH on behalf of lender <'+item.from+'>',to:[item.recipient],...(item.copy && item.copy!==item.recipient?{cc:[item.copy]}:{}),subject:item.subject,text:item.body,...(item.thread?{headers:{'In-Reply-To':item.thread,References:item.thread}}:{})})});
+    body:JSON.stringify({from:'XTRA-CASH on behalf of lender <'+item.from+'>',reply_to:item.from,to:[item.recipient],...(item.copy && item.copy!==item.recipient?{cc:[item.copy]}:{}),subject:item.subject,text:item.body,...(item.thread?{headers:{'In-Reply-To':item.thread,References:item.thread}}:{})})});
    success=response.ok;
   } catch { /* Unknown delivery is held for manual review. */ }
   await this.db.transaction(async tx=>{
@@ -392,12 +426,12 @@ export class PartnerCompliance {
  }
  async inbound(raw:Buffer|undefined,headers:Record<string,unknown>,input:unknown) {
   const secret=process.env.PARTNER_RESEND_WEBHOOK_SECRET;
-  if(!transportReady()||!secret?.startsWith('whsec_')) throw new ServiceUnavailableException('Partner inbox is disabled.');
+  if(!partnerTransportReady()||!secret?.startsWith('whsec_')) throw new ServiceUnavailableException('Partner inbox is disabled.');
   const id=headers['svix-id'],ts=headers['svix-timestamp'],sig=headers['svix-signature'];
   if(!raw||typeof id!=='string'||typeof ts!=='string'||typeof sig!=='string'||!/^\d{10}$/.test(ts)||Math.abs(Date.now()/1000-Number(ts))>300) throw new UnauthorizedException();
   const mac=createHmac('sha256',Buffer.from(secret.slice(6),'base64')).update(id+'.'+ts+'.').update(raw).digest();
   if(!sig.split(' ').some(s=>{const b=Buffer.from(s.replace(/^v1,/,''),'base64');return s.startsWith('v1,')&&b.length===mac.length&&timingSafeEqual(b,mac);})) throw new UnauthorizedException();
-  const event=z.object({type:z.literal('email.received'),data:z.object({email_id:z.string().uuid(),to:z.array(z.string()),from:z.string().max(254),message_id:z.string().max(254).optional()})}).safeParse(input);
+  const event=z.object({type:z.literal('email.received'),data:z.object({email_id:z.string().uuid(),to:z.array(z.string()),from:z.string().max(254),message_id:z.string().max(254).optional(),subject:z.string().max(1000).optional()})}).safeParse(input);
   if(!event.success) return {accepted:false};
   const recipients=event.data.data.to.map(s=>s.trim().toLowerCase());
   if(!recipients.length || recipients.length>20) return {accepted:false};
@@ -406,9 +440,12 @@ export class PartnerCompliance {
   const address=event.data.data.from.match(/(?:^|<)([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9.-]+)(?:>|$)/)?.[1]?.toLowerCase();
   const messageId=event.data.data.message_id;
   const thread=messageId && /^<[a-zA-Z0-9._+@-]{3,240}>$/.test(messageId) ? messageId : null;
-  // Quarantine metadata only. Do not ingest bodies, attachments, links or codes into shared views.
+  const rawSubject=event.data.data.subject??'';
+  const subject=rawSubject && !/https?:|\b\d{4,}\b|liveness|one.time|verification code|password|biometric|bank account|identity number|id number/i.test(rawSubject)
+   ? rawSubject.replace(/[\r\n]/g,' ').slice(0,200) : 'Private or untitled message';
+  // Store metadata only. Bodies and attachments remain with the mail provider.
   await this.db.execute(sql`INSERT INTO partner_correspondence(id,case_id,direction,provider_event_id,sender,subject,body,status,thread_ref)
-   VALUES(${randomUUID()},${cases[0]!.id},'INBOUND',${event.data.data.email_id},${address??null},'Provider message awaiting review','','QUARANTINED',${thread})
+   VALUES(${randomUUID()},${cases[0]!.id},'INBOUND',${event.data.data.email_id},${address??null},${subject},'','QUARANTINED',${thread})
    ON CONFLICT(provider_event_id) DO NOTHING`);
   return {accepted:true};
  }
@@ -433,6 +470,7 @@ export class PartnerComplianceController {
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/people') person(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.addPerson(a,k,b);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/inbox/enable') enable(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.enableInbox(a,k,b);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/inbox/disable') disable(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.disableInbox(a,k);}
+ @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Get(':key/messages/:id/read') @Header('Cache-Control','private, no-store') readMessage(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.readInbound(a,k,id);}
  @Roles('ADMIN','SUPER_ADMIN') @Get(':key/messages/:id/preview') @Header('Cache-Control','private, no-store') preview(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.previewInbound(a,k,id);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/review') review(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.reviewInbound(a,k,id,b);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/copy') async copy(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return {status:await this.service.copyReviewed(a,k,id)};}

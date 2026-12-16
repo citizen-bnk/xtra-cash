@@ -11,7 +11,7 @@ import { FILE_STORAGE } from '../integrations/integrations.module';
 import type { FileStorage } from '../integrations/storage';
 import { parse } from '../payday/payday.dto';
 import { PlatformAgreementsService } from './platform-agreements';
-import { correspondenceCopy } from './partner-compliance';
+import { correspondenceCopy, partnerTransportReady } from './partner-compliance';
 
 const status = z.enum(['DRAFT','AWAITING_LENDER','SUBMITTED_TO_PROVIDER','UNDER_REVIEW','PROVIDER_APPROVED','SANDBOX','PRODUCTION_REVIEW','PRODUCTION_APPROVED','DECLINED','PAUSED','CLOSED']);
 const agreementType = z.enum(['XTRACASH_AGENCY_SAAS','SERVICE_FEES_SLA','DATA_PROCESSING','COLLECTIONS_ADMIN_AUTHORITY','PROVIDER_MERCHANT_TERMS','PROVIDER_MANDATE_TERMS','WHOLESALE_FACILITY','BACKUP_STEP_IN','NDA_NON_CIRCUMVENTION']);
@@ -333,23 +333,23 @@ export class ProviderOnboardingService {
 
   async sendIntro(actor:AuthUser,caseId:string) {
     assertAdmin(actor);
-    if(!process.env.RESEND_API_KEY || !process.env.NOTIFICATION_FROM_EMAIL)
-      throw new ServiceUnavailableException('Email sending is not configured. No enquiry was sent.');
+    if(!partnerTransportReady())
+      throw new ServiceUnavailableException('Partner email sending is not configured. No enquiry was sent.');
     const result=await this.pool.query(`SELECT c.id,c.lender_id,l.name,p.id AS provider_id,p.contact_email,
       pc.inbox_address,pc.inbox_enabled,pc.office_copy_email FROM lender_provider_cases c
       JOIN lender_orgs l ON l.id=c.lender_id JOIN service_providers p ON p.id=c.provider_id
       LEFT JOIN partner_compliance_cases pc ON pc.lender_id=l.id WHERE c.id=$1`,[caseId]);
     const c=result.rows[0];
     if(!c) throw new NotFoundException('Provider case not found.');
-    if(c.provider_id!=='flexifusions-sa'||!c.contact_email||!c.inbox_address||!c.office_copy_email)
+    if(c.provider_id!=='flexifusions-sa'||!c.contact_email||!c.inbox_address||!c.inbox_enabled||!c.office_copy_email)
       throw new BadRequestException('Set the provider contact, lender partner address and XTRA-CASH copy address first.');
     const id=randomUUID(),subject=`Partner onboarding enquiry — ${c.name}`;
     const claimed=await this.pool.query(`INSERT INTO provider_communications(id,case_id,provider_id,channel,recipient,subject,status,sent_by)
       VALUES($1,$2,$3,'EMAIL',$4,$5,'QUEUED',$6) ON CONFLICT DO NOTHING RETURNING id`,[id,caseId,c.provider_id,c.contact_email,subject,actor.id]);
     if(!claimed.rowCount) throw new BadRequestException('An enquiry is already recorded. Review its delivery status before sending again.');
-    const textBody=`Hello FlexiFusions team,\n\nXTRA-CASH would like to begin a separate collections partner onboarding case for ${c.name}. Please confirm the required documents, agreements and secure submission process.\n\nWe propose ${c.inbox_address} as the lender correspondence address, with XTRA-CASH included in communications. Please confirm whether you can accept this address. Private identity checks and verification codes should be sent directly to the authorised individual.\n\nPlease also confirm the available sandbox steps and the lender-specific collection services. We are not requesting activation of live payments or collections.\n\nKind regards,\nXTRA-CASH`;
+    const textBody=`Hello FlexiFusions team,\n\nXTRA-CASH would like to begin a separate collections partner onboarding case for ${c.name}. Please confirm the required documents, agreements and secure submission process.\n\nThe lender correspondence address is ${c.inbox_address}. Please keep XTRA-CASH copied on communications. Private identity checks and verification codes should be sent directly to the authorised individual.\n\nPlease also confirm the available sandbox steps and the lender-specific collection services. We are not requesting activation of live payments or collections.\n\nKind regards,\nXTRA-CASH`;
     try {
-      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-provider-intro/'+caseId},body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[c.contact_email],cc:[c.office_copy_email],reply_to:c.inbox_enabled?c.inbox_address:process.env.NOTIFICATION_REPLY_TO_EMAIL||undefined,subject,text:textBody}),signal:AbortSignal.timeout(10000)});
+      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-provider-intro/'+caseId},body:JSON.stringify({from:c.inbox_address,to:[c.contact_email],cc:[c.office_copy_email],reply_to:c.inbox_address,subject,text:textBody}),signal:AbortSignal.timeout(10000)});
       if(!response.ok) throw new Error('EMAIL_HTTP_'+response.status);
       const sent=await response.json() as {id?:string}; if(!sent.id) throw new Error('EMAIL_RESPONSE');
       await this.pool.query("UPDATE provider_communications SET status='SENT',provider_message_id=$1,sent_at=now() WHERE id=$2",[sent.id,id]);
@@ -364,8 +364,8 @@ export class ProviderOnboardingService {
 
   async sendReferral(actor: AuthUser, caseId: string) {
     assertAdmin(actor);
-    if(!process.env.RESEND_API_KEY || !process.env.NOTIFICATION_FROM_EMAIL)
-      throw new ServiceUnavailableException('Email sending is not configured. No provider referral email was sent.');
+    if(!partnerTransportReady())
+      throw new ServiceUnavailableException('Partner email sending is not configured. No provider referral email was sent.');
     const result=await this.pool.query(`
       SELECT c.id,c.status,l.id AS lender_id,l.name,l.registration_number,l.ncr_number,l.contact_email,l.contact_phone,
         p.id AS provider_id,p.contact_name,p.contact_email AS provider_email,sp.name AS platform_name,
@@ -411,7 +411,7 @@ export class ProviderOnboardingService {
       'XTRA-CASH Partner Onboarding'
     ].join('\n');
     try {
-      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-provider-referral/'+id},body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[c.provider_email],reply_to:c.partner_email,...((c.office_copy_email||correspondenceCopy(c.lender_id))?{cc:[c.office_copy_email||correspondenceCopy(c.lender_id)]}:{}),subject,text:textBody,html:`<div style="font-family:Arial,sans-serif;color:#1b1030;line-height:1.55"><h2 style="color:#a617d3">Microlender onboarding referral</h2><pre style="white-space:pre-wrap;font:inherit">${html(textBody)}</pre></div>`}),signal:AbortSignal.timeout(7000)});
+      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-provider-referral/'+id},body:JSON.stringify({from:c.partner_email,to:[c.provider_email],reply_to:c.partner_email,...((c.office_copy_email||correspondenceCopy(c.lender_id))?{cc:[c.office_copy_email||correspondenceCopy(c.lender_id)]}:{}),subject,text:textBody,html:`<div style="font-family:Arial,sans-serif;color:#1b1030;line-height:1.55"><h2 style="color:#a617d3">Microlender onboarding referral</h2><pre style="white-space:pre-wrap;font:inherit">${html(textBody)}</pre></div>`}),signal:AbortSignal.timeout(7000)});
       if(!response.ok) throw new Error('EMAIL_HTTP_'+response.status);
       const sent=await response.json() as {id?:string};
       if(!sent.id) throw new Error('EMAIL_RESPONSE');

@@ -26,6 +26,11 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
  const [personName,setPersonName]=useState(''),[personEmail,setPersonEmail]=useState(''),[personRole,setPersonRole]=useState('DIRECTOR');
  const [reviewId,setReviewId]=useState<string|null>(null),[summary,setSummary]=useState(''),[verified,setVerified]=useState(false);
  const [preview,setPreview]=useState('');
+ const [reading,setReading]=useState<{subject:string;body:string;held:boolean}|null>(null);
+ const readMail=useAction(async(id:string)=>{
+  const mail=await client.request<{subject:string;body:string;held:boolean}>('GET',path+'/messages/'+id+'/read');
+  setReading(mail);
+ });
  const inspect=useAction(async(id:string)=>{
   const result=await client.request<{held:boolean;preview:string}>('GET',path+'/messages/'+id+'/preview');
   setReviewId(id);setPreview(result.preview);setSummary('');setVerified(false);
@@ -109,10 +114,16 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
     {v.messages.map(m=><div key={m.id} className="rounded-lg bg-surface p-2 text-sm"><b>{m.subject}</b><p>{title(m.status)} · {m.sender??m.recipient}</p>
      {m.body&&<p className="whitespace-pre-wrap">{m.body}</p>}
      {m.direction==='DRAFT'&&m.status==='PENDING_REVIEW'&&office&&<Button size="sm" onClick={()=>{if(window.confirm('Approve and send this draft to '+m.recipient+'?'))run('POST','/drafts/'+m.id+'/send',{});}}>Approve and send</Button>}
+     {m.direction==='INBOUND'&&v.case?.inbox_enabled&&<Button size="sm" variant="secondary" loading={readMail.loading} onClick={()=>void readMail.run(m.id)}>Read email</Button>}
      {m.direction==='INBOUND'&&m.status==='QUARANTINED'&&office&&<Button size="sm" variant="secondary" loading={inspect.loading} onClick={()=>inspect.run(m.id)}>Review message</Button>}
      {m.direction==='INBOUND'&&m.status==='REVIEWED'&&<Button size="sm" variant="secondary" onClick={()=>{setReply(m.id);setTo(m.sender??'');setSubject('Re: provider correspondence');}}>Draft reply</Button>}
      {m.direction==='INBOUND'&&m.status==='REVIEWED'&&office&&<Button size="sm" variant="secondary" loading={retryCopy.loading} onClick={()=>void retryCopy.run(m.id)}>Send configured summary copy</Button>}
     </div>)}
+    {reading&&<div role="dialog" aria-label="Email" className="space-y-2 rounded-lg border border-line bg-surface p-3">
+     <div className="flex items-center justify-between gap-2"><b>{reading.subject}</b><Button size="sm" variant="secondary" onClick={()=>setReading(null)}>Close</Button></div>
+     <p className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm">{reading.held?'This message contains private verification information. Open it privately with the provider.':reading.body}</p>
+    </div>}
+    {readMail.error&&<Alert tone="red">{readMail.error}</Alert>}
     {office&&reviewId&&<div className="space-y-2 rounded-lg border p-3">
       <p className="max-h-60 overflow-auto whitespace-pre-wrap text-sm">{preview}</p>
       <Field label="Shareable summary"><Textarea value={summary} onChange={e=>setSummary(e.target.value)}/></Field>

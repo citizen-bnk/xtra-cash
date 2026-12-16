@@ -28,3 +28,10 @@ PARTNER_CORRESPONDENCE_COPY_EMAIL and PARTNER_CORRESPONDENCE_COPY_CASE_KEYS conf
 6. Obtain written provider approvals and a separate controlled go-live decision before enabling any live financial service. This implementation contains no live payment activation.
 
 Run the isolated API checks after building with pnpm --filter @xtra/api run test:partner-compliance and pnpm --filter @xtra/api exec node test/lender-agency-contract-flow.cjs.
+
+
+## Reading lender correspondence
+
+Each enabled lender inbox uses its recorded address as the sender and reply-to for partner communications. XTRA-CASH’s configured copy address receives approved outgoing correspondence. The lender owner and explicitly granted staff can open inbound messages in Partner inboxes. Message bodies are fetched on demand from Resend; the database stores metadata and reviewed summaries. Private verification messages are held for direct handling with the provider. Attachments are not exposed in the shared view.
+
+For production, verify receiving on partners.xtra-cash.com, configure an email.received webhook to the deployed API’s /partner-compliance/inbound/email route, and store its signing secret and the sending and receiving API keys in the API deployment environment. Enable the inbox only after verifying delivery and case access with a synthetic message. Do not change the root domain’s mail records.

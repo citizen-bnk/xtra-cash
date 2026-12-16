@@ -30,9 +30,9 @@ const {configureApp}=require('../dist/setup');
 const {AuthService}=require('../dist/auth/auth.service');
 async function main(){
  const pg=new PGlite(), original=global.fetch, emails=[];
- let app;
+ let app,received={from:'provider@example.invalid',to:['test-lender@partners.xtra-cash.com'],subject:'Company review',text:'The company review has started.'};
  global.fetch=async (url,options)=>{
-  if(url.startsWith('https://api.resend.com/emails/receiving/')) return Response.json({from:'provider@example.invalid',to:['test-lender@partners.xtra-cash.com'],text:'The company review has started.'});
+  if(url.startsWith('https://api.resend.com/emails/receiving/')) return Response.json(received);
   if(url==='https://api.resend.com/emails'){emails.push(JSON.parse(options.body));return Response.json({id:'test-'+emails.length});}
   throw Error('Unexpected network request');
  };
@@ -98,6 +98,19 @@ async function main(){
   const {body:after}=await http().get(base).set(staff).expect(check(200));
   assert.equal(after.messages.length,1);
   const mid=after.messages[0].id;
+  const {body:mail}=await http().get(base+'/messages/'+mid+'/read').set(lender).expect(check(200));
+  assert.equal(mail.subject,'Company review');assert.equal(mail.body,'The company review has started.');
+  received={...received,text:null,html:'<p>Review complete</p>'};
+  const htmlMail=await http().get(base+'/messages/'+mid+'/read').set(lender).expect(check(200));
+  assert.match(htmlMail.body.body,/Review complete/);
+  received={...received,text:'Your verification code is private.'};
+  const privateMail=await http().get(base+'/messages/'+mid+'/read').set(lender).expect(check(200));
+  assert.equal(privateMail.body.held,true);
+  received={...received,to:['other@partners.xtra-cash.com']};
+  await http().get(base+'/messages/'+mid+'/read').set(lender).expect(check(403));
+  received={from:'provider@example.invalid',to:['test-lender@partners.xtra-cash.com'],subject:'Company review',text:'The company review has started.'};
+  await http().get('/partner-compliance/PLATFORM/messages/'+mid+'/read').set(staff).expect(check(404));
+  await http().get('/partner-compliance/PLATFORM/messages/'+mid+'/read').set(lender).expect(check(403));
   const {body:preview}=await http().get(base+'/messages/'+mid+'/preview').set(staff).expect(check(200));assert.equal(preview.held,false);
   await http().post(base+'/messages/'+mid+'/review').set(staff).send({summary:'Company review has started.',verified:true}).expect(check(201));
   const summaryCopy=emails.find(m=>m.subject==='XTRA-CASH partner correspondence summary');
@@ -109,6 +122,8 @@ async function main(){
   const {body:draft}=await http().post(base+'/drafts').set(lender).send({to:'provider@example.invalid',subject:'Review update',body:'Thank you for the update.',replyToId:mid}).expect(check(201));
   const {body:sent}=await http().post(base+'/drafts/'+draft.id+'/send').set(staff).send({}).expect(check(201));assert.equal(sent.accepted,true);
   assert.deepEqual(emails.find(m=>m.subject==='Review update')?.cc,['copy@example.invalid']);
+  assert.equal(emails.find(m=>m.subject==='Review update')?.reply_to,'test-lender@partners.xtra-cash.com');
+  assert.ok(emails.find(m=>m.subject==='Review update')?.from.includes('test-lender@partners.xtra-cash.com'));
   await http().post(base+'/drafts/'+draft.id+'/send').set(staff).send({}).expect(check(400));
   console.log('PASS: isolated migrations, access control, separate cases, logo validation and versioning, signed webhook deduplication, review and approved reply');
  }finally{global.fetch=original;if(app) await app.close();else await pg.close();}
