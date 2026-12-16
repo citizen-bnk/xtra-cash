@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Alert, Button, Card, Field, Input, Textarea } from './components';
+import { Alert, Button, Card, Field, Input, Modal, Textarea } from './components';
 import { useAction, useApi, useClient } from './api';
 import { SignatureInput } from './signature-input';
 
@@ -71,88 +71,174 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
       {request.error && <Alert tone="red">{request.error}</Alert>}
       {downloadError && <Alert tone="red">{downloadError}</Alert>}
       {d.canSign && d.id && d.digest && <Sign key={d.id} url={url} id={d.id} digest={d.digest}
-        name={d.side==='PLATFORM'?s.platformRepresentative:s.lenderRepresentative} onChange={view.reload}/>}
+        name={d.side==='PLATFORM'?s.platformRepresentative:s.lenderRepresentative} onReview={()=>save('pdf')} onChange={view.reload}/>}
     </>}
     {!!lenderId && d.enabled && signed<2 && <Issue key={d.id??'new'} url={url} previous={s} template={d.template} digest={d.digest} onChange={view.reload}/>}
   </Card>;
 }
 
-function Sign({url,id,digest,name,onChange}:{url:string;id:string;digest:string;name:string;onChange:()=>unknown}) {
+function Sign(props:{url:string;id:string;digest:string;name:string;onReview:()=>Promise<void>;onChange:()=>unknown}) {
+  const [open,setOpen]=useState(false);
+  return <>
+    <Button onClick={()=>setOpen(true)}>Review & sign</Button>
+    {open&&<SignWizard {...props} onClose={()=>setOpen(false)}/>}
+  </>;
+}
+
+function SignWizard({url,id,digest,name,onReview,onChange,onClose}:{
+  url:string;id:string;digest:string;name:string;onReview:()=>Promise<void>;onChange:()=>unknown;onClose:()=>void;
+}) {
   const client=useClient();
+  const [step,setStep]=useState(0);
   const [accept,setAccept]=useState(false);
   const [signature,setSignature]=useState('');
   const [saveProfile,setSaveProfile]=useState(false);
   const [mode,setMode]=useState<'now'|'request'>('now');
-  const [authorized,setAuthorized]=useState(false);
   const action=useAction(async()=>{
     await client.request('POST',url+(mode==='request'?'/preauthorize':'/sign'),{contractId:id,digest,accept,signature,saveProfile});
-    setAccept(false);setAuthorized(mode==='request');await onChange();
+    await onChange();onClose();
   });
-  return <form className="space-y-3 rounded-xl border p-4" onSubmit={e=>{e.preventDefault();if(accept) action.run();}}>
-    <p className="text-sm">Signing as <strong>{name}</strong>. The signature record is attached to this exact agreement version and your authenticated account.</p>
-    {authorized&&<Alert tone="green">Signing authorised for this agreement for 24 hours. You can revoke it in your signature settings.</Alert>}
-    <SignatureInput onChange={setSignature}/>
-    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mode==='request'} onChange={e=>setMode(e.target.checked?'request':'now')}/>Apply this signature when requested (within 24 hours)</label>
-    <label className="flex gap-2 text-sm"><input type="checkbox" checked={saveProfile} onChange={e=>setSaveProfile(e.target.checked)}/> Save this signature to my profile</label>
-    <label className="flex gap-2 text-sm"><input type="checkbox" checked={accept} onChange={e=>setAccept(e.target.checked)} required/>
-      I am authorised to sign for my company, have reviewed this exact agreement, and consent to applying this signature to this version.</label>
-    <p className="text-xs text-muted">Sign in again if more than five minutes have passed since you last authenticated.</p>
-    {action.error && <Alert tone="red">{action.error}</Alert>}
-    <Button type="submit" loading={action.loading} disabled={!accept || !signature}>{mode==='request'?'Authorise signing':'Agree & sign'}</Button>
-  </form>;
+  return <Modal open title="Review & sign" onClose={()=>{if(!action.loading)onClose();}}>
+    <div className="space-y-4">
+      <p className="text-xs text-muted">Step {step+1} of 3 · {name}</p>
+      {step===0&&<><h3 className="text-lg font-semibold">Review the agreement</h3>
+        <p className="text-sm">Download and review the exact agreement before signing.</p>
+        <Button variant="secondary" onClick={()=>void onReview()}>Download agreement</Button></>}
+      {step===1&&<><h3 className="text-lg font-semibold">Add your signature</h3>
+        <SignatureInput onChange={setSignature}/>
+        <label className="flex gap-2 text-sm"><input type="checkbox" checked={saveProfile} onChange={e=>setSaveProfile(e.target.checked)}/> Save this signature to my profile</label></>}
+      {step===2&&<><h3 className="text-lg font-semibold">Confirm signing</h3>
+        <label className="flex gap-2 text-sm"><input type="checkbox" checked={mode==='request'} onChange={e=>setMode(e.target.checked?'request':'now')}/>Apply this signature when requested (within 24 hours)</label>
+        <label className="flex gap-2 text-sm"><input type="checkbox" checked={accept} onChange={e=>setAccept(e.target.checked)}/>
+          I am authorised to sign for my company, have reviewed this exact agreement, and consent to applying this signature to this version.</label>
+        <p className="text-xs text-muted">Sign in again if more than five minutes have passed since you last authenticated.</p></>}
+      {action.error&&<Alert tone="red">{action.error}</Alert>}
+      <div className="flex justify-between gap-2">
+        <Button variant="secondary" disabled={action.loading} onClick={()=>{
+          if(step===0){onClose();return;}
+          if(step===2){setSignature('');setAccept(false);}
+          setStep(step-1);
+        }}>{step===0?'Cancel':'Back'}</Button>
+        {step<2?<Button disabled={step===1&&!signature} onClick={()=>setStep(step+1)}>Continue</Button>:
+          <Button loading={action.loading} disabled={!accept||!signature} onClick={()=>void action.run()}>{mode==='request'?'Authorise signing':'Agree & sign'}</Button>}
+      </div>
+    </div>
+  </Modal>;
 }
 
-function Issue({url,digest,previous,template,onChange}:{url:string;digest?:string;previous?:ContractView['snapshot'];template?:ContractView['template'];onChange:()=>unknown}) {
-  const client=useClient();
+function Issue(props:{url:string;digest?:string;previous?:ContractView['snapshot'];template?:ContractView['template'];onChange:()=>unknown}) {
   const [open,setOpen]=useState(false);
+  return <>
+    <Button variant="secondary" onClick={()=>setOpen(true)}>{props.digest?'Prepare replacement version':'Prepare approved agreement'}</Button>
+    {open && <IssueWizard {...props} onClose={()=>setOpen(false)}/>}
+  </>;
+}
+
+function IssueWizard({url,digest,previous,template,onChange,onClose}:{
+  url:string;digest?:string;previous?:ContractView['snapshot'];template?:ContractView['template'];onChange:()=>unknown;onClose:()=>void;
+}) {
+  const client=useClient();
   const choices=useApi(c=>c.request<{lender:{id:string;name:string;email:string|null}|null;platform:{id:string;name:string;email:string|null}[];defaultPlatformId:string;documentTitle:string;sourceCandidate?:ContractView['sourceCandidate']}>('GET',url+'/signatories'),[url]);
+  const [step,setStep]=useState(0);
   const [platformId,setPlatformId]=useState('');
+  const [version,setVersion]=useState<string|null>(null);
+  const [terms,setTerms]=useState<string|null>(null);
   const [source,setSource]=useState('');
-  const [sourceError,setSourceError]=useState('');
+  const [fileName,setFileName]=useState('');
+  const [fileError,setFileError]=useState('');
+  const [lenderAuthority,setLenderAuthority]=useState(false);
+  const [platformAuthority,setPlatformAuthority]=useState(false);
+  const [legal,setLegal]=useState(false);
+  function resetApprovals() {setLenderAuthority(false);setPlatformAuthority(false);setLegal(false);}
   const candidate=choices.data?.sourceCandidate;
+  const selectedId=platformId||choices.data?.defaultPlatformId||'';
+  const platform=choices.data?.platform.find(p=>p.id===selectedId);
+  const currentVersion=version??previous?.version??candidate?.version??template?.version??'';
+  const currentTerms=terms??previous?.terms??template?.terms??'';
+  const total=8;
   async function selectSource(file?:File) {
-    setSource('');setSourceError('');
+    resetApprovals();
+    setSource('');setFileName('');setFileError('');
     if(!file)return;
-    if(file.size>2_000_000){setSourceError('Choose a PDF under 2 MB.');return;}
-    const bytes=new Uint8Array(await file.arrayBuffer());
-    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(b=>b.toString(16).padStart(2,'0')).join('');
-    if(candidate&&hash!==candidate.sha256){setSourceError('This PDF does not match the approved reference fingerprint.');return;}
-    const reader=new FileReader();
-    reader.onload=()=>setSource(String(reader.result).split(',')[1]||'');
-    reader.onerror=()=>setSourceError('The file could not be read.');
-    reader.readAsDataURL(file);
+    try {
+      if(file.size>2_000_000)throw new Error('Choose a PDF under 2 MB.');
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      if(new TextDecoder().decode(bytes.slice(0,5))!=='%PDF-')throw new Error('Choose a valid PDF.');
+      const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(b=>b.toString(16).padStart(2,'0')).join('');
+      if(candidate&&hash!==candidate.sha256)throw new Error('This PDF does not match the reference fingerprint.');
+      const encoded=await new Promise<string>((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(String(reader.result).split(',')[1]||'');
+        reader.onerror=()=>reject(new Error('The file could not be read.'));
+        reader.readAsDataURL(file);
+      });
+      if(!encoded)throw new Error('The file could not be read.');
+      setSource(encoded);setFileName(file.name);
+    } catch(e) {setFileError(e instanceof Error?e.message:'The file could not be read.');}
   }
-  const action=useAction(async(form:HTMLFormElement)=>{
-    const data=new FormData(form);
-    const f=Object.fromEntries(['version','terms','approved'].map(key=>[key,data.get(key)]));
-    await client.request('POST',url+'/issue',{version:f.version,terms:f.terms,approved:f.approved==='on',platformUserId:platformId||choices.data?.defaultPlatformId,
-      ...(source?{sourcePdfBase64:source}:{}),...(digest?{replaceDigest:digest}:{})});
-    setOpen(false);await onChange();
+  const issue=useAction(async()=>{
+    if(!choices.data?.lender||!platform||!lenderAuthority||!platformAuthority||!legal) return false;
+    await client.request('POST',url+'/issue',{
+      version:currentVersion,terms:candidate?'The complete agreement and schedules are contained in the attached original PDF identified by its SHA-256 fingerprint. Both named representatives must review the original before signing.':currentTerms,
+      approved:true,platformUserId:selectedId,...(source?{sourcePdfBase64:source}:{}),...(digest?{replaceDigest:digest}:{})
+    });
+    await onChange();onClose();return true;
   });
-  if (!open) return <Button variant="secondary" onClick={()=>setOpen(true)}>{digest?'Prepare replacement version':'Prepare approved agreement'}</Button>;
-  return <form className="space-y-3 rounded-xl border p-4" onSubmit={e=>{e.preventDefault();action.run(e.currentTarget);}}>
-    <p className="text-sm">Select the signatory and confirm the approved details before issuing.</p>
-    {choices.error&&<Alert tone="red">{choices.error}</Alert>}
-    <Field label="Document title"><Input readOnly value={choices.data?.documentTitle??'Loading title…'}/></Field>
-    <Field label="Lender signatory"><Input readOnly value={choices.data?.lender?.name??'No active lender representative'}/></Field>
-    <Field label="XTRA-CASH signatory"><select className="h-10 w-full rounded-xl border border-line bg-white px-3 text-sm" value={platformId||choices.data?.defaultPlatformId||''} onChange={e=>setPlatformId(e.target.value)} required>
-      <option value="" disabled>Select a signatory</option>
-      {choices.data?.platform.map(p=><option key={p.id} value={p.id}>{p.name}{p.email?' · '+p.email:''}</option>)}
-    </select></Field>
-    <Field label="Approved template version"><Input name="version" maxLength={80} defaultValue={previous?.version ?? candidate?.version ?? template?.version} required/></Field>
-    {candidate && <div className="space-y-2 rounded-xl border p-3 text-sm">
-      <p>Original execution copy · {candidate.version}</p>
-      <a className="font-semibold underline" href={candidate.url} target="_blank" rel="noreferrer">Open reference PDF in Drive</a>
-      <p className="break-all text-xs text-muted">SHA-256 {candidate.sha256}</p>
-      <Field label="Upload the exact reference PDF"><Input type="file" accept="application/pdf" onChange={e=>void selectSource(e.target.files?.[0])} required/></Field>
-      {sourceError&&<Alert tone="red">{sourceError}</Alert>}
-    </div>}
-    {candidate ? <input type="hidden" name="terms" value="The complete agreement and schedules are contained in the attached original PDF identified by its SHA-256 fingerprint. Both named representatives must review the original before signing."/> :
-      <Field label="Counsel-approved complete terms"><Textarea name="terms" rows={10} minLength={150} maxLength={22000} defaultValue={previous?.terms ?? template?.terms} required/></Field>}
-    <p className="text-xs text-muted">Approval and signatory reference IDs are created automatically when you issue. They identify this review in the audit record.</p>
-    <label className="flex gap-2 text-sm"><input type="checkbox" name="approved" required/>I confirm counsel approved these terms and both signatories are authorised to sign.</label>
-    {action.error && <Alert tone="red">{action.error}</Alert>}
-    <Button type="submit" loading={action.loading} disabled={!!(candidate&&!source)||!choices.data?.lender||!choices.data.platform.some(p=>p.id===(platformId||choices.data?.defaultPlatformId))}>Issue for lender signature</Button>
-    <Button type="button" variant="secondary" onClick={()=>setOpen(false)}>Cancel</Button>
-  </form>;
+  const canNext=step===0?!!choices.data:
+    step===1?!!choices.data?.lender:
+    step===2?!!platform:
+    step===3?currentVersion.trim().length>=2&&(candidate?!!source&&currentVersion===candidate.version:currentTerms.trim().length>=150):
+    step===4?lenderAuthority:step===5?platformAuthority:step===6?legal:false;
+  return <Modal open title={digest?'Prepare replacement agreement':'Prepare agreement'} onClose={()=>{if(!issue.loading)onClose();}}>
+    <div className="space-y-4">
+      <div className="space-y-1">
+        <div className="flex justify-between text-xs text-muted"><span>Agreement setup</span><span>{step+1} of {total}</span></div>
+        <div role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={step+1} className="h-1.5 overflow-hidden rounded-full bg-line">
+          <div className="h-full rounded-full bg-violet-600 transition-all" style={{width:((step+1)/total*100)+'%'}}/>
+        </div>
+      </div>
+      {choices.error&&<Alert tone="red">{choices.error}<Button variant="secondary" onClick={()=>choices.reload()}>Retry</Button></Alert>}
+      {step===0&&<div className="space-y-2"><h3 className="text-lg font-semibold">Which agreement?</h3>
+        <label className="flex items-center gap-3 rounded-xl border border-line p-3"><input type="radio" checked readOnly name="agreementType"/>Agency & software services</label>
+        <p className="text-sm text-muted">{choices.data?.documentTitle??'Loading agreement details…'}</p></div>}
+      {step===1&&<div className="space-y-2"><h3 className="text-lg font-semibold">Who signs for the lender?</h3>
+        <p className="rounded-xl border border-line p-3 font-medium">{choices.data?.lender?.name??'No active lender representative'}</p>
+        <p className="text-sm text-muted">From the lender’s registered account. Update the lender profile if this is incorrect.</p></div>}
+      {step===2&&<div className="space-y-2"><h3 className="text-lg font-semibold">Who signs for XTRA-CASH?</h3>
+        <select aria-label="XTRA-CASH signatory" className="h-11 w-full rounded-xl border border-line bg-white px-3" value={selectedId} onChange={e=>{setPlatformId(e.target.value);resetApprovals();}}>
+          <option value="" disabled>Select a signatory</option>
+          {choices.data?.platform.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+        </select></div>}
+      {step===3&&<div className="space-y-3"><h3 className="text-lg font-semibold">Which document will be signed?</h3>
+        <Field label="Version"><Input value={currentVersion} readOnly={!!candidate} onChange={e=>{setVersion(e.target.value);resetApprovals();}} maxLength={80}/></Field>
+        {candidate?<><a className="text-sm font-semibold underline" href={candidate.url} target="_blank" rel="noreferrer">Review original PDF</a>
+          <Field label="Original PDF"><Input type="file" accept="application/pdf" onChange={e=>void selectSource(e.target.files?.[0])}/></Field>
+          {fileName&&<p className="text-sm text-emerald-700">Verified file · {fileName}</p>}
+          {fileError&&<Alert tone="red">{fileError}</Alert>}</>:
+          <Field label="Approved terms"><Textarea rows={7} value={currentTerms} onChange={e=>{setTerms(e.target.value);resetApprovals();}} maxLength={22000}/></Field>}
+      </div>}
+      {step===4&&<div className="space-y-3"><h3 className="text-lg font-semibold">Is the lender representative authorised?</h3>
+        <p className="text-sm text-muted">{choices.data?.lender?.name} must have the lender’s written authority for this agreement.</p>
+        <label className="flex gap-2 text-sm"><input type="checkbox" checked={lenderAuthority} onChange={e=>setLenderAuthority(e.target.checked)}/> I verified the lender’s signing authority.</label></div>}
+      {step===5&&<div className="space-y-3"><h3 className="text-lg font-semibold">Is the XTRA-CASH representative authorised?</h3>
+        <p className="text-sm text-muted">{platform?.name} must have XTRA-CASH’s written authority.</p>
+        <label className="flex gap-2 text-sm"><input type="checkbox" checked={platformAuthority} onChange={e=>setPlatformAuthority(e.target.checked)}/> I verified XTRA-CASH’s signing authority.</label></div>}
+      {step===6&&<div className="space-y-3"><h3 className="text-lg font-semibold">Has legal review been completed?</h3>
+        <label className="flex gap-2 text-sm"><input type="checkbox" checked={legal} onChange={e=>setLegal(e.target.checked)}/> Counsel approved this version and applicable conflict disclosures were completed.</label></div>}
+      {step===7&&<div className="space-y-2"><h3 className="text-lg font-semibold">Ready to issue?</h3>
+        <p className="text-sm font-medium">{choices.data?.documentTitle}</p>
+        <p className="text-sm">Version · {currentVersion}</p>
+        <p className="text-sm">Lender · {choices.data?.lender?.name}</p>
+        <p className="text-sm">XTRA-CASH · {platform?.name}</p>
+        <p className="text-sm text-muted">The lender signs first. The named XTRA-CASH representative countersigns afterward. Reference IDs are generated on issue.</p>
+        {candidate&&<a className="text-sm font-semibold underline" href={candidate.url} target="_blank" rel="noreferrer">Review original PDF</a>}
+      </div>}
+      {issue.error&&<Alert tone="red">{issue.error}</Alert>}
+      <div className="flex justify-between gap-2 pt-2">
+        <Button variant="secondary" disabled={issue.loading} onClick={()=>step===0?onClose():setStep(step-1)}>{step===0?'Cancel':'Back'}</Button>
+        {step<total-1?<Button disabled={!canNext} onClick={()=>setStep(step+1)}>Continue</Button>:
+          <Button loading={issue.loading} disabled={!lenderAuthority||!platformAuthority||!legal||!platform} onClick={()=>void issue.run()}>Issue for lender signature</Button>}
+      </div>
+    </div>
+  </Modal>;
 }
