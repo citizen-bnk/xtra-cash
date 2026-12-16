@@ -5,7 +5,7 @@ import { useAction, useApi, useAuth, useToast } from './api';
 
 type Task = {status:string;evidence?:string;assignee?:string};
 type Message = {id:string;direction:string;sender:string|null;recipient:string|null;subject:string;body:string;status:string;created_at:string};
-type View = {entity:string;key:string;case:{provider_reference:string|null;tasks:Record<string,Task>;inbox_address:string|null;inbox_enabled:boolean}|null;
+type View = {entity:string;key:string;case:{provider_reference:string|null;tasks:Record<string,Task>;inbox_address:string|null;inbox_enabled:boolean;office_copy_email?:string|null}|null;
  inboxOnly:boolean;canManageMembers:boolean;canDraft:boolean;members:{email:string;access:string}[];agencySigned:boolean;keys:string[];states:string[];messages:Message[];portals:{veriflow:string|null;click2pay:string|null};transportReady:boolean;reviewReady:boolean;livePayments:boolean};
 const title=(s:string)=>s.toLowerCase().replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 
@@ -31,6 +31,7 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
   setReviewId(id);setPreview(result.preview);setSummary('');setVerified(false);
  });
  const [opt,setOpt]=useState(''),[accept,setAccept]=useState('');
+ const [officeCopy,setOfficeCopy]=useState(v.case?.office_copy_email??'');
  const [to,setTo]=useState(''),[subject,setSubject]=useState(''),[body,setBody]=useState(''),[reply,setReply]=useState<string|undefined>();
  const action=useAction(async(method:'POST'|'PUT',suffix:string,payload:unknown)=>{
   await client.request(method,path+suffix,payload); reload(); return true;
@@ -97,7 +98,9 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
    </div></details>}
   <details className="rounded-xl border border-line p-3"><summary className="cursor-pointer font-semibold">Partner inbox</summary>
    <div className="mt-3 space-y-3">
-    <p className="text-sm">{v.case?.inbox_enabled?v.case.inbox_address:'Inbox not enabled'}</p>
+    <p className="text-sm">{v.case?.inbox_address || 'Address assigned when enabled'} · {v.case?.inbox_enabled?'Active':'Not enabled'}</p>
+    {office&&v.key!=='PLATFORM'&&<><Field label="XTRA-CASH copy email"><Input type="email" value={officeCopy} onChange={e=>setOfficeCopy(e.target.value)}/></Field><Button size="sm" variant="secondary" disabled={!officeCopy} onClick={()=>run('POST','/office-copy',{email:officeCopy})}>Save copy address</Button><p className="text-xs text-muted">Copies contain approved outgoing messages and reviewed summaries.</p></>}
+    <p className="text-xs text-muted">XTRA-CASH can review correspondence in the back office. Private verification codes and personal documents stay in the provider’s secure process.</p>
     {office&&v.key!=='PLATFORM'&&(!v.case?.inbox_enabled?<><p className="text-xs text-muted">{v.transportReady?'Record lender opt-in and provider acceptance first.':'Mail transport and domain verification are required.'}</p>
      <Field label="Lender opt-in reference"><Input value={opt} onChange={e=>setOpt(e.target.value)}/></Field>
      <Field label="Provider acceptance reference"><Input value={accept} onChange={e=>setAccept(e.target.value)}/></Field>

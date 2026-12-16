@@ -22,7 +22,8 @@ const memberInput = z.object({email:z.string().email().max(254),access:z.enum(['
 const personInput = z.object({ name:z.string().trim().min(2).max(100).regex(/^[a-zA-Z .'-]+$/), role:z.enum(['PRIMARY_CONTACT','DIRECTOR','OTHER']), email:z.string().email().max(254) }).strict();
 const caseInput = z.object({ reference }).strict();
 const reviewInput = z.object({summary:z.string().trim().min(10).max(1000),verified:z.literal(true)}).strict();
-const inboxInput = z.object({ optInReference:reference, providerAcceptanceReference:reference }).strict();
+const inboxInput = z.object({ optInReference:reference, providerAcceptanceReference:reference,
+ address:z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{1,59}@partners\.xtra-cash\.com$/).optional() }).strict();
 const draftInput = z.object({ to:z.string().email().max(254), subject:z.string().trim().min(3).max(160), body:z.string().trim().min(3).max(4000), replyToId:z.string().uuid().optional() }).strict();
 const parse = <T>(schema:z.ZodType<T>, value:unknown):T => {
  const r=schema.safeParse(value); if(!r.success) throw new BadRequestException('Check the selected values and references.'); return r.data;
@@ -30,7 +31,7 @@ const parse = <T>(schema:z.ZodType<T>, value:unknown):T => {
 const clean = (s:string) => !s.includes('://') && !/www[.]|\b\d{4,}\b|[\u0000-\u0008\u000b\u000c\u000e-\u001f]|liveness|one.time|verification code|password|bank account|identity number|id number|biometric/i.test(s);
 const domain = () => 'partners.xtra-cash.com';
 // Copies are explicitly scoped to named compliance cases. Never copy private handoffs.
-function correspondenceCopy(key:string) {
+export function correspondenceCopy(key:string) {
  const address=process.env.PARTNER_CORRESPONDENCE_COPY_EMAIL?.trim().toLowerCase();
  const keys=(process.env.PARTNER_CORRESPONDENCE_COPY_CASE_KEYS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
  return address && z.string().email().safeParse(address).success && keys.includes(key.toLowerCase()) ? address : null;
@@ -46,7 +47,7 @@ function portal(name:'VERIFLOW'|'CLICK2PAY') {
   return u.protocol==='https:' && !u.username && !u.password && !u.search && !u.hash && hosts.includes(u.hostname.toLowerCase()) ? u.toString() : null;
  } catch { return null; }
 }
-type Case = { id:string; entity_key:string; lender_id:string|null; provider_reference:string|null; tasks:Record<string,{status:string;evidence?:string;assignee?:string;personRole?:string;userId?:string;by:string;at:string}>; inbox_address:string|null; inbox_enabled:boolean; inbox_opt_in_ref:string|null; inbox_provider_ref:string|null };
+type Case = { id:string; entity_key:string; lender_id:string|null; provider_reference:string|null; tasks:Record<string,{status:string;evidence?:string;assignee?:string;personRole?:string;userId?:string;by:string;at:string}>; inbox_address:string|null; inbox_enabled:boolean; inbox_opt_in_ref:string|null; inbox_provider_ref:string|null; office_copy_email:string|null };
 @Injectable()
 export class PartnerCompliance {
  constructor(@InjectDb() private db:Db, private audit:AuditService) {}
@@ -241,7 +242,9 @@ export class PartnerCompliance {
    if(!transportReady()) throw new ServiceUnavailableException('Verify the partner domain and configure the mail transport first.');
    const slug=org.name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60);
    if(!slug) throw new BadRequestException('A valid lender name is required.');
-   const address=slug+'@'+domain();
+   const requested=d.address || null;
+   if(c.inbox_address && requested && c.inbox_address!==requested) throw new BadRequestException('The existing partner address must be retained.');
+   const address=c.inbox_address || requested || slug+'@'+domain();
    const duplicate=(await tx.execute(sql`SELECT 1 FROM partner_compliance_cases WHERE inbox_address=${address} AND id<>${c.id}`)).rows.length;
    if(duplicate) throw new BadRequestException('This partner address is already allocated.');
    await tx.execute(sql`UPDATE partner_compliance_cases SET inbox_address=${address},inbox_opt_in_ref=${d.optInReference},
@@ -254,6 +257,17 @@ export class PartnerCompliance {
    const c=await this.ensure(actor,key,tx);
    await tx.execute(sql`UPDATE partner_compliance_cases SET inbox_enabled=false,updated_at=now() WHERE id=${c.id}`);
    await this.audit.log(actor,'partner.inbox_disabled','partner_case',c.id,{},tx); return {saved:true};
+  });
+ }
+ async setOfficeCopy(actor:AuthUser,key:string,input:unknown) {
+  this.office(actor);
+  if(key==='PLATFORM') throw new BadRequestException('Select a lender case.');
+  const d=parse(z.object({email:z.string().trim().toLowerCase().email().max(254)}).strict(),input);
+  return this.db.transaction(async tx=>{
+   const c=await this.ensure(actor,key,tx);
+   await tx.execute(sql`UPDATE partner_compliance_cases SET office_copy_email=${d.email},updated_at=now() WHERE id=${c.id}`);
+   await this.audit.log(actor,'partner.office_copy_configured','partner_case',c.id,{},tx);
+   return {saved:true};
   });
  }
  async previewInbound(actor:AuthUser,key:string,id:string) {
@@ -298,12 +312,12 @@ export class PartnerCompliance {
  // Only an approved, link-free summary is copied. Raw messages and attachments stay private.
  async copyReviewed(actor:AuthUser,key:string,id:string) {
   this.office(actor);
-  const to=correspondenceCopy(key);
-  if(!to) return 'NOT_CONFIGURED';
   if(!z.string().uuid().safeParse(id).success || !transportReady()) return 'UNAVAILABLE';
-  const row=(await this.db.execute<{body:string;inbox_address:string}>(sql`SELECT m.body,c.inbox_address FROM partner_correspondence m
+  const row=(await this.db.execute<{body:string;inbox_address:string;office_copy_email:string|null}>(sql`SELECT m.body,c.inbox_address,c.office_copy_email FROM partner_correspondence m
    JOIN partner_compliance_cases c ON c.id=m.case_id WHERE m.id=${id} AND c.entity_key=${key}
    AND c.inbox_enabled=true AND m.direction='INBOUND' AND m.status='REVIEWED'`)).rows[0];
+  const to=row?.office_copy_email || correspondenceCopy(key);
+  if(!to) return 'NOT_CONFIGURED';
   if(!row?.inbox_address || !clean(row.body)) return 'UNAVAILABLE';
   // A confirmed copy must never be sent again, even after the provider's
   // idempotency window expires.
@@ -360,7 +374,7 @@ export class PartnerCompliance {
     if(!parent || parent.sender!==m.recipient) throw new BadRequestException('Reply recipient must match the original sender.');
     thread=parent.thread_ref;
    }
-   return {...m,from:c.inbox_address,thread,copy:correspondenceCopy(key)};
+   return {...m,from:c.inbox_address,thread,copy:c.office_copy_email||correspondenceCopy(key)};
   });
   let success=false;
   try {
@@ -422,6 +436,7 @@ export class PartnerComplianceController {
  @Roles('ADMIN','SUPER_ADMIN') @Get(':key/messages/:id/preview') @Header('Cache-Control','private, no-store') preview(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.previewInbound(a,k,id);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/review') review(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.reviewInbound(a,k,id,b);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/copy') async copy(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return {status:await this.service.copyReviewed(a,k,id)};}
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/office-copy') officeCopy(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.setOfficeCopy(a,k,b);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/members') member(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.member(a,k,b);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/members/revoke') revoke(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.member(a,k,b,true);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/drafts') draft(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.draft(a,k,b);}

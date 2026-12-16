@@ -44,6 +44,10 @@ export default function ServiceProvidersPage(){
     const result=await client.request<{status:string;recipient:string}>('POST',`/admin/provider-onboarding/cases/${id}/referral-email`,{});
     setSendCase(null); await cases.reload(); toast(`Referral email sent to ${result.recipient}`);
   });
+  const sendIntro=useAction(async(id:string)=>{
+    const result=await client.request<{recipient:string}>('POST',`/admin/provider-onboarding/cases/${id}/intro-email`,{});
+    await cases.reload(); toast(`Enquiry accepted for delivery to ${result.recipient}`);
+  });
 
   if(!providers.data)return providers.error?<Alert tone="red">{providers.error}</Alert>:<Loading/>;
   const ff=providers.data.find(p=>p.id==='flexifusions-sa');
@@ -77,7 +81,8 @@ export default function ServiceProvidersPage(){
         <div className="flex flex-wrap items-center gap-2"><div className="min-w-0 flex-1"><Link className="font-bold underline" href={`/lenders/${c.lender_id}`}>{c.lender_name}</Link><p className="text-xs text-muted">{c.platform_name} · {c.provider_name} · {c.id.slice(0,8)}</p></div><Badge tone={c.referral_ready?'green':'amber'}>{c.referral_ready?'Referral ready':'Agreements needed'}</Badge><StatusBadge status={c.status}/></div>
         <p className="mt-2 text-xs text-muted">Next: {c.next_action}{c.provider_reference?` · Provider ref ${c.provider_reference}`:''}</p>
         {c.communications?.length>0&&<p className="mt-1 text-xs text-muted">Last email: {c.communications[0].recipient} · {c.communications[0].status}{c.communications[0].attachments?.length?` · ${c.communications[0].attachments.length} file(s)`:''}{c.communications[0].sent_at?` · ${new Date(c.communications[0].sent_at).toLocaleString('en-ZA')}`:''}{c.communications[0].error_code?` · ${c.communications[0].error_code}`:''}</p>}
-        <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={()=>setCaseEdit(c)}>Update case</Button><Button size="sm" disabled={!c.referral_ready||sendReferral.loading} loading={sendReferral.loading&&sendCase?.id===c.id} onClick={()=>setSendCase(c)}><Mail size={14} className="mr-2"/>Send referral to FlexiFusions</Button></div>
+        <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={()=>setCaseEdit(c)}>Update case</Button>{!c.communications?.some(m=>m.subject.startsWith('Partner onboarding enquiry'))&&<Button size="sm" variant="secondary" disabled={sendIntro.loading} onClick={()=>{if(window.confirm('Send the onboarding enquiry to FlexiFusions and copy the XTRA-CASH address? No private documents will be attached.'))void sendIntro.run(c.id);}}><Mail size={14} className="mr-2"/>Start partner enquiry</Button>}<Button size="sm" disabled={!c.referral_ready||sendReferral.loading} loading={sendReferral.loading&&sendCase?.id===c.id} onClick={()=>setSendCase(c)}><Mail size={14} className="mr-2"/>Send referral to FlexiFusions</Button></div>
+        {sendIntro.error&&<Alert tone="red">{sendIntro.error}</Alert>}
       </div>)}</div>}
     </Card>
 

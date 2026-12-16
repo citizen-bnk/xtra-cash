@@ -10,7 +10,7 @@ import { makeAgencyPdf, validateContractText } from './agency-exports';
 import { parse } from '../payday/payday.dto';
 
 const text=(max:number)=>z.string().trim().min(2).max(max);
-const agreementTypes=['XTRACASH_AGENCY_SAAS','SERVICE_FEES_SLA','DATA_PROCESSING','COLLECTIONS_ADMIN_AUTHORITY','PROVIDER_MERCHANT_TERMS','PROVIDER_MANDATE_TERMS','WHOLESALE_FACILITY','BACKUP_STEP_IN'] as const;
+const agreementTypes=['XTRACASH_AGENCY_SAAS','SERVICE_FEES_SLA','DATA_PROCESSING','COLLECTIONS_ADMIN_AUTHORITY','PROVIDER_MERCHANT_TERMS','PROVIDER_MANDATE_TERMS','WHOLESALE_FACILITY','BACKUP_STEP_IN','NDA_NON_CIRCUMVENTION'] as const;
 function fresh(actor:AuthUser){
   if(actor.supportSessionId)throw new ForbiddenException('Support sessions cannot sign agreements.');
   const now=Math.floor(Date.now()/1000);
@@ -35,6 +35,7 @@ export class PlatformAgreementsService {
   async createTemplate(actor:AuthUser,input:{agreementType:string;audience:'LENDER'|'PARTNER';title:string;version:string;terms:string;legalApprovalRef:string;status:'DRAFT'|'ACTIVE';approved:boolean}){
     requireRole(actor,'ADMIN');
     if(input.status==='ACTIVE'&&!input.approved)throw new BadRequestException('Confirm counsel approval before publishing a live agreement.');
+    if(input.status==='ACTIVE'&&input.legalApprovalRef.startsWith('PENDING'))throw new BadRequestException('Enter the actual legal approval reference before activation.');
     if(input.terms.length<150)throw new BadRequestException('Add the complete counsel-approved agreement text.');
     const id=randomUUID();
     const client=await this.pool.connect();
@@ -50,8 +51,9 @@ export class PlatformAgreementsService {
   async activateTemplate(actor:AuthUser,id:string,approved:boolean){
     requireRole(actor,'ADMIN');
     if(!approved)throw new BadRequestException('Confirm the approved text and legal reference before publishing.');
-    const result=await this.pool.query('SELECT agreement_type,audience FROM platform_agreement_templates WHERE id=$1',[id]);
+    const result=await this.pool.query('SELECT agreement_type,audience,legal_approval_ref FROM platform_agreement_templates WHERE id=$1',[id]);
     if(!result.rowCount)throw new NotFoundException('Agreement template not found.');
+    if(result.rows[0].legal_approval_ref.startsWith('PENDING'))throw new BadRequestException('Create a new version with the actual legal approval reference before activation.');
     await this.pool.query(`UPDATE platform_agreement_templates SET status='RETIRED',updated_at=now() WHERE agreement_type=$1 AND audience=$2 AND status='ACTIVE'`,[result.rows[0].agreement_type,result.rows[0].audience]);
     await this.pool.query(`UPDATE platform_agreement_templates SET status='ACTIVE',updated_at=now() WHERE id=$1`,[id]);
     await this.audit.log(actor,'legal.agreement_template_activated','platform_agreement_template',id,{agreementType:result.rows[0].agreement_type,audience:result.rows[0].audience});
