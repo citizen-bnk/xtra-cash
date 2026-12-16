@@ -87,10 +87,14 @@ async function main() {
     const original=await PDFDocument.create();
     original.addPage([400,500]).drawText('Synthetic original agreement');
     const originalBytes=await original.save();
+    const {legalApprovalRef,lenderAuthorityRef,platformAuthorityRef,...automaticTerms}=terms;
     const {body:sourceContract}=await http().post(officePath+'/issue').set(staff)
-      .send({...terms,sourcePdfBase64:Buffer.from(originalBytes).toString('base64')}).expect(check(201));
+      .send({...automaticTerms,sourcePdfBase64:Buffer.from(originalBytes).toString('base64')}).expect(check(201));
     const {body:sourceView}=await http().get(lenderPath).set(lender).expect(check(200));
     assert.equal(sourceView.snapshot.sourcePdfBase64,undefined);
+    assert.equal(sourceView.snapshot.legalApprovalRef,'LEGAL-REVIEW-'+sourceContract.id);
+    assert.equal(sourceView.snapshot.lenderAuthorityRef,'LENDER-AUTH-'+sourceContract.id);
+    assert.equal(sourceView.snapshot.platformAuthorityRef,'PLATFORM-AUTH-'+sourceContract.id);
     assert.equal(sourceView.snapshot.sourceSha256,jwtValidate.createHash('sha256').update(originalBytes).digest('hex'));
     const sourcePdf=await http().get(lenderPath+'/'+sourceContract.id+'/export/pdf').set(lender).buffer(true)
       .parse((res,cb)=>{const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>cb(null,Buffer.concat(chunks)));}).expect(check(200));

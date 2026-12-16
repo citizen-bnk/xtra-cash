@@ -24,8 +24,8 @@ const preciousSource = {
 const isPrecious = (registration: string | null | undefined) => registration?.replace(/\s/g,'') === '2015/391145/07';
 const issueInput = z.object({
   terms: z.string().trim().min(150).max(22000).transform(v => v.replace(/\r\n/g, '\n')),
-  version: safeLine(80), legalApprovalRef: safeLine(150),
-  lenderAuthorityRef: safeLine(150), platformAuthorityRef: safeLine(150),
+  version: safeLine(80), legalApprovalRef: safeLine(150).optional(),
+  lenderAuthorityRef: safeLine(150).optional(), platformAuthorityRef: safeLine(150).optional(),
   sourcePdfBase64: z.string().max(2_800_000).optional(),
   replaceDigest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   platformUserId: z.string().uuid().optional(),
@@ -196,15 +196,17 @@ export class LenderAgencyContracts {
         await this.audit.log(actor,'lender.agency_contract_superseded','lender',org.id,{contractId:previous.id,digest:previous.digest},tx);
       }
       const logo = (await tx.execute<{active_logo_version:string|null}>(sql`SELECT active_logo_version FROM lender_orgs WHERE id=${org.id}`)).rows[0];
+      const contractId = randomUUID();
       const snapshot: AgencySnapshot = {
         ...source,
         logoVersionId: logo?.active_logo_version ?? null,
         version:input.version, terms:input.terms, lenderName:org.name, lenderCompany:org.registrationNumber, ncrNumber:org.ncrNumber,
         lenderRepresentative:representative(lu), platformRepresentative:representative(pu),
-        lenderAuthorityRef:input.lenderAuthorityRef, platformAuthorityRef:input.platformAuthorityRef, legalApprovalRef:input.legalApprovalRef,
+        lenderAuthorityRef:input.lenderAuthorityRef ?? 'LENDER-AUTH-'+contractId,
+        platformAuthorityRef:input.platformAuthorityRef ?? 'PLATFORM-AUTH-'+contractId,
+        legalApprovalRef:input.legalApprovalRef ?? 'LEGAL-REVIEW-'+contractId,
       };
       await validateContractText(Object.entries(snapshot).filter(([key])=>key!=='sourcePdfBase64').map(([,v])=>v).filter((v): v is string => typeof v === 'string'));
-      const contractId = randomUUID();
       const digest = integrity(snapshot, contractId, lu.id, pu.id);
       await tx.execute(sql`INSERT INTO lender_agency_contracts(id,lender_id,lender_user_id,platform_user_id,snapshot,digest)
         VALUES(${contractId},${lenderId},${lu.id},${pu.id},${JSON.stringify(snapshot)}::jsonb,${digest})`);

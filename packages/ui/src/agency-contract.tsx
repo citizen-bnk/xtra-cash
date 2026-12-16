@@ -124,9 +124,8 @@ function Issue({url,digest,previous,template,onChange}:{url:string;digest?:strin
   }
   const action=useAction(async(form:HTMLFormElement)=>{
     const data=new FormData(form);
-    const f=Object.fromEntries(['version','terms','legalApprovalRef','lenderAuthorityRef','platformAuthorityRef','approved'].map(key=>[key,data.get(key)]));
-    await client.request('POST',url+'/issue',{version:f.version,terms:f.terms,legalApprovalRef:f.legalApprovalRef,
-      lenderAuthorityRef:f.lenderAuthorityRef,platformAuthorityRef:f.platformAuthorityRef,approved:f.approved==='on',platformUserId:platformId||choices.data?.defaultPlatformId,
+    const f=Object.fromEntries(['version','terms','approved'].map(key=>[key,data.get(key)]));
+    await client.request('POST',url+'/issue',{version:f.version,terms:f.terms,approved:f.approved==='on',platformUserId:platformId||choices.data?.defaultPlatformId,
       ...(source?{sourcePdfBase64:source}:{}),...(digest?{replaceDigest:digest}:{})});
     setOpen(false);await onChange();
   });
@@ -150,10 +149,8 @@ function Issue({url,digest,previous,template,onChange}:{url:string;digest?:strin
     </div>}
     {candidate ? <input type="hidden" name="terms" value="The complete agreement and schedules are contained in the attached original PDF identified by its SHA-256 fingerprint. Both named representatives must review the original before signing."/> :
       <Field label="Counsel-approved complete terms"><Textarea name="terms" rows={10} minLength={150} maxLength={22000} defaultValue={previous?.terms ?? template?.terms} required/></Field>}
-    <Field label="Legal approval reference (no sensitive data)"><Input name="legalApprovalRef" defaultValue={previous?.legalApprovalRef ?? template?.legalApprovalRef} required maxLength={150}/></Field>
-    <Field label="Lender signatory authority reference"><Input name="lenderAuthorityRef" defaultValue={previous?.lenderAuthorityRef} required maxLength={150}/></Field>
-    <Field label="XTRA-CASH signatory authority reference"><Input name="platformAuthorityRef" defaultValue={previous?.platformAuthorityRef} required maxLength={150}/></Field>
-    <label className="flex gap-2 text-sm"><input type="checkbox" name="approved" required/>Counsel approved these terms and both signatories’ authority has been checked.</label>
+    <p className="text-xs text-muted">Approval and signatory reference IDs are created automatically when you issue. They identify this review in the audit record.</p>
+    <label className="flex gap-2 text-sm"><input type="checkbox" name="approved" required/>I confirm counsel approved these terms and both signatories are authorised to sign.</label>
     {action.error && <Alert tone="red">{action.error}</Alert>}
     <Button type="submit" loading={action.loading} disabled={!!(candidate&&!source)||!choices.data?.lender||!choices.data.platform.some(p=>p.id===(platformId||choices.data?.defaultPlatformId))}>Issue for lender signature</Button>
     <Button type="button" variant="secondary" onClick={()=>setOpen(false)}>Cancel</Button>
