@@ -125,7 +125,8 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
           <div className="flex justify-end gap-2"><Button variant="secondary" disabled={saveCompanyDetails.loading} onClick={()=>setCompanyEdit(null)}>Cancel</Button><Button loading={saveCompanyDetails.loading} disabled={companyEdit.name.trim().length<2||companyEdit.registrationNumber.trim().length<6} onClick={()=>saveCompanyDetails.run()}>Save correction</Button></div>
         </div>
       </Modal>}
-      {l.agencyOnboarding && <><PartnerChecklist entityKey={id} office /><LogoEditor lenderId={id}/></>}
+      <PartnerChecklist entityKey={id} office />
+      {l.agencyOnboarding && <LogoEditor lenderId={id}/>}
       {l.agencyOnboarding && me?.roles.includes('SUPER_ADMIN') && <AgencyContract lenderId={id} />}
       {me?.roles.some(r => r === 'ADMIN' || r === 'SUPER_ADMIN') && <ProviderAgreements lenderId={id} />}
       {!l.agencyOnboarding && <><FeeCommitment lenderId={id} />

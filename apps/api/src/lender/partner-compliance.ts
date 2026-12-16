@@ -23,7 +23,7 @@ const memberInput = z.object({email:z.string().email().max(254),access:z.enum(['
 const personInput = z.object({ name:z.string().trim().min(2).max(100).regex(/^[a-zA-Z .'-]+$/), role:z.enum(['PRIMARY_CONTACT','DIRECTOR','OTHER']), email:z.string().email().max(254) }).strict();
 const caseInput = z.object({ reference }).strict();
 const reviewInput = z.object({summary:z.string().trim().min(10).max(1000),verified:z.literal(true)}).strict();
-const inboxInput = z.object({ optInReference:reference, providerAcceptanceReference:reference,
+const inboxInput = z.object({ optInReference:reference, providerAcceptanceReference:reference.optional(),
  address:z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{1,59}@partners\.xtra-cash\.com$/).optional() }).strict();
 const draftInput = z.object({ to:z.string().email().max(254), subject:z.string().trim().min(3).max(160), body:z.string().trim().min(3).max(4000), replyToId:z.string().uuid().optional() }).strict();
 const parse = <T>(schema:z.ZodType<T>, value:unknown):T => {
@@ -58,7 +58,7 @@ export class PartnerCompliance {
   if(key==='PLATFORM') { if(!office) throw new ForbiddenException(); return {name:'XTRA-CASH',id:null}; }
   if(!/^[a-f0-9-]{36}$/i.test(key)) throw new NotFoundException();
   const [org]=await tx.select().from(lenderOrgs).where(eq(lenderOrgs.id,key));
-  if(!org || !org.agencyOnboarding) throw new NotFoundException();
+  if(!org || (!org.agencyOnboarding && !office && org.ownerUserId!==actor.id && !(await tx.execute(sql`SELECT 1 FROM partner_compliance_cases WHERE lender_id=${key}`)).rows.length)) throw new NotFoundException();
   const member=office || org.ownerUserId===actor.id ? true : !!(await tx.execute(sql`SELECT 1 FROM partner_inbox_members m
    JOIN partner_compliance_cases c ON c.id=m.case_id WHERE c.lender_id=${org.id} AND m.user_id=${actor.id}`)).rows.length;
   if(!member) throw new NotFoundException();
@@ -249,7 +249,7 @@ export class PartnerCompliance {
    const duplicate=(await tx.execute(sql`SELECT 1 FROM partner_compliance_cases WHERE inbox_address=${address} AND id<>${c.id}`)).rows.length;
    if(duplicate) throw new BadRequestException('This partner address is already allocated.');
    await tx.execute(sql`UPDATE partner_compliance_cases SET inbox_address=${address},inbox_opt_in_ref=${d.optInReference},
-    inbox_provider_ref=${d.providerAcceptanceReference},inbox_enabled=true,updated_at=now() WHERE id=${c.id}`);
+    inbox_provider_ref=${d.providerAcceptanceReference??null},inbox_enabled=true,updated_at=now() WHERE id=${c.id}`);
    await this.audit.log(actor,'partner.inbox_enabled','partner_case',c.id,{address},tx); return {address};
   });
  }

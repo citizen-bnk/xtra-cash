@@ -106,10 +106,10 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
     <p className="text-sm">{v.case?.inbox_address || 'Address assigned when enabled'} · {v.case?.inbox_enabled?'Active':'Not enabled'}</p>
     {office&&v.key!=='PLATFORM'&&<><Field label="XTRA-CASH copy email"><Input type="email" value={officeCopy} onChange={e=>setOfficeCopy(e.target.value)}/></Field><Button size="sm" variant="secondary" disabled={!officeCopy} onClick={()=>run('POST','/office-copy',{email:officeCopy})}>Save copy address</Button><p className="text-xs text-muted">Copies contain approved outgoing messages and reviewed summaries.</p></>}
     <p className="text-xs text-muted">XTRA-CASH can review correspondence in the back office. Private verification codes and personal documents stay in the provider’s secure process.</p>
-    {office&&v.key!=='PLATFORM'&&(!v.case?.inbox_enabled?<><p className="text-xs text-muted">{v.transportReady?'Record lender opt-in and provider acceptance first.':'Mail transport and domain verification are required.'}</p>
+    {office&&v.key!=='PLATFORM'&&(!v.case?.inbox_enabled?<><p className="text-xs text-muted">{v.transportReady?'Record lender opt-in. Provider acceptance can be recorded when confirmed.':'Mail transport and domain verification are required.'}</p>
      <Field label="Lender opt-in reference"><Input value={opt} onChange={e=>setOpt(e.target.value)}/></Field>
-     <Field label="Provider acceptance reference"><Input value={accept} onChange={e=>setAccept(e.target.value)}/></Field>
-     <Button size="sm" disabled={!v.transportReady||opt.length<3||accept.length<3} onClick={()=>run('POST','/inbox/enable',{optInReference:opt,providerAcceptanceReference:accept})}>Enable inbox</Button></>:
+     <Field label="Provider acceptance reference (optional)"><Input value={accept} onChange={e=>setAccept(e.target.value)}/></Field>
+     <Button size="sm" disabled={!v.transportReady||opt.length<3} onClick={()=>run('POST','/inbox/enable',{optInReference:opt,...(accept?{providerAcceptanceReference:accept}:{})})}>Enable inbox</Button></>:
      <Button size="sm" variant="secondary" onClick={()=>run('POST','/inbox/disable',{})}>Disable inbox</Button>)}
     {v.messages.map(m=><div key={m.id} className="rounded-lg bg-surface p-2 text-sm"><b>{m.subject}</b><p>{title(m.status)} · {m.sender??m.recipient}</p>
      {m.body&&<p className="whitespace-pre-wrap">{m.body}</p>}
