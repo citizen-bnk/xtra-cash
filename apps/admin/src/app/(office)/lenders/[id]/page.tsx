@@ -127,7 +127,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
       </Modal>}
       <PartnerChecklist entityKey={id} office />
       {l.agencyOnboarding && <LogoEditor lenderId={id}/>}
-      {l.agencyOnboarding && me?.roles.includes('SUPER_ADMIN') && <AgencyContract lenderId={id} />}
+      {(l.agencyOnboarding || l.accreditationStatus === 'ACCREDITED') && me?.roles.includes('SUPER_ADMIN') && <AgencyContract lenderId={id} />}
       {me?.roles.some(r => r === 'ADMIN' || r === 'SUPER_ADMIN') && <ProviderAgreements lenderId={id} />}
       {!l.agencyOnboarding && <><FeeCommitment lenderId={id} />
       <LenderCapacity path={`/admin/lenders/${id}/capacity`} /></>}

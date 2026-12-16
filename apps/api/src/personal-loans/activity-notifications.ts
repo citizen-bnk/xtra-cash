@@ -17,6 +17,8 @@ import { notificationEmail } from './notification-email';
 import { formatWalletDepositDetails, WALLET_DEPOSIT_SETTINGS_KEY } from '../common/wallet-deposit-settings';
 
 export function notificationUrl(path: string) {
+  if (path === '/lender/accreditation') return new URL(path, process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com').toString();
+  if (/^\/lenders\/[0-9a-f-]{36}$/i.test(path)) return new URL(path, process.env.ADMIN_APP_URL || 'https://admin.xtra-cash.com').toString();
   const inviteId = path.startsWith('/lender-invite/') ? path.slice('/lender-invite/'.length) : '';
   if (lenderInviteId.test(inviteId)) {
     const url = new URL('/lender-invite', process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com');

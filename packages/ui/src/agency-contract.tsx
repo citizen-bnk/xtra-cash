@@ -7,10 +7,11 @@ import { SignatureInput } from './signature-input';
 type ContractView = {
   planned: boolean; enabled: boolean; id?: string; digest?: string;
   template?: { version:string; terms:string; legalApprovalRef:string };
+  sourceCandidate?: {version:string;sha256:string;url:string};
   preview?: { version:string; terms:string; lenderName:string; lenderCompany?:string; ncrNumber?:string };
   side?: 'LENDER' | 'PLATFORM'; canSign?: boolean;
   snapshot?: { version:string; terms:string; lenderName:string; lenderCompany:string; ncrNumber:string;
-    lenderRepresentative:string; platformRepresentative:string; lenderAuthorityRef:string; platformAuthorityRef:string; legalApprovalRef:string };
+    lenderRepresentative:string; platformRepresentative:string; lenderAuthorityRef:string; platformAuthorityRef:string; legalApprovalRef:string; sourceSha256?:string };
   signatures?: {side:'LENDER'|'PLATFORM';signedAt:string}[];
 };
 export function AgencyContract({ lenderId }: {lenderId?:string}) {
@@ -19,6 +20,12 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
   const view=useApi(c=>c.request<ContractView>('GET',url),[url]);
   const [downloadError,setDownloadError]=useState('');
   const d=view.data, s=d?.snapshot;
+  const request=useAction(async(id:string)=>{
+    await client.request('POST','/admin/agency-contracts/'+id+'/request-signature',{});
+    await view.reload();
+    return true;
+  });
+  const [requested,setRequested]=useState(false);
   async function save(format:'pdf'|'docx') {
     setDownloadError('');
     try {
@@ -49,13 +56,19 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
         <dt className="mt-2 font-semibold">XTRA-CASH signatory</dt><dd>{s.platformRepresentative} · {s.platformAuthorityRef}</dd>
         <dt className="mt-2 font-semibold">Legal approval</dt><dd>{s.legalApprovalRef}</dd>
       </dl>
-      <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl border p-4 text-sm" tabIndex={0} aria-label="Exact agreement terms">{s.terms}</div>
+      {s.sourceSha256 ? <p className="break-all text-xs text-muted">Original PDF SHA-256: {s.sourceSha256}. Download the PDF to review the original pages before signing.</p> :
+      <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl border p-4 text-sm" tabIndex={0} aria-label="Exact agreement terms">{s.terms}</div>}
       <p className="break-all text-xs text-muted">Agreement ID: {d.id}<br/>SHA-256: {d.digest}</p>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" onClick={()=>save('pdf')}>Download PDF</Button>
-        <Button variant="secondary" onClick={()=>save('docx')}>Download Word copy</Button>
+        {!s.sourceSha256 && <Button variant="secondary" onClick={()=>save('docx')}>Download Word copy</Button>}
         <Button variant="secondary" onClick={()=>view.reload()} loading={view.loading}>Refresh status</Button>
+        {!!lenderId && d.enabled && signed<2 && d.id && <Button loading={request.loading} onClick={async()=>{
+          if(await request.run(d.id!)) setRequested(true);
+        }}>Request {signed===0?'lender signature':'countersignature'}</Button>}
       </div>
+      {requested && <Alert tone="green">Signing request processed. Check the agreement activity for delivery status.</Alert>}
+      {request.error && <Alert tone="red">{request.error}</Alert>}
       {downloadError && <Alert tone="red">{downloadError}</Alert>}
       {d.canSign && d.id && d.digest && <Sign key={d.id} url={url} id={d.id} digest={d.digest}
         name={d.side==='PLATFORM'?s.platformRepresentative:s.lenderRepresentative} onChange={view.reload}/>}
@@ -92,13 +105,29 @@ function Sign({url,id,digest,name,onChange}:{url:string;id:string;digest:string;
 function Issue({url,digest,previous,template,onChange}:{url:string;digest?:string;previous?:ContractView['snapshot'];template?:ContractView['template'];onChange:()=>unknown}) {
   const client=useClient();
   const [open,setOpen]=useState(false);
-  const choices=useApi(c=>c.request<{lender:{id:string;name:string;email:string|null}|null;platform:{id:string;name:string;email:string|null}[];defaultPlatformId:string;documentTitle:string}>('GET',url+'/signatories'),[url]);
+  const choices=useApi(c=>c.request<{lender:{id:string;name:string;email:string|null}|null;platform:{id:string;name:string;email:string|null}[];defaultPlatformId:string;documentTitle:string;sourceCandidate?:ContractView['sourceCandidate']}>('GET',url+'/signatories'),[url]);
   const [platformId,setPlatformId]=useState('');
+  const [source,setSource]=useState('');
+  const [sourceError,setSourceError]=useState('');
+  const candidate=choices.data?.sourceCandidate;
+  async function selectSource(file?:File) {
+    setSource('');setSourceError('');
+    if(!file)return;
+    if(file.size>2_000_000){setSourceError('Choose a PDF under 2 MB.');return;}
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(b=>b.toString(16).padStart(2,'0')).join('');
+    if(candidate&&hash!==candidate.sha256){setSourceError('This PDF does not match the approved reference fingerprint.');return;}
+    const reader=new FileReader();
+    reader.onload=()=>setSource(String(reader.result).split(',')[1]||'');
+    reader.onerror=()=>setSourceError('The file could not be read.');
+    reader.readAsDataURL(file);
+  }
   const action=useAction(async(form:HTMLFormElement)=>{
     const data=new FormData(form);
     const f=Object.fromEntries(['version','terms','legalApprovalRef','lenderAuthorityRef','platformAuthorityRef','approved'].map(key=>[key,data.get(key)]));
     await client.request('POST',url+'/issue',{version:f.version,terms:f.terms,legalApprovalRef:f.legalApprovalRef,
-      lenderAuthorityRef:f.lenderAuthorityRef,platformAuthorityRef:f.platformAuthorityRef,approved:f.approved==='on',platformUserId:platformId||choices.data?.defaultPlatformId,...(digest?{replaceDigest:digest}:{})});
+      lenderAuthorityRef:f.lenderAuthorityRef,platformAuthorityRef:f.platformAuthorityRef,approved:f.approved==='on',platformUserId:platformId||choices.data?.defaultPlatformId,
+      ...(source?{sourcePdfBase64:source}:{}),...(digest?{replaceDigest:digest}:{})});
     setOpen(false);await onChange();
   });
   if (!open) return <Button variant="secondary" onClick={()=>setOpen(true)}>{digest?'Prepare replacement version':'Prepare approved agreement'}</Button>;
@@ -111,14 +140,22 @@ function Issue({url,digest,previous,template,onChange}:{url:string;digest?:strin
       <option value="" disabled>Select a signatory</option>
       {choices.data?.platform.map(p=><option key={p.id} value={p.id}>{p.name}{p.email?' · '+p.email:''}</option>)}
     </select></Field>
-    <Field label="Approved template version"><Input name="version" maxLength={80} defaultValue={previous?.version ?? template?.version} required/></Field>
-    <Field label="Counsel-approved complete terms"><Textarea name="terms" rows={10} minLength={150} maxLength={22000} defaultValue={previous?.terms ?? template?.terms} required/></Field>
+    <Field label="Approved template version"><Input name="version" maxLength={80} defaultValue={previous?.version ?? candidate?.version ?? template?.version} required/></Field>
+    {candidate && <div className="space-y-2 rounded-xl border p-3 text-sm">
+      <p>Original execution copy · {candidate.version}</p>
+      <a className="font-semibold underline" href={candidate.url} target="_blank" rel="noreferrer">Open reference PDF in Drive</a>
+      <p className="break-all text-xs text-muted">SHA-256 {candidate.sha256}</p>
+      <Field label="Upload the exact reference PDF"><Input type="file" accept="application/pdf" onChange={e=>void selectSource(e.target.files?.[0])} required/></Field>
+      {sourceError&&<Alert tone="red">{sourceError}</Alert>}
+    </div>}
+    {candidate ? <input type="hidden" name="terms" value="The complete agreement and schedules are contained in the attached original PDF identified by its SHA-256 fingerprint. Both named representatives must review the original before signing."/> :
+      <Field label="Counsel-approved complete terms"><Textarea name="terms" rows={10} minLength={150} maxLength={22000} defaultValue={previous?.terms ?? template?.terms} required/></Field>}
     <Field label="Legal approval reference (no sensitive data)"><Input name="legalApprovalRef" defaultValue={previous?.legalApprovalRef ?? template?.legalApprovalRef} required maxLength={150}/></Field>
     <Field label="Lender signatory authority reference"><Input name="lenderAuthorityRef" defaultValue={previous?.lenderAuthorityRef} required maxLength={150}/></Field>
     <Field label="XTRA-CASH signatory authority reference"><Input name="platformAuthorityRef" defaultValue={previous?.platformAuthorityRef} required maxLength={150}/></Field>
     <label className="flex gap-2 text-sm"><input type="checkbox" name="approved" required/>Counsel approved these terms and both signatories’ authority has been checked.</label>
     {action.error && <Alert tone="red">{action.error}</Alert>}
-    <Button type="submit" loading={action.loading} disabled={!choices.data?.lender||!choices.data.platform.some(p=>p.id===(platformId||choices.data?.defaultPlatformId))}>Issue for lender signature</Button>
+    <Button type="submit" loading={action.loading} disabled={!!(candidate&&!source)||!choices.data?.lender||!choices.data.platform.some(p=>p.id===(platformId||choices.data?.defaultPlatformId))}>Issue for lender signature</Button>
     <Button type="button" variant="secondary" onClick={()=>setOpen(false)}>Cancel</Button>
   </form>;
 }

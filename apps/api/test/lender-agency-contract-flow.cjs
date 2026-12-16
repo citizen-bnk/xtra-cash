@@ -84,7 +84,19 @@ async function main() {
     assert.equal(signers.lender.name,'Test Lender');
     assert.ok(signers.platform.some(x=>x.id===admin.id));
     await http().get(officePath+'/signatories').set(lender).expect(check(403));
-    const {body:first}=await http().post(officePath+'/issue').set(staff).send(terms).expect(check(201));
+    const original=await PDFDocument.create();
+    original.addPage([400,500]).drawText('Synthetic original agreement');
+    const originalBytes=await original.save();
+    const {body:sourceContract}=await http().post(officePath+'/issue').set(staff)
+      .send({...terms,sourcePdfBase64:Buffer.from(originalBytes).toString('base64')}).expect(check(201));
+    const {body:sourceView}=await http().get(lenderPath).set(lender).expect(check(200));
+    assert.equal(sourceView.snapshot.sourcePdfBase64,undefined);
+    assert.equal(sourceView.snapshot.sourceSha256,jwtValidate.createHash('sha256').update(originalBytes).digest('hex'));
+    const sourcePdf=await http().get(lenderPath+'/'+sourceContract.id+'/export/pdf').set(lender).buffer(true)
+      .parse((res,cb)=>{const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>cb(null,Buffer.concat(chunks)));}).expect(check(200));
+    assert.ok((await PDFDocument.load(sourcePdf.body)).getPageCount()>original.getPageCount());
+    await http().get(lenderPath+'/'+sourceContract.id+'/export/docx').set(lender).expect(check(400));
+    const {body:first}=await http().post(officePath+'/issue').set(staff).send({...terms,replaceDigest:sourceContract.digest}).expect(check(201));
     const {body:second}=await http().post(officePath+'/issue').set(staff).send({...terms,version:'synthetic-2',replaceDigest:first.digest}).expect(check(201));
     assert.notEqual(first.digest,second.digest);
     const signature='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAABACAAAAADQNvZiAAAA7ElEQVR4nO3ZkQLCAABF0cfjOI7jOI7HcRzHcRzHcTwej8d9Qp9xoMdHrt9k2Gx3+8PxNJ4v19v98Xy9P9O8rN8/gegADdEBGqIDNEQHaIgO0BAdoCE6QEN0gIboAA3RARqiAzREB2iIDtAQHaAhOkBDdIAGHqAhOkBDdICG6AAN0QEaogM0RAdw4AEYogM0dIzoAA0dIzpAQ8eIDtDQMaIDNHSM6AANHSM6QEPHiA7Q0DGiAzTwAA0dIzpAQ8eIDtDQMaIDOPAADB0jOkBDx4gO0NAxogM0dIzoAA0dIzpAQ8eIDtDQMaIDNPwA0H3+YhQmS8UAAAAASUVORK5CYII=';

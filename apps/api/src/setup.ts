@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ActionableErrorsFilter } from './common/actionable-errors';
 
 /** Shared by main.ts and the e2e tests so both run the exact same pipeline. */
@@ -10,6 +11,8 @@ export function configureApp(app: INestApplication) {
   if (trustProxy) {
     app.getHttpAdapter().getInstance().set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy === 'true');
   }
+  // Original agreement PDFs are submitted as bounded base64 JSON.
+  (app as NestExpressApplication).useBodyParser('json', { limit: '3mb' });
   app.use(helmet());
   app.useGlobalFilters(new ActionableErrorsFilter());
   const origins = (process.env.CORS_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);

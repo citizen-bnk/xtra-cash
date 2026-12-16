@@ -81,7 +81,8 @@ export default function AccreditationPage() {
       </Card>
       {o.reviewNotes && <Alert tone={o.accreditationStatus === 'ACCREDITED' ? 'green' : 'amber'} title="Notes from compliance">{o.reviewNotes}</Alert>}
 
-      {o.agencyOnboarding && <><PartnerChecklist entityKey={o.id} /><AgencyContract /></>}
+      {o.agencyOnboarding && <PartnerChecklist entityKey={o.id} />}
+      {(o.agencyOnboarding || o.accreditationStatus === 'ACCREDITED') && <AgencyContract />}
       <LogoEditor />
       {!o.agencyOnboarding && canGuide && <Button variant="secondary" onClick={()=>setGuided(true)}>{setup ? 'Continue setup' : 'Update documents'}</Button>}
       {!o.agencyOnboarding && (guided ?? canGuide) && (canGuide || ['UNDER_REVIEW', 'ACCREDITED'].includes(o.accreditationStatus)) && <AccreditationGuide key={o.id} org={o} onClose={()=>setGuided(false)} onChange={org.reload} />}

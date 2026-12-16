@@ -16,10 +16,17 @@ import { encryptIdentity, decryptIdentity } from '../auth/identity-crypto';
 import { validateSignature } from '../auth/signature-image';
 
 const safeLine = (max: number) => z.string().trim().min(2).max(max).regex(/^[^\u0000-\u001f\u007f]+$/u);
+const preciousSource = {
+  version: 'XC-PAH-001 v1.0',
+  sha256: '947ad540982fb61e14b93831c5ce72b138f2b7196dac75776b0ae49452a5570b',
+  url: 'https://drive.google.com/file/d/1m4ERkwWg8dCFCFgXNJgANXbhYcGCvWRN/view',
+};
+const isPrecious = (registration: string | null | undefined) => registration?.replace(/\s/g,'') === '2015/391145/07';
 const issueInput = z.object({
   terms: z.string().trim().min(150).max(22000).transform(v => v.replace(/\r\n/g, '\n')),
   version: safeLine(80), legalApprovalRef: safeLine(150),
   lenderAuthorityRef: safeLine(150), platformAuthorityRef: safeLine(150),
+  sourcePdfBase64: z.string().max(2_800_000).optional(),
   replaceDigest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   platformUserId: z.string().uuid().optional(),
   approved: z.literal(true),
@@ -47,6 +54,7 @@ export type AgencySnapshot = {
   logoVersionId?: string | null;
   lenderRepresentative: string; platformRepresentative: string;
   lenderAuthorityRef: string; platformAuthorityRef: string; legalApprovalRef: string;
+  sourcePdfBase64?: string; sourceSha256?: string;
 };
 type Contract = {
   id: string; lender_id: string; lender_user_id: string; platform_user_id: string; snapshot: AgencySnapshot;
@@ -100,7 +108,7 @@ export class LenderAgencyContracts {
 
   async read(actor: AuthUser, lenderId?: string) {
     const org = await this.organisation(this.db, actor, lenderId);
-    if (!org?.agencyOnboarding) return { planned: false, enabled: !!lenderId && enabled() };
+    if (!org || (!org.agencyOnboarding && org.accreditationStatus !== 'ACCREDITED')) return { planned: false, enabled: !!lenderId && enabled() };
     const c = await this.current(this.db, org.id);
     if (!c) {
       const template=configuredTemplate();
@@ -112,7 +120,8 @@ export class LenderAgencyContracts {
     const side = !lenderId && actor.id === c.lender_user_id ? 'LENDER' :
       lenderId && actor.id === c.platform_user_id ? 'PLATFORM' : null;
     const marks = await this.signatures(this.db,c.id);
-    return { planned: true, enabled: enabled(), id: c.id, digest: c.digest, snapshot: c.snapshot,
+    const { sourcePdfBase64: _privateSource, ...publicSnapshot } = c.snapshot;
+    return { planned: true, enabled: enabled(), id: c.id, digest: c.digest, snapshot: publicSnapshot,
       side, signatures: marks.map(m => ({ side:m.side, signedAt:m.signed_at })),
       canSign: enabled() && !!side && !marks.some(m => m.side === side) &&
         (side !== 'PLATFORM' || marks.some(m => m.side === 'LENDER')) };
@@ -121,7 +130,7 @@ export class LenderAgencyContracts {
   async signatories(actor:AuthUser,lenderId:string) {
     if(!platformRole(actor))throw new ForbiddenException();
     const org=await this.organisation(this.db,actor,lenderId);
-    if(!org?.agencyOnboarding)throw new NotFoundException('Lender onboarding record not found.');
+    if(!org || (!org.agencyOnboarding && org.accreditationStatus !== 'ACCREDITED'))throw new NotFoundException('Lender onboarding record not found.');
     const lender=await this.db.query.users.findFirst({where:and(eq(users.id,org.ownerUserId),eq(users.status,'ACTIVE'))});
     const platform=(await this.db.select({id:users.id,firstName:users.firstName,lastName:users.lastName,email:users.email})
       .from(users).where(and(eq(users.status,'ACTIVE'),arrayContains(users.roles,['SUPER_ADMIN']))).limit(100))
@@ -129,7 +138,8 @@ export class LenderAgencyContracts {
     const describe=(u:typeof platform[number])=>({id:u.id,name:[u.firstName,u.lastName].join(' ').trim(),email:u.email});
     const current=await this.current(this.db,org.id);
     return {lender:lender&&lender.roles.includes('LENDER')?describe(lender):null,platform:platform.map(describe),defaultPlatformId:current?.platform_user_id??actor.id,
-      documentTitle:'Limited credit agency and software services agreement — '+org.name};
+      documentTitle:'Limited credit agency and software services agreement — '+org.name,
+      ...(isPrecious(org.registrationNumber) ? { sourceCandidate: preciousSource } : {})};
   }
 
   async listAll(actor:AuthUser) {
@@ -157,14 +167,27 @@ export class LenderAgencyContracts {
     freshSession(actor);
     return this.db.transaction(async tx => {
       const org = await this.organisation(tx,actor,lenderId,true);
-      if (!org?.agencyOnboarding) throw new NotFoundException('No lender-led onboarding record.');
+      if (!org || (!org.agencyOnboarding && org.accreditationStatus !== 'ACCREDITED')) throw new NotFoundException('An accredited lender or lender onboarding record is required.');
       if (!org.registrationNumber || !org.ncrNumber || org.ownerUserId === actor.id)
         throw new BadRequestException('Confirm the lender registration and select separate company representatives.');
       const claimed = await tx.execute(sql`SELECT id FROM lender_onboarding_invites WHERE lender_id=${org.id} AND claimed_at IS NOT NULL LIMIT 1`);
       const lu = await tx.query.users.findFirst({where:eq(users.id,org.ownerUserId)});
       const pu = await tx.query.users.findFirst({where:eq(users.id,input.platformUserId??actor.id)});
-      if (!claimed.rows.length || !lu?.roles.includes('LENDER') || lu.status !== 'ACTIVE' || !pu || pu.status!=='ACTIVE' || !pu.roles.includes('SUPER_ADMIN') || pu.id===lu.id)
+      if ((org.agencyOnboarding && !claimed.rows.length) || !lu?.roles.includes('LENDER') || lu.status !== 'ACTIVE' || !pu || pu.status!=='ACTIVE' || !pu.roles.includes('SUPER_ADMIN') || pu.id===lu.id)
         throw new BadRequestException('The invited representative must claim their lender account first.');
+      let source: {sourcePdfBase64: string; sourceSha256: string} | undefined;
+      if (input.sourcePdfBase64) {
+        const bytes = Buffer.from(input.sourcePdfBase64, 'base64');
+        if (bytes.length > 2_000_000 || bytes.subarray(0,5).toString() !== '%PDF-')
+          throw new BadRequestException('Upload a valid PDF under 2 MB.');
+        try {
+          const pdf = await PDFDocument.load(bytes);
+          if (!pdf.getPageCount()) throw new Error();
+        } catch { throw new BadRequestException('The original PDF could not be opened.'); }
+        source = {sourcePdfBase64: bytes.toString('base64'), sourceSha256: createHash('sha256').update(bytes).digest('hex')};
+      }
+      if (isPrecious(org.registrationNumber) && (!source || source.sourceSha256 !== preciousSource.sha256 || input.version !== preciousSource.version))
+        throw new BadRequestException('Use the exact XC-PAH-001 v1.0 reference PDF. Its fingerprint must match the approval records.');
       const previous = await this.current(tx,org.id);
       if (previous) {
         if (input.replaceDigest !== previous.digest || (await this.signatures(tx,previous.id)).length === 2)
@@ -174,12 +197,13 @@ export class LenderAgencyContracts {
       }
       const logo = (await tx.execute<{active_logo_version:string|null}>(sql`SELECT active_logo_version FROM lender_orgs WHERE id=${org.id}`)).rows[0];
       const snapshot: AgencySnapshot = {
+        ...source,
         logoVersionId: logo?.active_logo_version ?? null,
         version:input.version, terms:input.terms, lenderName:org.name, lenderCompany:org.registrationNumber, ncrNumber:org.ncrNumber,
         lenderRepresentative:representative(lu), platformRepresentative:representative(pu),
         lenderAuthorityRef:input.lenderAuthorityRef, platformAuthorityRef:input.platformAuthorityRef, legalApprovalRef:input.legalApprovalRef,
       };
-      await validateContractText(Object.values(snapshot).filter((v): v is string => typeof v === 'string'));
+      await validateContractText(Object.entries(snapshot).filter(([key])=>key!=='sourcePdfBase64').map(([,v])=>v).filter((v): v is string => typeof v === 'string'));
       const contractId = randomUUID();
       const digest = integrity(snapshot, contractId, lu.id, pu.id);
       await tx.execute(sql`INSERT INTO lender_agency_contracts(id,lender_id,lender_user_id,platform_user_id,snapshot,digest)
@@ -202,7 +226,7 @@ export class LenderAgencyContracts {
     const image = encryptIdentity(signature);
     return this.db.transaction(async tx => {
       const org = await this.organisation(tx,actor,lenderId,true);
-      if (!org?.agencyOnboarding) throw new NotFoundException();
+      if (!org || (!org.agencyOnboarding && org.accreditationStatus !== 'ACCREDITED')) throw new NotFoundException();
       const contract = await this.current(tx,org.id);
       if (!contract || contract.id !== input.contractId || contract.digest !== input.digest)
         throw new ConflictException('The agreement changed. Open and review the current version.');
@@ -240,6 +264,10 @@ export class LenderAgencyContracts {
         await this.notify(tx,contract.lender_user_id,'agency-complete:'+contract.id,'Both parties signed the agency agreement',
           'The completed agreement is available in onboarding. Signing does not enable payment services.');
       }
+      if (side === 'LENDER') {
+        await this.notify(tx,contract.platform_user_id,'agency-countersign:'+contract.id,'Agreement ready for countersignature',
+          'The lender has signed. Open the agreement to review and countersign.',true,org.id);
+      }
       return { signed:true, fullySigned:side === 'PLATFORM' };
     });
   }
@@ -252,7 +280,7 @@ export class LenderAgencyContracts {
     catch {throw new BadRequestException('The signature image could not be read.');}
     return this.db.transaction(async tx=>{
       const org=await this.organisation(tx,actor,lenderId,true);
-      if(!org?.agencyOnboarding) throw new NotFoundException();
+      if(!org || (!org.agencyOnboarding && org.accreditationStatus !== 'ACCREDITED')) throw new NotFoundException();
       const c=await this.current(tx,org.id);
       if(!c || c.id!==input.contractId || c.digest!==input.digest ||
         integrity(c.snapshot,c.id,c.lender_user_id,c.platform_user_id)!==c.digest)
@@ -359,7 +387,7 @@ export class LenderAgencyContracts {
   async download(actor: AuthUser, lenderId: string | undefined, contractId: string, format: string) {
     if (format !== 'pdf' && format !== 'docx') throw new NotFoundException();
     const org = await this.organisation(this.db,actor,lenderId);
-    if (!org?.agencyOnboarding) throw new NotFoundException();
+    if (!org || (!org.agencyOnboarding && org.accreditationStatus !== 'ACCREDITED')) throw new NotFoundException();
     const c = (await this.db.execute<Contract & {superseded_at:Date | null}>(sql`SELECT * FROM lender_agency_contracts
       WHERE id=${contractId} AND lender_id=${org.id}`)).rows[0];
     if (!c || (lenderId === undefined && c.lender_user_id !== actor.id)) throw new NotFoundException();
@@ -389,7 +417,26 @@ export class LenderAgencyContracts {
     const brand = Object.hasOwn(s,'logoVersionId') ? {name:s.lenderName,logo:logo ? Buffer.from(logo) : undefined} : undefined;
     const imageRows=(await this.db.execute<{side:Side;mark:string;image_encrypted:string|null}>(sql`SELECT side,mark,image_encrypted FROM lender_agency_signatures WHERE contract_id=${c.id} ORDER BY signed_at,side`)).rows;
     const images=imageRows.filter(m=>m.image_encrypted).map(m=>({label:m.side+': '+m.mark,png:Buffer.from(decryptIdentity(m.image_encrypted!).split(',')[1],'base64')}));
-    const bytes=format === 'pdf' ? await makeAgencyPdf(lines,brand,images) : makeAgencyDocx(lines,brand,images);
+    if (s.sourcePdfBase64 && format !== 'pdf')
+      throw new BadRequestException('Download the original-preserving PDF for this agreement.');
+    let bytes: Uint8Array;
+    if (s.sourcePdfBase64 && format === 'pdf') {
+      const original = Buffer.from(s.sourcePdfBase64,'base64');
+      if (createHash('sha256').update(original).digest('hex') !== s.sourceSha256)
+        throw new ConflictException('The original agreement fingerprint could not be verified.');
+      const pdf = await PDFDocument.load(original);
+      const certificate = await PDFDocument.load(await makeAgencyPdf([
+        'Electronic signing record', status, 'Agreement ID: '+c.id,
+        'Original PDF SHA-256: '+s.sourceSha256, 'Signing snapshot SHA-256: '+c.digest,
+        'Version: '+s.version, 'Lender representative: '+s.lenderRepresentative,
+        'Lender authority: '+s.lenderAuthorityRef, 'Platform representative: '+s.platformRepresentative,
+        'Platform authority: '+s.platformAuthorityRef, 'Legal approval: '+s.legalApprovalRef,
+        ...marks.map(m=>m.side+': '+m.mark+' | '+new Date(m.signed_at).toISOString()+' UTC'),
+        'Signatures are recorded against the original PDF fingerprint and the named account consent.',
+      ],brand,images));
+      for (const page of await pdf.copyPages(certificate,certificate.getPageIndices())) pdf.addPage(page);
+      bytes = await pdf.save();
+    } else bytes = format === 'pdf' ? await makeAgencyPdf(lines,brand,images) : makeAgencyDocx(lines,brand,images);
     await this.db.execute(sql`INSERT INTO lender_agency_downloads(contract_id,lender_id,actor_id,format) VALUES(${c.id},${org.id},${actor.id},${format})`);
     await this.audit.log(actor,'lender.agency_contract_downloaded','lender_agency_contract',c.id,{format,digest:c.digest});
     return bytes;
