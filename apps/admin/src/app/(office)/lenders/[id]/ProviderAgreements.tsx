@@ -1,10 +1,11 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ExternalLink, FileText, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { Alert, Badge, Button, Card, Field, Input, Loading, StatusBadge, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 type Agreement={id:string;agreement_type:string;title:string;version:string;status:string;original_name:string|null;source_link:string|null;signed_by:string|null;signed_at:string|null;notes:string;created_at:string;file_url:string|null};
+type LiveAgreement={id:string;version:string;issued_at:string;superseded_at:string|null;signatures:number;downloads:number;withdrawal_reason:string|null};
 type ProviderCase={id:string;provider_name:string;platform_name:string;status:string;provider_reference:string|null;next_action:string;referral_ready:boolean};
 const types=[
   ['XTRACASH_AGENCY_SAAS','XTRA-CASH agency and SaaS agreement'],
@@ -21,6 +22,23 @@ export function ProviderAgreements({lenderId}:{lenderId:string}){
   const {client}=useAuth(); const toast=useToast();
   const items=useApi(c=>c.request<Agreement[]>('GET',`/admin/lenders/${lenderId}/agreements`),[lenderId]);
   const providerCases=useApi(c=>c.request<ProviderCase[]>('GET',`/admin/lenders/${lenderId}/provider-cases`),[lenderId]);
+  const live=useApi(c=>c.request<LiveAgreement[]>('GET',`/admin/agency-contracts/lenders/${lenderId}`),[lenderId]);
+  const reloadLive=live.reload;
+  useEffect(()=>{
+    const refresh=()=>{ void reloadLive(); };
+    window.addEventListener('xtra-agreement-updated',refresh);
+    window.addEventListener('focus',refresh);
+    const timer=window.setInterval(()=>{if(document.visibilityState==='visible') refresh();},30000);
+    return ()=>{window.clearInterval(timer);window.removeEventListener('xtra-agreement-updated',refresh);window.removeEventListener('focus',refresh);};
+  },[reloadLive]);
+  async function downloadLive(id:string){
+    try {
+      const blob=await client.blob(`/admin/lenders/${lenderId}/agency-contract/${id}/export/pdf`);
+      const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='agency-agreement.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+      void reloadLive();
+    } catch { toast('Could not download this agreement.'); }
+  }
+  const {me}=useAuth();
   const [status,setStatus]=useState('DRAFT');
   const add=useAction(async(form:HTMLFormElement)=>{
     const data=new FormData(form);
@@ -37,6 +55,17 @@ export function ProviderAgreements({lenderId}:{lenderId:string}){
   }
   return <Card className="space-y-4 p-4">
     <div><h2 className="font-extrabold">Agreements & legal records</h2><p className="mt-1 text-xs text-muted">Keep each lenderâ€™s signed XTRA-CASH and provider contracts with its onboarding record. Executed agreements need a signed PDF.</p></div>
+    <section className="space-y-2">
+      <div className="flex items-center justify-between"><h3 className="text-sm font-bold">Live agreements</h3><Button size="sm" variant="secondary" onClick={()=>void reloadLive()}>Refresh</Button></div>
+      <p className="text-xs text-muted">Issued agreements and signatures are recorded automatically.</p>
+      {live.error&&<Alert tone="amber">{live.error}</Alert>}
+      {live.loading&&!live.data?<Loading/>:!live.data?.length?<p className="text-xs text-muted">No agreements issued yet.</p>:live.data.map(a=><div key={a.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-line p-3">
+        <FileText size={17} className="text-brand-purple"/>
+        <div className="min-w-0 flex-1"><b className="text-sm">Agency agreement · {a.version}</b><p className="text-xs text-muted">{new Date(a.issued_at).toLocaleDateString()} · {a.signatures}/2 signed · {a.downloads} downloads</p></div>
+        <StatusBadge status={a.withdrawal_reason?'WITHDRAWN':a.superseded_at?'SUPERSEDED':a.signatures===2?'EXECUTED':a.signatures?'PARTIALLY_SIGNED':'SENT_FOR_SIGNATURE'}/>
+        {me?.roles.includes('SUPER_ADMIN')&&<Button size="sm" variant="secondary" onClick={()=>void downloadLive(a.id)}>PDF</Button>}
+      </div>)}
+    </section>
     {providerCases.data?.map(c=><div key={c.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-surface p-3"><div className="min-w-0 flex-1"><b className="text-sm">{c.provider_name} Â· {c.platform_name}</b><p className="text-xs text-muted">{c.next_action}{c.provider_reference?` Â· ${c.provider_reference}`:''}</p></div><Badge tone={c.referral_ready?'green':'amber'}>{c.referral_ready?'Referral ready':'Agreements needed'}</Badge><StatusBadge status={c.status}/><Link className="text-xs font-bold text-brand-purple underline" href="/service-providers">Open partner cases</Link></div>)}
     {providerCases.error&&<Alert tone="amber">Provider case status is unavailable. Open Payment partners to refresh it.</Alert>}
     <Alert tone="blue">This area records and files agreement evidence. It does not create a digital signature or make a draft legally effective. Do not mark an agreement executed without the signed counterpart.</Alert>

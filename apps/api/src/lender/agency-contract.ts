@@ -142,6 +142,16 @@ export class LenderAgencyContracts {
       ...(isPrecious(org.registrationNumber) ? { sourceCandidate: preciousSource } : {})};
   }
 
+  async listForLender(actor:AuthUser,lenderId:string) {
+    realSession(actor);
+    if(!actor.roles.some(role=>role==='ADMIN'||role==='SUPER_ADMIN')) throw new ForbiddenException();
+    return (await this.db.execute(sql`SELECT c.id,c.snapshot->>'version' AS version,c.issued_at,c.superseded_at,
+      (SELECT count(*)::int FROM lender_agency_signatures s WHERE s.contract_id=c.id) AS signatures,
+      (SELECT count(*)::int FROM lender_agency_downloads d WHERE d.contract_id=c.id) AS downloads,
+      (SELECT reason FROM agreement_register_actions e WHERE e.agency_contract_id=c.id AND e.action='WITHDRAW' ORDER BY e.created_at DESC LIMIT 1) AS withdrawal_reason
+      FROM lender_agency_contracts c WHERE c.lender_id=${lenderId} ORDER BY c.issued_at DESC`)).rows;
+  }
+
   async listAll(actor:AuthUser) {
     realSession(actor);
     if(!actor.roles.some(role=>role==='ADMIN'||role==='SUPER_ADMIN')) throw new ForbiddenException();
@@ -491,6 +501,8 @@ export class OfficeAgencyContractController {
 export class OfficeAgencyContractListController {
   constructor(private agency:LenderAgencyContracts) {}
   @Get() list(@CurrentUser() actor:AuthUser) { return this.agency.listAll(actor); }
+  @Get('lenders/:lenderId') @Header('Cache-Control','private, no-store')
+  lenderRecords(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string) { return this.agency.listForLender(actor,id(lenderId)); }
   @Get(':id/activity') activity(@CurrentUser() actor:AuthUser,@Param('id') contractId:string){return this.agency.activity(actor,id(contractId));}
   @Post(':id/request-signature') @Throttle({default:{limit:5,ttl:60000}})
   request(@CurrentUser() actor:AuthUser,@Param('id') contractId:string) { return this.agency.requestSignature(actor,id(contractId)); }

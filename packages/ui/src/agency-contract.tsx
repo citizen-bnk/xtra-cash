@@ -19,6 +19,10 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
   const url=lenderId ? '/admin/lenders/'+lenderId+'/agency-contract' : '/lender/agency-contract';
   const view=useApi(c=>c.request<ContractView>('GET',url),[url]);
   const [downloadError,setDownloadError]=useState('');
+  async function refreshRecords() {
+    await view.reload();
+    if (lenderId) window.dispatchEvent(new Event('xtra-agreement-updated'));
+  }
   const d=view.data, s=d?.snapshot;
   const request=useAction(async(id:string)=>{
     await client.request('POST','/admin/agency-contracts/'+id+'/request-signature',{});
@@ -71,9 +75,9 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
       {request.error && <Alert tone="red">{request.error}</Alert>}
       {downloadError && <Alert tone="red">{downloadError}</Alert>}
       {d.canSign && d.id && d.digest && <Sign key={d.id} url={url} id={d.id} digest={d.digest}
-        name={d.side==='PLATFORM'?s.platformRepresentative:s.lenderRepresentative} onReview={()=>save('pdf')} onChange={view.reload}/>}
+        name={d.side==='PLATFORM'?s.platformRepresentative:s.lenderRepresentative} onReview={()=>save('pdf')} onChange={refreshRecords}/>}
     </>}
-    {!!lenderId && d.enabled && signed<2 && <Issue key={d.id??'new'} url={url} previous={s} template={d.template} digest={d.digest} onChange={view.reload}/>}
+    {!!lenderId && d.enabled && signed<2 && <Issue key={d.id??'new'} url={url} previous={s} template={d.template} digest={d.digest} onChange={refreshRecords}/>}
   </Card>;
 }
 
