@@ -463,6 +463,20 @@
       "when": 1797700000000,
       "tag": "0065_repair_lender_agency_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1797750000000,
+      "tag": "0066_provider_onboarding_workflow",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797800000000,
+      "tag": "0067_cipc_director_record",
+      "breakpoints": true
     }
   ]
 }

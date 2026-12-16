@@ -1,5 +1,5 @@
 import { REQUIRED_DOCUMENTS } from '@xtra/shared';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { and, arrayContains, count, desc, eq, gte, ilike, or, sql, SQL } from 'drizzle-orm';
 import { InjectDb } from '../common/db.module';
 import { Db } from '../db/client';
@@ -230,6 +230,23 @@ export class AdminService {
     });
     if (!l) throw new NotFoundException();
     return { ...l, documents: l.documents.map((d) => ({ ...presentDoc(d), url: `/admin/lenders/${id}/documents/${d.id}/file` })), stats: await this.lenders.stats(id) };
+  }
+
+  async correctLenderCompanyDetails(actor: AuthUser, id: string, input: { name: string; registrationNumber: string }) {
+    if (!actor.roles.includes('SUPER_ADMIN') || actor.supportSessionId) throw new ForbiddenException();
+    const name = input.name.trim().replace(/\s+/g, ' ');
+    const registrationNumber = input.registrationNumber.trim().replace(/\s+/g, '');
+    if (name.length < 2 || name.length > 160 || registrationNumber.length < 6 || registrationNumber.length > 32)
+      throw new BadRequestException('Enter the legal company name and registration number from the official company record.');
+    return this.db.transaction(async tx => {
+      const [current] = await tx.select({id:lenderOrgs.id,name:lenderOrgs.name,registrationNumber:lenderOrgs.registrationNumber})
+        .from(lenderOrgs).where(eq(lenderOrgs.id,id)).for('update');
+      if (!current) throw new NotFoundException('Lender not found.');
+      const [updated] = await tx.update(lenderOrgs).set({name,registrationNumber}).where(eq(lenderOrgs.id,id)).returning();
+      await this.audit.log(actor,'lender.company_details_corrected','lender',id,
+        {before:{name:current.name,registrationNumber:current.registrationNumber},after:{name,registrationNumber},source:'official company record'},tx);
+      return updated;
+    });
   }
 
   async reviewLender(actor: AuthUser, id: string, status: string, notes?: string) {

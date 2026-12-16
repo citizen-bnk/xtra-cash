@@ -34,6 +34,10 @@ class LenderReviewDto {
 class NcrDto {
   @IsString() @MaxLength(40) ncrNumber: string;
 }
+class LenderCompanyDetailsDto {
+  @IsString() @MinLength(2) @MaxLength(160) name: string;
+  @IsString() @MinLength(6) @MaxLength(32) registrationNumber: string;
+}
 class DocReviewDto {
   @IsIn(['ACCEPTED', 'REJECTED']) status: 'ACCEPTED' | 'REJECTED';
   @IsOptional() @IsString() @MaxLength(1000) comment?: string;
@@ -133,6 +137,9 @@ export class AdminController {
   @Get('lenders/:id') lender(@Param('id') id: string) {
     return this.admin.lender(id);
   }
+  @Roles('SUPER_ADMIN') @Put('lenders/:id/company-details') correctLenderCompanyDetails(
+    @CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() dto: LenderCompanyDetailsDto,
+  ) { return this.admin.correctLenderCompanyDetails(actor, id, dto); }
   @HttpCode(200) @Post('lenders/:id/support-session') supportSession(@CurrentUser() a: AuthUser, @Param('id') id: string) {
     return this.admin.createLenderSupportSession(a, id);
   }

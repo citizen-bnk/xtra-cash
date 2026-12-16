@@ -50,6 +50,7 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
     { href: '/developers', group: 'Partners & payroll', label: 'XTRA-API developers', icon: CodeXml },
     { href: '/kyc', group: 'People & access', label: 'KYC review', icon: UserCheck, badge: s?.kycPending },
     { href: '/lenders', group: 'Lending', label: 'Credit Mall lenders', icon: Store, badge: s?.lendersPendingReview, feature: 'personalLoans' },
+    { href: '/service-providers', group: 'Partners & payroll', label: 'Payment partners', icon: Landmark, feature: 'personalLoans' },
     { href: '/marketplace', group: 'Lending', label: 'Loan marketplace', icon: Tags, feature: 'personalLoans' },
     { href: '/money', group: 'Money & payments', label: 'Wallet funding & EFT', icon: Banknote, feature: 'walletTopups' },
     { href: '/funding', group: 'Money & payments', label: 'Lender funding', icon: Banknote, badge: s?.fundingPending, feature: 'personalLoans' },
@@ -70,6 +71,7 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
     { href: '/chat-integrations', group: 'Platform', label: 'Chat integrations', icon: MessagesSquare },
     { href: '/affiliates', group: 'Partners & payroll', label: 'Affiliates', icon: HandCoins, badge: (s?.commissionsPending ?? 0) + (s?.payoutsPending ?? 0) },
     { href: '/audit', group: 'Platform', label: 'Audit log', icon: ScrollText },
+    { href: '/legal-agreements', group: 'Platform', label: 'Legal agreements', icon: ScrollText },
     ...(me?.roles.includes('SUPER_ADMIN') ? [{ href: '/launch-controls', group: 'Platform', label: 'Launch controls', icon: Zap }] : []),
     { href: '/settings', group: 'Platform', label: 'Platform settings', icon: Settings },
   ];

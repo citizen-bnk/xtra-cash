@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { LAUNCH_CATEGORIES, LAUNCH_FEATURES, LAUNCH_MODES, type LaunchCategory, type LaunchCategoryRecord, type LaunchMode, type LaunchRecord } from '@xtra/shared';
 import { Alert, Button, Card, Loading, Modal, PageHeader, useApi, useAuth } from '@xtra/ui';
 import { Check, ChevronDown, CirclePause, Ellipsis, Eye, EyeOff, Rocket, Wrench } from 'lucide-react';
@@ -34,6 +35,7 @@ export default function LaunchControlsPage() {
   const allowed = me?.roles.includes('SUPER_ADMIN') ?? false;
   const records = useApi(c => allowed ? c.request<LaunchRecord[]>('GET', '/admin/launch-controls') : Promise.resolve([]), [allowed]);
   const categories = useApi(c => allowed ? c.request<LaunchCategoryRecord[]>('GET', '/admin/launch-control-categories') : Promise.resolve([]), [allowed]);
+  const providerCases = useApi(c => allowed ? c.request<{ id:string; status:string; referral_ready:boolean }[]>('GET','/admin/provider-onboarding/cases') : Promise.resolve([]), [allowed]);
   const [selected, setSelected] = useState<LaunchRecord | null>(null);
   const [mode, setMode] = useState<LaunchMode>('LIVE');
   const [reasonCode, setReasonCode] = useState<ReasonCode>('LAUNCH_READY');
@@ -83,6 +85,7 @@ export default function LaunchControlsPage() {
   return <div className="space-y-4" onClick={() => menuFeature && setMenuFeature(null)}>
     <PageHeader title="Launch controls" subtitle="Show or hide whole groups, or control each feature separately." actions={<Button variant="secondary" onClick={() => { void records.reload(); void categories.reload(); }}>Refresh</Button>} />
     {notice && <Alert tone="green">{notice}</Alert>}
+    {providerCases.data && <Card className="flex flex-wrap items-center gap-3 p-3"><span className="min-w-0 flex-1"><b className="block text-sm">Microlender provider onboarding</b><span className="text-xs text-muted">{providerCases.data.length} cases · {providerCases.data.filter(c=>c.referral_ready).length} ready for referral · provider approval does not switch on payment rails</span></span><Link href="/service-providers" className="rounded-lg border border-line px-3 py-2 text-xs font-bold text-brand-purple">Manage partners</Link></Card>}
     {(error || records.error || categories.error) && <Alert tone="red">{error || records.error || categories.error}</Alert>}
     {records.data && categories.data && <div className="space-y-3">
       {Object.entries(LAUNCH_CATEGORIES).map(([id, category]) => {

@@ -1,5 +1,6 @@
 import { lockBankReference } from './bank-reference';
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, HttpCode, Inject, Injectable, NotFoundException, Param, Post, Put, Req, ServiceUnavailableException, StreamableFile, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, HttpCode, Inject, Injectable, NotFoundException, Param, Post, Put, Req, ServiceUnavailableException, StreamableFile, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -13,9 +14,11 @@ import { parse } from '../payday/payday.dto';
 import { LoansService } from '../consumer/loans.service';
 import { RequiresLiveFeature } from '../common/launch-controls';
 import { platformSettings } from '../db/schema';
-import { formatWalletDepositDetails, WALLET_DEPOSIT_SETTINGS_KEY, type WalletDepositDetails } from '../common/wallet-deposit-settings';
+import { formatWalletDepositDetails, WALLET_DEPOSIT_SETTINGS_KEY, WALLET_PAYOUT_SETTINGS_KEY, type WalletAccountDetails, type WalletDepositDetails } from '../common/wallet-deposit-settings';
 import { FILE_STORAGE } from '../integrations/integrations.module';
 import type { FileStorage } from '../integrations/storage';
+import { analyzeVaultDocument } from './vault-document-analysis';
+import { cloudVisionCredential } from './google-cloud-auth';
 
 export function validateSignature(value: string) {
   if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value) || value.length > 180000)
@@ -39,6 +42,8 @@ const proofEmailEvent = z.object({ type: z.literal('email.received'), data: z.ob
 const proofAttachments = z.object({ data: z.array(z.object({ id: z.uuid(), filename: z.string().max(400), size: z.number().nonnegative(), content_type: z.string(), content_disposition: z.string().nullish(), download_url: z.url() })) });
 const proofMimeSignatures: Record<string, string> = { 'application/pdf': '255044462d', 'image/jpeg': 'ffd8ff', 'image/png': '89504e470d0a1a0a' };
 const proofLimit = 4 * 1024 * 1024;
+const depositBankProofKey = 'wallet.deposit.bankProof';
+const bankProofMime = new Map([['application/pdf','%PDF-'],['image/jpeg','\xff\xd8\xff'],['image/png','\x89PNG\r\n\x1a\n']]);
 
 function verifyResend(raw: Buffer | undefined, headers: Record<string, unknown>, secret: string) {
   const id = headers['svix-id'], timestamp = headers['svix-timestamp'], signature = headers['svix-signature'];
@@ -87,8 +92,9 @@ export class AccountWalletService {
       catch { depositReference = ''; }
     }
     if (!depositReference) { depositReference = profile.email?.trim() || profile.wallet_account_number; referenceSource = profile.email?.trim() ? 'Email address' : 'Wallet number'; }
+    const bankProof = await this.adminDepositSettings();
     return { walletCents, availableBalanceCents: walletCents, pendingCents, walletBalanceCents: walletCents + pendingCents,
-      bankDetails: await this.depositBankDetails(), depositReference, referenceSource,
+      bankDetails: await this.depositBankDetails(), bankProofAvailable: !!bankProof.proof, depositReference, referenceSource,
       proofInbox: process.env.WALLET_DEPOSIT_PROOF_INBOX?.trim() || 'pop@xtra-cash.com', deposits: deposits.rows };
   }
   async depositBankDetails() {
@@ -99,7 +105,60 @@ export class AccountWalletService {
   async adminDepositSettings() {
     const [row] = await this.db.select({ value: platformSettings.value }).from(platformSettings)
       .where(eq(platformSettings.key, WALLET_DEPOSIT_SETTINGS_KEY));
-    return row?.value && typeof row.value === 'object' ? row.value as WalletDepositDetails : null;
+    const [outgoing] = await this.db.select({ value: platformSettings.value }).from(platformSettings)
+      .where(eq(platformSettings.key, WALLET_PAYOUT_SETTINGS_KEY));
+    const [proof] = await this.db.select({ value: platformSettings.value }).from(platformSettings).where(eq(platformSettings.key, depositBankProofKey));
+    const p = proof?.value && typeof proof.value === 'object' ? proof.value as Record<string, unknown> : null;
+    return { ...(row?.value && typeof row.value === 'object' ? row.value as WalletDepositDetails : {}),
+      outgoing: outgoing?.value && typeof outgoing.value === 'object' ? outgoing.value as WalletAccountDetails : null,
+      proof: p ? { name: p.originalName, mimeType: p.mimeType, uploadedAt: p.uploadedAt, status: p.status,
+        summary: p.summary, extracted: p.extracted, confidenceBps: p.confidenceBps, url: '/admin/wallet/deposit-settings/proof' } : null };
+  }
+  async uploadDepositBankProof(actor: AuthUser, file?: Express.Multer.File) {
+    if (!actor.roles.includes('SUPER_ADMIN') || actor.supportSessionId) throw new ForbiddenException();
+    if (!file || file.size < 8 || file.size > proofLimit) throw new BadRequestException('Upload a bank confirmation PDF, JPG or PNG up to 4 MB.');
+    const signature = bankProofMime.get(file.mimetype);
+    if (!signature || !file.buffer.subarray(0, Buffer.byteLength(signature)).equals(Buffer.from(signature, 'binary')))
+      throw new BadRequestException('The file content does not match a supported bank confirmation format.');
+    const storageKey = await this.storage.put(file.buffer, file.originalname.replace(/[\x00-\x1f\x7f/\\]/g, '_').slice(0, 200) || 'bank-confirmation');
+    let analysis: { summary: string; fields: Record<string, unknown>; confidenceBps: number } | null = null;
+    let status = 'NEEDS_REVIEW';
+    try {
+      const credential = await cloudVisionCredential();
+      if (credential) {
+        const result = await analyzeVaultDocument(credential, 'BANK_CONFIRMATION', file.mimetype, file.buffer);
+        analysis = result.extraction;
+        status = 'EXTRACTED_REVIEW_REQUIRED';
+      }
+    } catch {
+      status = 'NEEDS_REVIEW';
+    }
+    const extracted = analysis?.fields ?? null;
+    const candidate = extracted ? {
+      bankName: typeof extracted.bankName === 'string' ? extracted.bankName : '',
+      accountName: typeof extracted.accountHolder === 'string' ? extracted.accountHolder : '',
+      accountNumber: typeof extracted.accountNumber === 'string' ? extracted.accountNumber : '',
+      branchCode: typeof extracted.branchCode === 'string' ? extracted.branchCode : '',
+    } : null;
+    const proof = { storageKey, originalName: file.originalname.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 200), mimeType: file.mimetype,
+      uploadedAt: new Date().toISOString(), status, summary: analysis?.summary ?? 'File retained securely. Automatic text extraction is unavailable; enter details manually and compare with this proof.',
+      extracted, confidenceBps: analysis?.confidenceBps ?? 0 };
+    await this.db.insert(platformSettings).values({ key: depositBankProofKey, value: proof })
+      .onConflictDoUpdate({ target: platformSettings.key, set: { value: proof, updatedAt: new Date() } });
+    await this.audit.log(actor, 'wallet.deposit_bank_proof_uploaded', 'platform_setting', depositBankProofKey,
+      { name: proof.originalName, mimeType: file.mimetype, status, confidenceBps: proof.confidenceBps });
+    return { status, proof: { name: proof.originalName, mimeType: proof.mimeType, uploadedAt: proof.uploadedAt,
+      status, summary: proof.summary, extracted, confidenceBps: proof.confidenceBps, url: '/admin/wallet/deposit-settings/proof' },
+      suggestedDetails: candidate };
+  }
+  async depositBankProofFile(actor: AuthUser) {
+    if (actor.supportSessionId) throw new ForbiddenException();
+    if (!actor.roles.some(role => ['ADMIN','SUPER_ADMIN','CONSUMER','LENDER','AFFILIATE','SALES_REP'].includes(role))) throw new ForbiddenException();
+    const [row] = await this.db.select({ value: platformSettings.value }).from(platformSettings).where(eq(platformSettings.key, depositBankProofKey));
+    const proof = row?.value && typeof row.value === 'object' ? row.value as Record<string, unknown> : null;
+    if (!proof || typeof proof.storageKey !== 'string' || typeof proof.originalName !== 'string' || typeof proof.mimeType !== 'string') throw new NotFoundException('Bank proof is not available.');
+    const content = await this.storage.get(proof.storageKey);
+    return new StreamableFile(content, { type: proof.mimeType, disposition: `attachment; filename*=UTF-8''${encodeURIComponent(proof.originalName)}` });
   }
   async saveDepositSettings(actor: AuthUser, body: unknown) {
     if (!actor.roles.includes('SUPER_ADMIN') || actor.supportSessionId) throw new ForbiddenException();
@@ -115,6 +174,21 @@ export class AccountWalletService {
     await this.audit.log(actor, 'wallet.deposit_bank_details.updated', 'platform_setting', WALLET_DEPOSIT_SETTINGS_KEY, {
       bankName: input.bankName, accountName: input.accountName, accountNumberLast4: input.accountNumber.replace(/\D/g, '').slice(-4),
       branchCode: input.branchCode,
+    });
+    return { details: input, configured: true };
+  }
+  async savePayoutSettings(actor: AuthUser, body: unknown) {
+    if (!actor.roles.includes('SUPER_ADMIN') || actor.supportSessionId) throw new ForbiddenException();
+    const input = parse(z.object({
+      bankName: z.string().trim().min(2).max(100),
+      accountName: z.string().trim().min(2).max(120),
+      accountNumber: z.string().trim().min(6).max(24).regex(/^[A-Za-z0-9 -]+$/),
+      branchCode: z.string().trim().min(3).max(12).regex(/^[A-Za-z0-9 -]+$/),
+    }).strict(), body);
+    await this.db.insert(platformSettings).values({ key: WALLET_PAYOUT_SETTINGS_KEY, value: input })
+      .onConflictDoUpdate({ target: platformSettings.key, set: { value: input, updatedAt: new Date() } });
+    await this.audit.log(actor, 'wallet.payout_bank_details.updated', 'platform_setting', WALLET_PAYOUT_SETTINGS_KEY, {
+      bankName: input.bankName, accountName: input.accountName, accountNumberLast4: input.accountNumber.replace(/\D/g, '').slice(-4), branchCode: input.branchCode,
     });
     return { details: input, configured: true };
   }
@@ -376,4 +450,15 @@ export class WalletDepositSettingsController {
   constructor(private service: AccountWalletService) {}
   @Get() get() { return this.service.adminDepositSettings(); }
   @Put() save(@CurrentUser() actor: AuthUser, @Body() body: unknown) { return this.service.saveDepositSettings(actor, body); }
+  @Put('outgoing') saveOutgoing(@CurrentUser() actor: AuthUser, @Body() body: unknown) { return this.service.savePayoutSettings(actor, body); }
+  @Post('proof') @UseInterceptors(FileInterceptor('file', { limits: { fileSize: proofLimit, files: 1 } }))
+  uploadProof(@CurrentUser() actor: AuthUser, @UploadedFile() file?: Express.Multer.File) { return this.service.uploadDepositBankProof(actor, file); }
+  @Get('proof') @Header('Cache-Control', 'private, no-store') @Header('X-Content-Type-Options', 'nosniff')
+  proof(@CurrentUser() actor: AuthUser) { return this.service.depositBankProofFile(actor); }
+}
+@Controller('me/wallet/deposit-bank-proof')
+export class CustomerDepositBankProofController {
+  constructor(private service: AccountWalletService) {}
+  @Get() @Header('Cache-Control', 'private, no-store') @Header('X-Content-Type-Options', 'nosniff')
+  get(@CurrentUser() actor: AuthUser) { return this.service.depositBankProofFile(actor); }
 }

@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { FeeCommitment } from './FeeCommitment';
+import { ProviderAgreements } from './ProviderAgreements';
 import { LenderCapacity } from '@xtra/ui';
 import { use, useState } from 'react';
 import { ArrowLeft, FileText } from 'lucide-react';
@@ -36,6 +37,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
   const [decision, setDecision] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [ncr, setNcr] = useState('');
+  const [companyEdit,setCompanyEdit]=useState<{name:string;registrationNumber:string}|null>(null);
   const [documentDecision, setDocumentDecision] = useState<{ id: string; status: 'ACCEPTED' | 'REJECTED'; name: string } | null>(null);
   const [documentComment, setDocumentComment] = useState('');
   const updateOffer = useAction(async (offerId: string, active: boolean, suspended = false) => {
@@ -58,6 +60,13 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
     await client.request('POST', `/admin/lenders/${id}/ncr`, { ncrNumber: ncr });
     toast('NCR number captured');
     lender.reload();
+  });
+  const saveCompanyDetails=useAction(async()=>{
+    if(!companyEdit) return;
+    await client.request('PUT',`/admin/lenders/${id}/company-details`,companyEdit);
+    toast('Company details corrected from the official record');
+    setCompanyEdit(null);
+    await lender.reload();
   });
   const docReview = useAction(async (docId: string, status: 'ACCEPTED' | 'REJECTED', comment?: string) => {
     await client.admin.reviewDocument(id, docId, status, comment);
@@ -88,6 +97,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
           <div className="flex items-center gap-2">
             <StatusBadge status={st} />
             <RecordActions label={`Actions for ${l.name}`} actions={[
+              ...(me?.roles.includes('SUPER_ADMIN')?[{label:'Correct company details',onSelect:()=>setCompanyEdit({name:l.name,registrationNumber:l.registrationNumber??''})}]:[]),
               {label:'Request documents or resend invitation',onSelect:()=>setRequesting(true)},
               ...(['DRAFT','REJECTED'].includes(st)?[{label:'Submit completed record',onSelect:()=>submitRecord.run(),disabled:submitRecord.loading}]:[]),
               ...(st === 'SUBMITTED' ? [{ label: 'Start accreditation review', onSelect: () => setDecision('UNDER_REVIEW') }] : []),
@@ -107,8 +117,17 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
           <Button type="submit" loading={requestDocuments.loading}>Queue email</Button>
         </form>
       </Modal>}
+      {companyEdit&&<Modal open title="Correct company details" onClose={()=>{if(!saveCompanyDetails.loading)setCompanyEdit(null);}}>
+        <div className="space-y-3"><Alert tone="amber">Use the current official CIPC record. This correction is audit-logged and does not change lender accreditation or signed agreements.</Alert>
+          <Field label="Legal company name"><Input value={companyEdit.name} onChange={e=>setCompanyEdit({...companyEdit,name:e.target.value})} maxLength={160}/></Field>
+          <Field label="CIPC registration number"><Input value={companyEdit.registrationNumber} onChange={e=>setCompanyEdit({...companyEdit,registrationNumber:e.target.value})} maxLength={32}/></Field>
+          {saveCompanyDetails.error&&<Alert tone="red">{saveCompanyDetails.error}</Alert>}
+          <div className="flex justify-end gap-2"><Button variant="secondary" disabled={saveCompanyDetails.loading} onClick={()=>setCompanyEdit(null)}>Cancel</Button><Button loading={saveCompanyDetails.loading} disabled={companyEdit.name.trim().length<2||companyEdit.registrationNumber.trim().length<6} onClick={()=>saveCompanyDetails.run()}>Save correction</Button></div>
+        </div>
+      </Modal>}
       {l.agencyOnboarding && <><PartnerChecklist entityKey={id} office /><LogoEditor lenderId={id}/></>}
       {l.agencyOnboarding && me?.roles.includes('SUPER_ADMIN') && <AgencyContract lenderId={id} />}
+      {me?.roles.some(r => r === 'ADMIN' || r === 'SUPER_ADMIN') && <ProviderAgreements lenderId={id} />}
       {!l.agencyOnboarding && <><FeeCommitment lenderId={id} />
       <LenderCapacity path={`/admin/lenders/${id}/capacity`} /></>}
       {l.assistedAccreditation && (

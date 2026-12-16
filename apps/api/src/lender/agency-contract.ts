@@ -32,7 +32,7 @@ function configuredTemplate() {
 }
 const consent = z.object({
   contractId: z.string().uuid(), digest: z.string().regex(/^[0-9a-f]{64}$/),
-  mark: safeLine(100), accept: z.literal(true), remember: z.boolean(),
+  accept: z.literal(true),
 }).strict();
 const id = (input: string) => parse(z.string().uuid(), input);
 const enabled = () => process.env.LENDER_AGENCY_ESIGN_ENABLED === 'true';
@@ -108,12 +108,24 @@ export class LenderAgencyContracts {
     const side = !lenderId && actor.id === c.lender_user_id ? 'LENDER' :
       lenderId && actor.id === c.platform_user_id ? 'PLATFORM' : null;
     const marks = await this.signatures(this.db,c.id);
-    const saved = side ? (await this.db.execute<{mark:string}>(sql`SELECT mark FROM lender_agency_signature_preferences
-      WHERE user_id=${actor.id}`)).rows[0]?.mark : undefined;
     return { planned: true, enabled: enabled(), id: c.id, digest: c.digest, snapshot: c.snapshot,
-      side, savedMark: saved, signatures: marks.map(m => ({ side:m.side, signedAt:m.signed_at })),
+      side, signatures: marks.map(m => ({ side:m.side, signedAt:m.signed_at })),
       canSign: enabled() && !!side && !marks.some(m => m.side === side) &&
         (side !== 'PLATFORM' || marks.some(m => m.side === 'LENDER')) };
+  }
+
+  async listAll(actor:AuthUser) {
+    realSession(actor);
+    if(!actor.roles.some(role=>role==='ADMIN'||role==='SUPER_ADMIN')) throw new ForbiddenException();
+    const [agency,uploaded]=await Promise.all([
+      this.db.execute(sql`SELECT c.id,c.lender_id,l.name AS lender_name,c.snapshot->>'version' AS version,c.digest,c.issued_at,c.superseded_at,
+        (SELECT count(*)::int FROM lender_agency_signatures s WHERE s.contract_id=c.id) AS signatures,
+        (SELECT count(*)::int FROM lender_agency_downloads d WHERE d.contract_id=c.id) AS downloads
+        FROM lender_agency_contracts c JOIN lender_orgs l ON l.id=c.lender_id ORDER BY c.issued_at DESC`),
+      this.db.execute(sql`SELECT a.id,a.lender_id,l.name AS lender_name,a.agreement_type,a.title,a.version,a.status,a.original_name,a.source_link,a.signed_by,a.signed_at,a.created_at,
+        (a.storage_key IS NOT NULL) AS has_file FROM lender_agreements a JOIN lender_orgs l ON l.id=a.lender_id ORDER BY a.updated_at DESC`),
+    ]);
+    return {agencyContracts:agency.rows,uploadedAgreements:uploaded.rows};
   }
 
   issue(actor: AuthUser, lenderId: string, input: z.infer<typeof issueInput>) {
@@ -174,21 +186,15 @@ export class LenderAgencyContracts {
       if (authId !== actor.id) throw new ForbiddenException('Only the named representative may sign for this company.');
       const name = side === 'LENDER' ? contract.snapshot.lenderRepresentative : contract.snapshot.platformRepresentative;
       const account = await tx.query.users.findFirst({where:and(eq(users.id,actor.id),eq(users.status,'ACTIVE'))});
-      if (!account || representative(account) !== name || input.mark !== name)
-        throw new BadRequestException('Type your full name exactly as it appears in the agreement. Contact compliance if it needs correction.');
+      if (!account || representative(account) !== name)
+        throw new BadRequestException('The named authorised representative must match the active account profile. Ask compliance to correct the agreement if needed.');
       const marks = await this.signatures(tx,contract.id);
       if (marks.some(m=>m.side===side)) return { signed:true, fullySigned:marks.length===2 };
       if (side === 'PLATFORM' && !marks.some(m=>m.side==='LENDER')) throw new ConflictException('The lender must sign first.');
-      await tx.execute(sql`INSERT INTO lender_agency_signatures(contract_id,side,user_id,mark,authentication_at)
-        VALUES(${contract.id},${side},${actor.id},${input.mark},${authenticatedAt})`);
-      if (input.remember) {
-        await tx.execute(sql`INSERT INTO lender_agency_signature_preferences(user_id,mark) VALUES(${actor.id},${input.mark})
-          ON CONFLICT(user_id) DO UPDATE SET mark=EXCLUDED.mark`);
-      } else {
-        await tx.execute(sql`DELETE FROM lender_agency_signature_preferences WHERE user_id=${actor.id}`);
-      }
+      await tx.execute(sql`INSERT INTO lender_agency_signatures(contract_id,side,user_id,mark,authentication_at,consent_version)
+        VALUES(${contract.id},${side},${actor.id},${name},${authenticatedAt},'agency-checkbox-v1')`);
       await this.audit.log(actor,'lender.agency_contract_signed','lender',org.id,
-        {contractId:contract.id,digest:contract.digest,side,consentVersion:'agency-esign-v1'},tx);
+        {contractId:contract.id,digest:contract.digest,side,consentVersion:'agency-checkbox-v1'},tx);
       if (side === 'PLATFORM') {
         await this.notify(tx,contract.lender_user_id,'agency-complete:'+contract.id,'Both parties signed the agency agreement',
           'The completed agreement is available in onboarding. Signing does not enable payment services.');
@@ -219,15 +225,18 @@ export class LenderAgencyContracts {
       'Legal approval reference: '+s.legalApprovalRef, '',
       ...s.terms.split('\n'), '', 'Electronic signing record',
       ...marks.map(m=>m.side+': '+m.mark+' | '+new Date(m.signed_at).toISOString()+' UTC | explicit consent on the snapshot above'),
-      'Consent (agency-esign-v1): I am authorised to sign for my company, have reviewed this exact agreement, and intend my typed name to be my electronic signature on it.',
-      'This is a generated evidence copy. A typed mark is not a certificate-based PDF signature.',
+      'Consent (agency-checkbox-v1): each named signatory authenticated recently, reviewed this exact agreement snapshot, and selected the explicit checkbox to sign electronically for their company.',
+      'This generated shareable copy includes the platform-recorded electronic signatures and download audit record. It is not a certificate-based PDF signature.',
       ...(format === 'docx' ? ['Editable reference copy; edits do not change the executed record.'] : []),
     ];
     const logo = s.logoVersionId ? (await this.db.execute<{png:Buffer}>(sql`SELECT png FROM lender_logo_versions
       WHERE id=${s.logoVersionId} AND lender_id=${org.id}`)).rows[0]?.png : undefined;
     if (s.logoVersionId && !logo) throw new ConflictException('The issued logo version is unavailable.');
     const brand = Object.hasOwn(s,'logoVersionId') ? {name:s.lenderName,logo:logo ? Buffer.from(logo) : undefined} : undefined;
-    return format === 'pdf' ? makeAgencyPdf(lines,brand) : makeAgencyDocx(lines,brand);
+    const bytes=format === 'pdf' ? await makeAgencyPdf(lines,brand) : makeAgencyDocx(lines,brand);
+    await this.db.execute(sql`INSERT INTO lender_agency_downloads(contract_id,lender_id,actor_id,format) VALUES(${c.id},${org.id},${actor.id},${format})`);
+    await this.audit.log(actor,'lender.agency_contract_downloaded','lender_agency_contract',c.id,{format,digest:c.digest});
+    return bytes;
   }
 }
 
@@ -264,4 +273,11 @@ export class OfficeAgencyContractController {
   async download(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Param('contractId') contractId:string,@Param('format') format:string,@Res() res:Response) {
     sendDocument(res,await this.agency.download(actor,id(lenderId),id(contractId),format),format);
   }
+}
+
+@Controller('admin/agency-contracts')
+@Roles('ADMIN','SUPER_ADMIN')
+export class OfficeAgencyContractListController {
+  constructor(private agency:LenderAgencyContracts) {}
+  @Get() list(@CurrentUser() actor:AuthUser) { return this.agency.listAll(actor); }
 }

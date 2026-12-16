@@ -4,7 +4,7 @@ import { Alert, Button, Card, Field, Input, Textarea } from './components';
 import { useAction, useApi, useClient } from './api';
 
 type ContractView = {
-  planned: boolean; enabled: boolean; id?: string; digest?: string; savedMark?: string;
+  planned: boolean; enabled: boolean; id?: string; digest?: string;
   template?: { version:string; terms:string; legalApprovalRef:string };
   preview?: { version:string; terms:string; lenderName:string; lenderCompany?:string; ncrNumber?:string };
   side?: 'LENDER' | 'PLATFORM'; canSign?: boolean;
@@ -57,31 +57,26 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
       </div>
       {downloadError && <Alert tone="red">{downloadError}</Alert>}
       {d.canSign && d.id && d.digest && <Sign key={d.id} url={url} id={d.id} digest={d.digest}
-        name={d.side==='PLATFORM'?s.platformRepresentative:s.lenderRepresentative} saved={d.savedMark} onChange={view.reload}/>}
+        name={d.side==='PLATFORM'?s.platformRepresentative:s.lenderRepresentative} onChange={view.reload}/>}
     </>}
     {!!lenderId && d.enabled && signed<2 && <Issue key={d.id??'new'} url={url} previous={s} template={d.template} digest={d.digest} onChange={view.reload}/>}
   </Card>;
 }
 
-function Sign({url,id,digest,name,saved,onChange}:{url:string;id:string;digest:string;name:string;saved?:string;onChange:()=>unknown}) {
+function Sign({url,id,digest,name,onChange}:{url:string;id:string;digest:string;name:string;onChange:()=>unknown}) {
   const client=useClient();
-  const [mark,setMark]=useState('');
   const [accept,setAccept]=useState(false);
-  const [remember,setRemember]=useState(false);
   const action=useAction(async()=>{
-    await client.request('POST',url+'/sign',{contractId:id,digest,mark,accept,remember});
-    setAccept(false);setMark('');await onChange();
+    await client.request('POST',url+'/sign',{contractId:id,digest,accept});
+    setAccept(false);await onChange();
   });
-  return <form className="space-y-3 rounded-xl border p-4" onSubmit={e=>{e.preventDefault();if(accept && mark.trim()===name) action.run();}}>
-    <Field label={'Type your full name: '+name}><Input value={mark} onChange={e=>setMark(e.target.value)} required maxLength={100} autoComplete="off"/></Field>
-    {saved===name && <Button type="button" variant="secondary" onClick={()=>setMark(saved)}>Use my saved typed name</Button>}
+  return <form className="space-y-3 rounded-xl border p-4" onSubmit={e=>{e.preventDefault();if(accept) action.run();}}>
+    <p className="text-sm">Signing as <strong>{name}</strong>. The signature record is attached to this exact agreement version and your authenticated account.</p>
     <label className="flex gap-2 text-sm"><input type="checkbox" checked={accept} onChange={e=>setAccept(e.target.checked)} required/>
-      I am authorised to sign for my company, have reviewed this exact agreement, and intend my typed name to be my electronic signature on it.</label>
-    <label className="flex gap-2 text-sm"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>
-      Remember my typed name for later. I will still have to approve each agreement.</label>
+      I am authorised to sign for my company, have reviewed this exact agreement, and agree to sign it electronically.</label>
     <p className="text-xs text-muted">Sign in again if more than five minutes have passed since you last authenticated.</p>
     {action.error && <Alert tone="red">{action.error}</Alert>}
-    <Button type="submit" loading={action.loading} disabled={!accept || mark.trim()!==name}>Sign this version</Button>
+    <Button type="submit" loading={action.loading} disabled={!accept}>Agree & sign</Button>
   </form>;
 }
 

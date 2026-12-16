@@ -52,7 +52,7 @@ function totals(text: string) {
 }
 function extract(type: VaultDocumentType, text: string): Record<string, string | number | null | string[]> {
   const allDates = [...new Set(dates(text))].sort();
-  if (type === 'CIPC_REGISTRATION') return {
+  if (type === 'CIPC_REGISTRATION' || type === 'CIPC_DIRECTOR_RECORD') return {
     legalName: label(text, ['enterprise name', 'company name', 'registered name', 'name of company']),
     registrationNumber: text.match(/\b(?:19|20)\d{2}\/\d{6}\/\d{2}\b/)?.[0] ?? label(text, ['registration number', 'enterprise number', 'company registration no']),
     registeredAddress: label(text, ['registered address', 'physical address', 'business address']),
@@ -87,7 +87,7 @@ function extract(type: VaultDocumentType, text: string): Record<string, string |
 function summary(type: VaultDocumentType, fields: Record<string, string | number | null | string[]>) {
   const money = (v: unknown) => typeof v === 'number' ? 'R' + (v / 100).toFixed(2) : 'not identified';
   const value = (key: string, fallback: string) => typeof fields[key] === 'string' && fields[key] ? String(fields[key]) : fallback;
-  if (type === 'CIPC_REGISTRATION') return `${value('legalName', 'Company name not identified')} · registration ${value('registrationNumber', 'number not identified')} · address ${value('registeredAddress', 'not identified')}. ${Array.isArray(fields.directors) && fields.directors.length ? fields.directors.length + ' director/member lines detected' : 'Directors not identified'}. Confirm names and registration details against the original.`;
+  if (type === 'CIPC_REGISTRATION' || type === 'CIPC_DIRECTOR_RECORD') return `${value('legalName', 'Company name not identified')} · registration ${value('registrationNumber', 'number not identified')} · address ${value('registeredAddress', 'not identified')}. ${Array.isArray(fields.directors) && fields.directors.length ? fields.directors.length + ' director/member lines detected' : 'Directors not identified'}. Confirm names and registration details against the original.`;
   if (type === 'NCR_CERTIFICATE') return `${value('registeredName', 'Provider name not identified')} · NCR number ${value('ncrNumber', 'not identified')} · issued ${value('issueDate', 'date not identified')} · expires ${value('expiryDate', 'not identified')}. Confirm against the original certificate.`;
   if (type === 'TAX_CLEARANCE') return `${value('companyName', 'Company not identified')} · tax reference ${value('taxReference', 'not identified')} · expires ${value('expiryDate', 'not identified')}. Sensitive PIN is available only in the extracted fields; confirm before use.`;
   if (type === 'BANK_CONFIRMATION') { const account = value('accountNumber', 'not identified'); return `${value('accountHolder', 'Account holder not identified')} · ${value('bankName', 'bank not identified')} · account ending ${account === 'not identified' ? account : account.replace(/\D/g, '').slice(-4)} · branch ${value('branchCode', 'not identified')}. Confirm account ownership before use.`; }

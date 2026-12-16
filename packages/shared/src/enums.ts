@@ -68,6 +68,7 @@ export type AccreditationStatus = (typeof AccreditationStatus)[keyof typeof Accr
 export const DocumentType = {
   NCR_CERTIFICATE: 'NCR_CERTIFICATE',
   CIPC_REGISTRATION: 'CIPC_REGISTRATION',
+  CIPC_DIRECTOR_RECORD: 'CIPC_DIRECTOR_RECORD',
   TAX_CLEARANCE: 'TAX_CLEARANCE',
   BANK_CONFIRMATION: 'BANK_CONFIRMATION',
   DIRECTOR_ID: 'DIRECTOR_ID',
@@ -78,6 +79,7 @@ export type DocumentType = (typeof DocumentType)[keyof typeof DocumentType];
 export const DOCUMENT_LABELS: Record<DocumentType, string> = {
   NCR_CERTIFICATE: 'NCR registration certificate',
   CIPC_REGISTRATION: 'CIPC company registration',
+  CIPC_DIRECTOR_RECORD: 'CIPC director record',
   TAX_CLEARANCE: 'SARS tax clearance / TCS pin',
   BANK_CONFIRMATION: 'Bank account confirmation letter',
   DIRECTOR_ID: 'Director ID document',

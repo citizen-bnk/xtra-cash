@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Banknote, Building2, ChevronDown, CreditCard, Landmark, Plus, Search, ShieldCheck, Smartphone, X } from 'lucide-react';
+import { Banknote, Building2, ChevronDown, CreditCard, FileText, Landmark, Plus, Search, ShieldCheck, Smartphone, X } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
 import { useApi, useAuth } from './api';
 import { CelebrationEffects } from './celebration-effects';
@@ -13,6 +13,7 @@ export type WalletTopUpSuccess = { title: string; amountCents: number; reference
 type Method = 'EFT' | 'CARD' | 'BANK' | 'DEBIT_CHECK' | 'PAYSHAP';
 type WalletDetails = {
   bankDetails: string | null;
+  bankProofAvailable?: boolean;
   depositReference: string;
   referenceSource: string;
   proofInbox?: string;
@@ -127,6 +128,13 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save your bank link request.'); }
     finally { setBankBusy(false); }
   }
+  async function downloadBankProof() {
+    try {
+      const blob = await client.blob('/me/wallet/deposit-bank-proof');
+      const url = URL.createObjectURL(blob), anchor = document.createElement('a');
+      anchor.href = url; anchor.download = 'XTRA-CASH-bank-confirmation'; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    } catch { setError('The bank confirmation could not be downloaded. Try again.'); }
+  }
 
   return <div className="space-y-2.5">
     {onlyBankLink && error && <Alert tone="red">{error}</Alert>}
@@ -165,6 +173,7 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
         {detailsExpanded && <div className="space-y-2 rounded-xl bg-brand-soft/50 p-3 text-xs">
           <p className="whitespace-pre-wrap">{data.data?.bankDetails || 'Deposit details are being set up.'}</p>
           <div className="flex items-center justify-between gap-2 border-t border-line pt-2"><span>Reference · {data.data?.referenceSource || 'Account'}</span><strong className="truncate font-mono">{data.data?.depositReference || '—'}</strong></div>
+          {data.data?.bankProofAvailable && <button type="button" onClick={()=>void downloadBankProof()} className="inline-flex items-center gap-1.5 pt-1 font-bold text-brand-purple"><FileText className="h-4 w-4"/>Download bank confirmation</button>}
         </div>}
         <div className="flex min-w-0 items-center gap-2 border-t border-line pt-2">
           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-[clamp(.62rem,2.7vw,.75rem)] leading-tight text-ink">

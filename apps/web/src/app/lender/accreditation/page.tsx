@@ -6,6 +6,7 @@ import { PartnerChecklist, LogoEditor, AgencyContract, Alert, Button, Card, Fiel
 import { openBlob } from '@/components/PortalShell';
 
 import { AccreditationGuide } from './AccreditationGuide';
+import { PlatformAgreements } from './PlatformAgreements';
 
 const STEPS = ['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'ACCREDITED'];
 
@@ -60,6 +61,7 @@ export default function AccreditationPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Accreditation" subtitle="XTRA-CASH only lists lenders who are NCR-registered and FICA-verified." actions={<StatusBadge status={o.accreditationStatus} />} />
+      <PlatformAgreements />
 
       {o.profileCompletion && <Card className="space-y-3">
         <div className="flex items-center justify-between gap-3"><div><h2 className="font-bold">Profile completion</h2><p className="text-xs text-muted">One personal profile shared across customer and lender access.</p></div><b className="text-xl text-brand-purple">{o.profileCompletion.overallPercent}%</b></div>

@@ -43,6 +43,7 @@ export const accreditationEnum = pgEnum('accreditation_status', ['DRAFT', 'SUBMI
 export const documentTypeEnum = pgEnum('document_type', [
   'NCR_CERTIFICATE',
   'CIPC_REGISTRATION',
+  'CIPC_DIRECTOR_RECORD',
   'TAX_CLEARANCE',
   'BANK_CONFIRMATION',
   'DIRECTOR_ID',

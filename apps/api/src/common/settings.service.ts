@@ -20,7 +20,9 @@ export const DEFAULT_SETTINGS: PlatformSettings = {
   commissionLenderAccreditedCents: 100000, // R1 000 when a referred lender is accredited
   commissionLoanOriginationBps: 100, // 1% of principal on loans taken by referred consumers
   minPayoutCents: 10000, // R100
-  platformBankDetails: 'XTRA-CASH (Pty) Ltd · Bank: FNB · Account: 62000000000 · Branch: 250655',
+  // Bank account details are managed in the protected project settings record.
+  // Never fall back to a placeholder account on customer or lender payment instructions.
+  platformBankDetails: '',
 };
 
 @Injectable()
