@@ -41,6 +41,6 @@ export function SignatureInput({ onChange }: { onChange: (value: string) => void
           onChange('');
         }}>Clear</Button>
       </div>}
-    <p className="text-xs text-muted">Your signature is saved to your profile for reuse.</p>
+    <p className="text-xs text-muted">Draw with your finger or mouse, or choose your saved signature.</p>
   </fieldset>;
 }

@@ -26,3 +26,6 @@ export { WebPushSettings } from './web-push-settings';
 export * from './agency-contract';
 export * from './partner-checklist';
 export * from './logo-editor';
+
+export * from './signature-input';
+export * from './signature-profile';

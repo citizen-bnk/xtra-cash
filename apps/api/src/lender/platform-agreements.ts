@@ -8,6 +8,9 @@ import { AuditService } from '../common/audit.service';
 import { PG_POOL } from '../common/db.module';
 import { makeAgencyPdf, validateContractText } from './agency-exports';
 import { parse } from '../payday/payday.dto';
+import { encryptIdentity, decryptIdentity } from '../auth/identity-crypto';
+import { validateSignature } from '../auth/signature-image';
+import { PDFDocument } from 'pdf-lib';
 
 const text=(max:number)=>z.string().trim().min(2).max(max);
 const agreementTypes=['XTRACASH_AGENCY_SAAS','SERVICE_FEES_SLA','DATA_PROCESSING','COLLECTIONS_ADMIN_AUTHORITY','PROVIDER_MERCHANT_TERMS','PROVIDER_MANDATE_TERMS','WHOLESALE_FACILITY','BACKUP_STEP_IN','NDA_NON_CIRCUMVENTION'] as const;
@@ -88,7 +91,11 @@ export class PlatformAgreementsService {
       return {...t,terms:accepted?t.accepted_terms:rendered,partySnapshot:fields,digest:accepted?t.digest:digest,signatory:signer,lenderId:o.id,accepted,accepted_at:accepted?t.accepted_at:null};
     });
   }
-  async accept(actor:AuthUser,templateId:string){
+  async accept(actor:AuthUser,templateId:string,signature:string,saveProfile:boolean,reviewedDigest:string){
+    const validated=validateSignature(signature);
+    try { const pdf=await PDFDocument.create(); await pdf.embedPng(Buffer.from(validated.split(',')[1],'base64')); }
+    catch { throw new BadRequestException('The signature image could not be read. Draw it again.'); }
+    const image=encryptIdentity(validated);
     const authenticatedAt=fresh(actor);requireRole(actor,'LENDER');
     const org=await this.pool.query('SELECT id,name,registration_number,ncr_number,contact_email,owner_user_id FROM lender_orgs WHERE owner_user_id=$1',[actor.id]);
     if(!org.rowCount)throw new NotFoundException('No lender profile is linked to this account.');
@@ -102,11 +109,14 @@ export class PlatformAgreementsService {
     let rendered=String(t.terms);for(const [key,value] of Object.entries(fields))rendered=rendered.split(key).join(value);
     if(/\{\{[^}]+\}\}/.test(rendered))throw new BadRequestException('This agreement contains an unknown profile field. Ask the administrator to correct the template.');
     const digest=createHash('sha256').update(JSON.stringify([t.id,t.version,o.id,actor.id,t.title,t.legal_approval_ref,rendered])).digest('hex');
+    if(digest!==reviewedDigest)throw new BadRequestException('The agreement changed. Refresh and review it again.');
     const existing=await this.pool.query('SELECT id,digest FROM platform_agreement_acceptances WHERE template_id=$1 AND lender_id=$2 AND user_id=$3 ORDER BY accepted_at DESC LIMIT 1',[templateId,o.id,actor.id]);
     if(existing.rowCount&&existing.rows[0].digest===digest)return {id:existing.rows[0].id,digest,accepted:true,alreadyAccepted:true};
-    const inserted=await this.pool.query(`INSERT INTO platform_agreement_acceptances(template_id,lender_id,user_id,title,agreement_type,version,legal_approval_ref,rendered_terms,party_snapshot,digest,signature_name,authentication_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12) RETURNING id,accepted_at`,[templateId,o.id,actor.id,t.title,t.agreement_type,t.version,t.legal_approval_ref,rendered,JSON.stringify(fields),digest,signer,authenticatedAt]);
-    await this.audit.log(actor,'legal.agreement_accepted','platform_agreement_acceptance',inserted.rows[0].id,{templateId,lenderId:o.id,version:t.version,digest,consentVersion:'checkbox-e-sign-v1'});
+    const inserted=await this.pool.query(`INSERT INTO platform_agreement_acceptances(template_id,lender_id,user_id,title,agreement_type,version,legal_approval_ref,rendered_terms,party_snapshot,digest,signature_name,authentication_at,image_encrypted)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13) RETURNING id,accepted_at`,[templateId,o.id,actor.id,t.title,t.agreement_type,t.version,t.legal_approval_ref,rendered,JSON.stringify(fields),digest,signer,authenticatedAt,image]);
+    if(saveProfile) await this.pool.query(`INSERT INTO user_signatures(user_id,image_encrypted) VALUES($1,$2)
+      ON CONFLICT(user_id) DO UPDATE SET image_encrypted=excluded.image_encrypted,updated_at=now()`,[actor.id,image]);
+    await this.audit.log(actor,'legal.agreement_accepted','platform_agreement_acceptance',inserted.rows[0].id,{templateId,lenderId:o.id,version:t.version,digest,consentVersion:'image-e-sign-v1'});
     return {id:inserted.rows[0].id,digest,accepted:true,acceptedAt:inserted.rows[0].accepted_at};
   }
   private async accepted(actor:AuthUser,id:string,admin=false){
@@ -119,10 +129,11 @@ export class PlatformAgreementsService {
     if(actual!==row.digest)throw new BadRequestException('Agreement integrity verification failed.');
     return row as Accepted&{lender_name:string;registration_number:string|null;ncr_number:string|null;first_name:string;last_name:string};
   }
-  private async pdfBytes(row:Accepted&{lender_name:string;registration_number:string|null;ncr_number:string|null;first_name:string;last_name:string}){
+  private async pdfBytes(row:Accepted&{lender_name:string;registration_number:string|null;ncr_number:string|null;first_name:string;last_name:string;image_encrypted?:string|null}){
     const lines=[row.title,`${row.agreement_type.replaceAll('_',' ')} · version ${row.version}`,'Agreement ID: '+row.id,'Digest: '+row.digest,'Legal approval reference: '+row.legal_approval_ref,'Accepted: '+new Date(row.accepted_at).toISOString(),'','Parties',`Lender: ${row.lender_name} · ${row.registration_number||''} · ${row.ncr_number||''}`,`Signatory: ${row.signature_name}`, 'Platform: XTRA-CASH (Pty) Ltd','','Agreement terms',...row.rendered_terms.split('\n'),'','Electronic signing record',`Accepted by ${row.signature_name} through the authenticated XTRA-CASH account at ${new Date(row.accepted_at).toISOString()}.`,`Consent: checkbox-e-sign-v1 · ${row.digest}`];
     await validateContractText(lines);
-    const bytes=await makeAgencyPdf(lines);
+    const images=row.image_encrypted?[{label:row.signature_name,png:Buffer.from(decryptIdentity(row.image_encrypted).split(',')[1],'base64')}]:[];
+    const bytes=await makeAgencyPdf(lines,undefined,images);
     return {bytes,name:`${row.title.replace(/[^a-z0-9]+/gi,'-')}-${row.version}-signed.pdf`};
   }
   async pdf(actor:AuthUser,id:string,admin=false){
@@ -169,7 +180,7 @@ export class PlatformAgreementsService {
 export class LenderPlatformAgreementsController{
   constructor(private service:PlatformAgreementsService){}
   @Get() list(@CurrentUser() actor:AuthUser){return this.service.lenderView(actor);}
-  @Post(':templateId/accept') accept(@CurrentUser() actor:AuthUser,@Param('templateId') id:string,@Body() body:unknown){parse(z.object({accepted:z.literal(true)}).strict(),body);return this.service.accept(actor,id);}
+  @Post(':templateId/accept') accept(@CurrentUser() actor:AuthUser,@Param('templateId') id:string,@Body() body:unknown){const input=parse(z.object({accepted:z.literal(true),signature:z.string().max(180000),saveProfile:z.boolean().default(false),digest:z.string().regex(/^[0-9a-f]{64}$/)}).strict(),body);return this.service.accept(actor,id,input.signature,input.saveProfile,input.digest);}
   @Get('acceptances/:id/pdf') @Header('Cache-Control','private, no-store') async download(@CurrentUser() actor:AuthUser,@Param('id') id:string,@Res() res:Response){const file=await this.service.pdf(actor,id);res.type('application/pdf').setHeader('Content-Disposition',`attachment; filename="${encodeURIComponent(file.name)}"`).send(Buffer.from(file.bytes));}
 }
 

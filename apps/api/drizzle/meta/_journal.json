@@ -484,6 +484,13 @@
       "when": 1797850000000,
       "tag": "0068_partner_nda",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797900000000,
+      "tag": "0069_agency_signature_images",
+      "breakpoints": true
     }
   ]
 }

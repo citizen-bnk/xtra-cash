@@ -11,6 +11,9 @@ import type { Db, DbOrTx } from '../db/client';
 import { lenderOrgs, users } from '../db/schema';
 import { parse } from '../payday/payday.dto';
 import { makeAgencyPdf, makeAgencyDocx, validateContractText } from './agency-exports';
+import { PDFDocument } from 'pdf-lib';
+import { encryptIdentity, decryptIdentity } from '../auth/identity-crypto';
+import { validateSignature } from '../auth/signature-image';
 
 const safeLine = (max: number) => z.string().trim().min(2).max(max).regex(/^[^\u0000-\u001f\u007f]+$/u);
 const issueInput = z.object({
@@ -32,7 +35,7 @@ function configuredTemplate() {
 }
 const consent = z.object({
   contractId: z.string().uuid(), digest: z.string().regex(/^[0-9a-f]{64}$/),
-  accept: z.literal(true),
+  accept: z.literal(true), signature: z.string().max(180000), saveProfile: z.boolean().default(false),
 }).strict();
 const id = (input: string) => parse(z.string().uuid(), input);
 const enabled = () => process.env.LENDER_AGENCY_ESIGN_ENABLED === 'true';
@@ -167,9 +170,15 @@ export class LenderAgencyContracts {
     });
   }
 
-  sign(actor: AuthUser, lenderId: string | undefined, input: z.infer<typeof consent>) {
+  async sign(actor: AuthUser, lenderId: string | undefined, input: z.infer<typeof consent>) {
     if (!enabled()) throw new ForbiddenException('Electronic signing is not enabled.');
     const authenticatedAt = freshSession(actor);
+    const signature=validateSignature(input.signature);
+    try {
+      const check=await PDFDocument.create();
+      await check.embedPng(Buffer.from(signature.split(',')[1],'base64'));
+    } catch { throw new BadRequestException('The signature image could not be read. Draw it again.'); }
+    const image = encryptIdentity(signature);
     return this.db.transaction(async tx => {
       const org = await this.organisation(tx,actor,lenderId,true);
       if (!org?.agencyOnboarding) throw new NotFoundException();
@@ -191,10 +200,12 @@ export class LenderAgencyContracts {
       const marks = await this.signatures(tx,contract.id);
       if (marks.some(m=>m.side===side)) return { signed:true, fullySigned:marks.length===2 };
       if (side === 'PLATFORM' && !marks.some(m=>m.side==='LENDER')) throw new ConflictException('The lender must sign first.');
-      await tx.execute(sql`INSERT INTO lender_agency_signatures(contract_id,side,user_id,mark,authentication_at,consent_version)
-        VALUES(${contract.id},${side},${actor.id},${name},${authenticatedAt},'agency-checkbox-v1')`);
+      await tx.execute(sql`INSERT INTO lender_agency_signatures(contract_id,side,user_id,mark,authentication_at,consent_version,image_encrypted)
+        VALUES(${contract.id},${side},${actor.id},${name},${authenticatedAt},'agency-image-consent-v1',${image})`);
+      if (input.saveProfile) await tx.execute(sql`INSERT INTO user_signatures(user_id,image_encrypted) VALUES(${actor.id},${image})
+        ON CONFLICT(user_id) DO UPDATE SET image_encrypted=excluded.image_encrypted,updated_at=now()`);
       await this.audit.log(actor,'lender.agency_contract_signed','lender',org.id,
-        {contractId:contract.id,digest:contract.digest,side,consentVersion:'agency-checkbox-v1'},tx);
+        {contractId:contract.id,digest:contract.digest,side,consentVersion:'agency-image-consent-v1'},tx);
       if (side === 'PLATFORM') {
         await this.notify(tx,contract.lender_user_id,'agency-complete:'+contract.id,'Both parties signed the agency agreement',
           'The completed agreement is available in onboarding. Signing does not enable payment services.');
@@ -225,7 +236,7 @@ export class LenderAgencyContracts {
       'Legal approval reference: '+s.legalApprovalRef, '',
       ...s.terms.split('\n'), '', 'Electronic signing record',
       ...marks.map(m=>m.side+': '+m.mark+' | '+new Date(m.signed_at).toISOString()+' UTC | explicit consent on the snapshot above'),
-      'Consent (agency-checkbox-v1): each named signatory authenticated recently, reviewed this exact agreement snapshot, and selected the explicit checkbox to sign electronically for their company.',
+      'Consent: each named signatory authenticated recently, reviewed this exact agreement snapshot, and selected the explicit checkbox to sign electronically for their company.',
       'This generated shareable copy includes the platform-recorded electronic signatures and download audit record. It is not a certificate-based PDF signature.',
       ...(format === 'docx' ? ['Editable reference copy; edits do not change the executed record.'] : []),
     ];
@@ -233,7 +244,9 @@ export class LenderAgencyContracts {
       WHERE id=${s.logoVersionId} AND lender_id=${org.id}`)).rows[0]?.png : undefined;
     if (s.logoVersionId && !logo) throw new ConflictException('The issued logo version is unavailable.');
     const brand = Object.hasOwn(s,'logoVersionId') ? {name:s.lenderName,logo:logo ? Buffer.from(logo) : undefined} : undefined;
-    const bytes=format === 'pdf' ? await makeAgencyPdf(lines,brand) : makeAgencyDocx(lines,brand);
+    const imageRows=(await this.db.execute<{side:Side;mark:string;image_encrypted:string|null}>(sql`SELECT side,mark,image_encrypted FROM lender_agency_signatures WHERE contract_id=${c.id} ORDER BY signed_at,side`)).rows;
+    const images=imageRows.filter(m=>m.image_encrypted).map(m=>({label:m.side+': '+m.mark,png:Buffer.from(decryptIdentity(m.image_encrypted!).split(',')[1],'base64')}));
+    const bytes=format === 'pdf' ? await makeAgencyPdf(lines,brand,images) : makeAgencyDocx(lines,brand,images);
     await this.db.execute(sql`INSERT INTO lender_agency_downloads(contract_id,lender_id,actor_id,format) VALUES(${c.id},${org.id},${actor.id},${format})`);
     await this.audit.log(actor,'lender.agency_contract_downloaded','lender_agency_contract',c.id,{format,digest:c.digest});
     return bytes;

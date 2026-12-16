@@ -83,7 +83,8 @@ async function main() {
     const {body:first}=await http().post(officePath+'/issue').set(staff).send(terms).expect(check(201));
     const {body:second}=await http().post(officePath+'/issue').set(staff).send({...terms,version:'synthetic-2',replaceDigest:first.digest}).expect(check(201));
     assert.notEqual(first.digest,second.digest);
-    const approval=(c,mark,remember=false)=>({contractId:c.id,digest:c.digest,mark,accept:true,remember});
+    const signature='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAABACAAAAADQNvZiAAAA7ElEQVR4nO3ZkQLCAABF0cfjOI7jOI7HcRzHcRzHcTwej8d9Qp9xoMdHrt9k2Gx3+8PxNJ4v19v98Xy9P9O8rN8/gegADdEBGqIDNEQHaIgO0BAdoCE6QEN0gIboAA3RARqiAzREB2iIDtAQHaAhOkBDdIAGHqAhOkBDdICG6AAN0QEaogM0RAdw4AEYogM0dIzoAA0dIzpAQ8eIDtDQMaIDNHSM6AANHSM6QEPHiA7Q0DGiAzTwAA0dIzpAQ8eIDtDQMaIDOPAADB0jOkBDx4gO0NAxogM0dIzoAA0dIzpAQ8eIDtDQMaIDNPwA0H3+YhQmS8UAAAAASUVORK5CYII=';
+    const approval=(c,mark,remember=false)=>({contractId:c.id,digest:c.digest,signature,accept:true,saveProfile:remember});
     const lenderSign = (account,body,status) => http().post(lenderPath+'/sign').set(account).send(body).expect(check(status));
     await lenderSign(lender,approval(first,'Test Lender'),409);
     await http().post(officePath+'/sign').set(staff).send(approval(second,'Test Admin')).expect(check(409));
@@ -100,7 +101,10 @@ async function main() {
     const {body:done}=await http().post(officePath+'/sign').set(staff).send(approval(second,'Test Admin')).expect(check(201));
     assert.equal(done.fullySigned,true);
     const {body:state}=await http().get(lenderPath).set(lender).expect(check(200));
-    assert.equal(state.savedMark,'Test Lender');
+    const {body:profileSignature}=await http().get('/me/signature').set(lender).expect(check(200));
+    assert.equal(profileSignature.signature,signature);
+    const {body:staffSignature}=await http().get('/me/signature').set(staff).expect(check(200));
+    assert.equal(staffSignature.signature,null);
     assert.equal(state.signatures.length,2);
     assert.equal(state.canSign,false);
     assert.equal(state.snapshot.version,'synthetic-2');
@@ -117,6 +121,7 @@ async function main() {
     const word=await getExport('docx');
     assert.match(word.headers['content-type'],/wordprocessingml/);
     assert.equal(word.body.readUInt32LE(),0x04034b50);
+    assert.ok(word.body.includes(Buffer.from('word/media/signature0.png')));
     assert.ok(word.body.includes(Buffer.from('Test Admin')));
     assert.ok(word.body.includes(Buffer.from(second.digest)));
     assert.ok(word.body.includes(Buffer.from('Editable reference copy')));

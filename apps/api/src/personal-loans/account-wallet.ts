@@ -1,5 +1,5 @@
 import { lockBankReference } from './bank-reference';
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, HttpCode, Inject, Injectable, NotFoundException, Param, Post, Put, Req, ServiceUnavailableException, StreamableFile, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, HttpCode, Inject, Injectable, NotFoundException, Param, Post, Put, Req, ServiceUnavailableException, StreamableFile, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { eq, sql } from 'drizzle-orm';
@@ -20,16 +20,8 @@ import type { FileStorage } from '../integrations/storage';
 import { analyzeVaultDocument } from './vault-document-analysis';
 import { cloudVisionCredential } from './google-cloud-auth';
 
-export function validateSignature(value: string) {
-  if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value) || value.length > 180000)
-    throw new BadRequestException('Draw your signature in the signature box.');
-  const image = Buffer.from(value.split(',')[1], 'base64');
-  if (image.length < 200 || image.subarray(0,8).toString('hex') !== '89504e470d0a1a0a'
-    || image.readUInt32BE(16) < 1 || image.readUInt32BE(20) < 1
-    || image.readUInt32BE(16) > 2000 || image.readUInt32BE(20) > 1000)
-    throw new BadRequestException('The signature image is invalid. Draw it again.');
-  return value;
-}
+import { validateSignature } from '../auth/signature-image';
+export { validateSignature } from '../auth/signature-image';
 export async function saveAgreementSignature(tx: DbOrTx, agreementId: string, userId: string, digest: string, image: string) {
   const encrypted = encryptIdentity(validateSignature(image));
   await tx.execute(sql`INSERT INTO agreement_signatures(agreement_id,user_id,digest,image_encrypted)
@@ -64,7 +56,21 @@ export class AccountWalletService {
     const result = await this.db.execute<{ image_encrypted: string }>(sql`SELECT image_encrypted FROM user_signatures WHERE user_id=${userId}`);
     return { signature: result.rows[0] ? decryptIdentity(result.rows[0].image_encrypted) : null };
   }
+  signatureSession(actor:AuthUser) {
+    const now=Math.floor(Date.now()/1000);
+    if(actor.supportSessionId || !actor.sessionId || !actor.authenticatedAt || now-actor.authenticatedAt>300 || actor.authenticatedAt>now+10)
+      throw new ForbiddenException('Sign in again to change your saved signature.');
+  }
+  async removeSignature(actor:AuthUser) {
+    this.signatureSession(actor);
+    await this.db.transaction(async tx=>{
+      await tx.execute(sql`DELETE FROM user_signatures WHERE user_id=${actor.id}`);
+      await this.audit.log(actor,'profile.signature_removed','user',actor.id,{},tx);
+    });
+    return {ok:true};
+  }
   async saveSignature(actor: AuthUser, body: unknown) {
+    this.signatureSession(actor);
     const input = parse(z.object({ signature: z.string().max(180000) }).strict(), body);
     const image = encryptIdentity(validateSignature(input.signature));
     await this.db.transaction(async tx => {
@@ -417,7 +423,11 @@ export class AccountWalletService {
 @Controller('me')
 export class AccountWalletController {
   constructor(private service: AccountWalletService) {}
-  @Get('signature') signature(@CurrentUser() actor: AuthUser) { return this.service.signature(actor.id); }
+  @Get('signature') @Header('Cache-Control','private, no-store') signature(@CurrentUser() actor: AuthUser) {
+    this.service.signatureSession(actor);
+    return this.service.signature(actor.id);
+  }
+  @Delete('signature') removeSignature(@CurrentUser() actor:AuthUser) { return this.service.removeSignature(actor); }
   @Put('signature') saveSignature(@CurrentUser() actor: AuthUser,@Body() body:unknown) { return this.service.saveSignature(actor,body); }
   @Get('wallet/deposits') wallet(@CurrentUser() actor:AuthUser) { return this.service.wallet(actor); }
   @RequiresLiveFeature('walletTopups') @Post('wallet/deposits') request(@CurrentUser() actor:AuthUser,@Body() body:unknown) { return this.service.requestDeposit(actor,body); }

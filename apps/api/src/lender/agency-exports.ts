@@ -15,7 +15,8 @@ export async function validateContractText(values: string[]) {
 }
 
 type Brand = { name:string; logo?:Buffer };
-export async function makeAgencyPdf(lines: string[], brand?:Brand) {
+type SignedImage = { label:string; png:Buffer };
+export async function makeAgencyPdf(lines: string[], brand?:Brand, signatures:SignedImage[] = []) {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   let page = pdf.addPage([595.28,841.89]);
@@ -44,6 +45,16 @@ export async function makeAgencyPdf(lines: string[], brand?:Brand) {
     }
     draw(line,size);
   });
+  if (signatures.length) {
+    const signedPage=pdf.addPage([595.28,841.89]); header(signedPage);
+    signedPage.drawText('Recorded electronic signatures',{font,size:14,x:49,y:770});
+    for (const [index,signature] of signatures.entries()) {
+      const y=715-index*160, image=await pdf.embedPng(signature.png);
+      signedPage.drawText(signature.label,{font,size:10,x:49,y});
+      const scale=Math.min(220/image.width,85/image.height);
+      signedPage.drawImage(image,{x:49,y:y-100,width:image.width*scale,height:image.height*scale});
+    }
+  }
   return pdf.save();
 }
 
@@ -75,7 +86,7 @@ function zip(entries: Record<string,string|Buffer>) {
   return Buffer.concat([...local,...central,end]);
 }
 
-export function makeAgencyDocx(lines:string[], brand?:Brand) {
+export function makeAgencyDocx(lines:string[], brand?:Brand, signatures:SignedImage[] = []) {
   const width=brand?.logo?.readUInt32BE(16) || 120, height=brand?.logo?.readUInt32BE(20) || 32;
   const scale=Math.min(120/width,32/height);
   const cx=Math.round(width*scale*9525), cy=Math.round(height*scale*9525);
@@ -86,11 +97,22 @@ export function makeAgencyDocx(lines:string[], brand?:Brand) {
     ...(brand.logo ? {'word/media/lender.png':brand.logo,
       'word/_rels/header1.xml.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdImage" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/lender.png"/></Relationships>'} : {}),
   } : {};
+  const signatureParts:Record<string,string|Buffer> = {};
+  const signatureParagraphs=signatures.map((signature,index)=>{
+    const width=signature.png.readUInt32BE(16), height=signature.png.readUInt32BE(20);
+    const scale=Math.min(220/width,85/height), cx=Math.round(width*scale*9525), cy=Math.round(height*scale*9525);
+    signatureParts['word/media/signature'+index+'.png']=signature.png;
+    return '<w:p><w:r><w:t>'+xml(signature.label)+'</w:t></w:r></w:p>'+
+      `<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${index+2}" name="Recorded signature"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${index+2}" name="Recorded signature"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdSignature${index}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+  }).join('');
+  if(signatures.length) signatureParts['word/_rels/document.xml.rels']='<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    (brand?'<Relationship Id="rIdHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>':'')+
+    signatures.map((_,index)=>`<Relationship Id="rIdSignature${index}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/signature${index}.png"/>`).join('')+'</Relationships>';
   return zip({
-    ...headerParts,
-    '[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' + (brand ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Default Extension="png" ContentType="image/png"/>' : '') + '</Types>',
+    ...headerParts, ...signatureParts,
+    '[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' + (brand ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Default Extension="png" ContentType="image/png"/>' : '') + (signatures.length && !brand ? '<Default Extension="png" ContentType="image/png"/>' : '') + '</Types>',
     '_rels/.rels':'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
     'word/document.xml':'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'+
-      lines.map((line,i)=>'<w:p><w:r>'+(i===0?'<w:rPr><w:b/><w:sz w:val="30"/></w:rPr>':'')+'<w:t xml:space="preserve">'+xml(line)+'</w:t></w:r></w:p>').join('')+(brand ? '<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/></w:sectPr>' : '')+'</w:body></w:document>',
+      lines.map((line,i)=>'<w:p><w:r>'+(i===0?'<w:rPr><w:b/><w:sz w:val="30"/></w:rPr>':'')+'<w:t xml:space="preserve">'+xml(line)+'</w:t></w:r></w:p>').join('')+signatureParagraphs+(brand ? '<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/></w:sectPr>' : '')+'</w:body></w:document>',
   });
 }

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Alert, Button, Card, Field, Input, Textarea } from './components';
 import { useAction, useApi, useClient } from './api';
+import { SignatureInput } from './signature-input';
 
 type ContractView = {
   planned: boolean; enabled: boolean; id?: string; digest?: string;
@@ -66,17 +67,21 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
 function Sign({url,id,digest,name,onChange}:{url:string;id:string;digest:string;name:string;onChange:()=>unknown}) {
   const client=useClient();
   const [accept,setAccept]=useState(false);
+  const [signature,setSignature]=useState('');
+  const [saveProfile,setSaveProfile]=useState(false);
   const action=useAction(async()=>{
-    await client.request('POST',url+'/sign',{contractId:id,digest,accept});
+    await client.request('POST',url+'/sign',{contractId:id,digest,accept,signature,saveProfile});
     setAccept(false);await onChange();
   });
   return <form className="space-y-3 rounded-xl border p-4" onSubmit={e=>{e.preventDefault();if(accept) action.run();}}>
     <p className="text-sm">Signing as <strong>{name}</strong>. The signature record is attached to this exact agreement version and your authenticated account.</p>
+    <SignatureInput onChange={setSignature}/>
+    <label className="flex gap-2 text-sm"><input type="checkbox" checked={saveProfile} onChange={e=>setSaveProfile(e.target.checked)}/> Save this signature to my profile</label>
     <label className="flex gap-2 text-sm"><input type="checkbox" checked={accept} onChange={e=>setAccept(e.target.checked)} required/>
       I am authorised to sign for my company, have reviewed this exact agreement, and agree to sign it electronically.</label>
     <p className="text-xs text-muted">Sign in again if more than five minutes have passed since you last authenticated.</p>
     {action.error && <Alert tone="red">{action.error}</Alert>}
-    <Button type="submit" loading={action.loading} disabled={!accept}>Agree & sign</Button>
+    <Button type="submit" loading={action.loading} disabled={!accept || !signature}>Agree & sign</Button>
   </form>;
 }
 
