@@ -92,16 +92,25 @@ function Sign({url,id,digest,name,onChange}:{url:string;id:string;digest:string;
 function Issue({url,digest,previous,template,onChange}:{url:string;digest?:string;previous?:ContractView['snapshot'];template?:ContractView['template'];onChange:()=>unknown}) {
   const client=useClient();
   const [open,setOpen]=useState(false);
+  const choices=useApi(c=>c.request<{lender:{id:string;name:string;email:string|null}|null;platform:{id:string;name:string;email:string|null}[];defaultPlatformId:string;documentTitle:string}>('GET',url+'/signatories'),[url]);
+  const [platformId,setPlatformId]=useState('');
   const action=useAction(async(form:HTMLFormElement)=>{
     const data=new FormData(form);
     const f=Object.fromEntries(['version','terms','legalApprovalRef','lenderAuthorityRef','platformAuthorityRef','approved'].map(key=>[key,data.get(key)]));
     await client.request('POST',url+'/issue',{version:f.version,terms:f.terms,legalApprovalRef:f.legalApprovalRef,
-      lenderAuthorityRef:f.lenderAuthorityRef,platformAuthorityRef:f.platformAuthorityRef,approved:f.approved==='on',...(digest?{replaceDigest:digest}:{})});
+      lenderAuthorityRef:f.lenderAuthorityRef,platformAuthorityRef:f.platformAuthorityRef,approved:f.approved==='on',platformUserId:platformId||choices.data?.defaultPlatformId,...(digest?{replaceDigest:digest}:{})});
     setOpen(false);await onChange();
   });
   if (!open) return <Button variant="secondary" onClick={()=>setOpen(true)}>{digest?'Prepare replacement version':'Prepare approved agreement'}</Button>;
   return <form className="space-y-3 rounded-xl border p-4" onSubmit={e=>{e.preventDefault();action.run(e.currentTarget);}}>
-    <p className="text-sm">Only issue final counsel-approved terms. Issuing notifies the lender. Replacing a version does not carry any old signature forward. You will be named as the XTRA-CASH signatory.</p>
+    <p className="text-sm">Select the signatory and confirm the approved details before issuing.</p>
+    {choices.error&&<Alert tone="red">{choices.error}</Alert>}
+    <Field label="Document title"><Input readOnly value={choices.data?.documentTitle??'Loading title…'}/></Field>
+    <Field label="Lender signatory"><Input readOnly value={choices.data?.lender?.name??'No active lender representative'}/></Field>
+    <Field label="XTRA-CASH signatory"><select className="h-10 w-full rounded-xl border border-line bg-white px-3 text-sm" value={platformId||choices.data?.defaultPlatformId||''} onChange={e=>setPlatformId(e.target.value)} required>
+      <option value="" disabled>Select a signatory</option>
+      {choices.data?.platform.map(p=><option key={p.id} value={p.id}>{p.name}{p.email?' · '+p.email:''}</option>)}
+    </select></Field>
     <Field label="Approved template version"><Input name="version" maxLength={80} defaultValue={previous?.version ?? template?.version} required/></Field>
     <Field label="Counsel-approved complete terms"><Textarea name="terms" rows={10} minLength={150} maxLength={22000} defaultValue={previous?.terms ?? template?.terms} required/></Field>
     <Field label="Legal approval reference (no sensitive data)"><Input name="legalApprovalRef" defaultValue={previous?.legalApprovalRef ?? template?.legalApprovalRef} required maxLength={150}/></Field>
@@ -109,7 +118,7 @@ function Issue({url,digest,previous,template,onChange}:{url:string;digest?:strin
     <Field label="XTRA-CASH signatory authority reference"><Input name="platformAuthorityRef" defaultValue={previous?.platformAuthorityRef} required maxLength={150}/></Field>
     <label className="flex gap-2 text-sm"><input type="checkbox" name="approved" required/>Counsel approved these terms and both signatories’ authority has been checked.</label>
     {action.error && <Alert tone="red">{action.error}</Alert>}
-    <Button type="submit" loading={action.loading}>Issue for lender signature</Button>
+    <Button type="submit" loading={action.loading} disabled={!choices.data?.lender||!choices.data.platform.some(p=>p.id===(platformId||choices.data?.defaultPlatformId))}>Issue for lender signature</Button>
     <Button type="button" variant="secondary" onClick={()=>setOpen(false)}>Cancel</Button>
   </form>;
 }

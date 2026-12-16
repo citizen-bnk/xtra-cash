@@ -80,6 +80,10 @@ async function main() {
       terms:'A synthetic test agreement for the test lender and test platform. This document permits review and training only. The test lender supplies any lending decisions. No platform custody or real payments are authorised.',
       lenderAuthorityRef:'test lender authority',platformAuthorityRef:'test platform authority',
       legalApprovalRef:'test legal approval',approved:true};
+    const {body:signers}=await http().get(officePath+'/signatories').set(staff).expect(check(200));
+    assert.equal(signers.lender.name,'Test Lender');
+    assert.ok(signers.platform.some(x=>x.id===admin.id));
+    await http().get(officePath+'/signatories').set(lender).expect(check(403));
     const {body:first}=await http().post(officePath+'/issue').set(staff).send(terms).expect(check(201));
     const {body:second}=await http().post(officePath+'/issue').set(staff).send({...terms,version:'synthetic-2',replaceDigest:first.digest}).expect(check(201));
     assert.notEqual(first.digest,second.digest);

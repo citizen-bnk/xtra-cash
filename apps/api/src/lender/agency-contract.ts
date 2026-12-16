@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, Injectable, NotFoundException, Param, Post, Res, ServiceUnavailableException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, arrayContains, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
 import { AuditService } from '../common/audit.service';
@@ -21,6 +21,7 @@ const issueInput = z.object({
   version: safeLine(80), legalApprovalRef: safeLine(150),
   lenderAuthorityRef: safeLine(150), platformAuthorityRef: safeLine(150),
   replaceDigest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  platformUserId: z.string().uuid().optional(),
   approved: z.literal(true),
 }).strict();
 const approvedTemplate = issueInput.pick({version:true,terms:true,legalApprovalRef:true});
@@ -117,6 +118,20 @@ export class LenderAgencyContracts {
         (side !== 'PLATFORM' || marks.some(m => m.side === 'LENDER')) };
   }
 
+  async signatories(actor:AuthUser,lenderId:string) {
+    if(!platformRole(actor))throw new ForbiddenException();
+    const org=await this.organisation(this.db,actor,lenderId);
+    if(!org?.agencyOnboarding)throw new NotFoundException('Lender onboarding record not found.');
+    const lender=await this.db.query.users.findFirst({where:and(eq(users.id,org.ownerUserId),eq(users.status,'ACTIVE'))});
+    const platform=(await this.db.select({id:users.id,firstName:users.firstName,lastName:users.lastName,email:users.email})
+      .from(users).where(and(eq(users.status,'ACTIVE'),arrayContains(users.roles,['SUPER_ADMIN']))).limit(100))
+      .filter(u=>u.id!==org.ownerUserId);
+    const describe=(u:typeof platform[number])=>({id:u.id,name:[u.firstName,u.lastName].join(' ').trim(),email:u.email});
+    const current=await this.current(this.db,org.id);
+    return {lender:lender&&lender.roles.includes('LENDER')?describe(lender):null,platform:platform.map(describe),defaultPlatformId:current?.platform_user_id??actor.id,
+      documentTitle:'Limited credit agency and software services agreement — '+org.name};
+  }
+
   async listAll(actor:AuthUser) {
     realSession(actor);
     if(!actor.roles.some(role=>role==='ADMIN'||role==='SUPER_ADMIN')) throw new ForbiddenException();
@@ -147,8 +162,8 @@ export class LenderAgencyContracts {
         throw new BadRequestException('Confirm the lender registration and select separate company representatives.');
       const claimed = await tx.execute(sql`SELECT id FROM lender_onboarding_invites WHERE lender_id=${org.id} AND claimed_at IS NOT NULL LIMIT 1`);
       const lu = await tx.query.users.findFirst({where:eq(users.id,org.ownerUserId)});
-      const pu = await tx.query.users.findFirst({where:eq(users.id,actor.id)});
-      if (!claimed.rows.length || !lu?.roles.includes('LENDER') || lu.status !== 'ACTIVE' || !pu)
+      const pu = await tx.query.users.findFirst({where:eq(users.id,input.platformUserId??actor.id)});
+      if (!claimed.rows.length || !lu?.roles.includes('LENDER') || lu.status !== 'ACTIVE' || !pu || pu.status!=='ACTIVE' || !pu.roles.includes('SUPER_ADMIN') || pu.id===lu.id)
         throw new BadRequestException('The invited representative must claim their lender account first.');
       const previous = await this.current(tx,org.id);
       if (previous) {
@@ -407,6 +422,8 @@ export class LenderAgencyContractController {
 @Roles('SUPER_ADMIN')
 export class OfficeAgencyContractController {
   constructor(private agency:LenderAgencyContracts) {}
+  @Get('signatories') @Header('Cache-Control','private, no-store')
+  signatories(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string){return this.agency.signatories(actor,id(lenderId));}
   @Get() @Header('Cache-Control','private, no-store') read(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string) { return this.agency.read(actor,id(lenderId)); }
   @Post('issue') @Throttle({default:{limit:5,ttl:60000}})
   issue(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown) { return this.agency.issue(actor,id(lenderId),parse(issueInput,input)); }

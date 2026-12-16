@@ -305,7 +305,7 @@ export function PersonalSettlementView({
           {ag.acceptedAt ? <p className="text-sm text-muted">Signed {new Date(ag.acceptedAt).toLocaleDateString('en-ZA')}</p> :
             <p className="text-xs text-muted">Offer expires {new Date(ag.expiresAt).toLocaleDateString('en-ZA')}</p>}
           {reviewer && !isOffice && d.application.status === 'ACCEPTED' && <p className="rounded-xl bg-brand-soft p-3 text-sm">Pay the principal to the XTRA-CASH settlement account using reference <strong>{d.depositReference}</strong>.</p>}
-          {ag.lenderSignatureRequired && !ag.lenderSignedAt && d.application.status==='OFFERED' && <Alert tone="amber">Awaiting the lender’s signature.</Alert>}
+          {ag.lenderSignatureRequired && !ag.lenderSignedAt && d.application.status==='OFFERED' && <Alert tone="amber">Awaiting the lenderâ€™s signature.</Alert>}
           {ag.lenderSignedAt && <p className="text-sm text-muted">Lender signed {new Date(ag.lenderSignedAt).toLocaleString('en-ZA')}.</p>}
           {reviewer && !officeView && ag.lenderSignatureRequired && !ag.lenderSignedAt && d.application.status==='OFFERED' && <div className="space-y-3 rounded-xl border p-4">
             <h3 className="font-bold">Lender signature</h3>

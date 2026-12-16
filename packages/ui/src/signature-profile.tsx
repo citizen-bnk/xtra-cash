@@ -38,7 +38,7 @@ export function SignatureProfile() {
       <Button variant="secondary" onClick={()=>{setEditing(false);setImage('');}}>Cancel</Button></div></>}
     {!!authorizations.data?.length&&<div className="space-y-2"><h3 className="font-semibold">Pending signing authorisations</h3>
       {authorizations.data.map(a=><div key={a.id} className="flex items-center gap-2 rounded-lg border p-2 text-sm">
-        <span className="flex-1">{a.lender_name} · v{a.version} · expires {new Date(a.expires_at).toLocaleString()}</span>
+        <span className="flex-1">{a.lender_name} Â· v{a.version} Â· expires {new Date(a.expires_at).toLocaleString()}</span>
         <Button size="sm" variant="secondary" loading={revoke.loading} onClick={()=>revoke.run(a.id)}>Revoke</Button>
       </div>)}</div>}
     {(save.error||remove.error||revoke.error||authorizations.error)&&<Alert tone="red">{save.error||remove.error||revoke.error||authorizations.error}</Alert>}
