@@ -67,12 +67,15 @@ export class PartnerCompliance {
  private office(actor:AuthUser) {
   if(actor.supportSessionId || !actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN')) throw new ForbiddenException();
  }
- private superAdmin(actor:AuthUser) {
-  if(actor.supportSessionId || !actor.roles.includes('SUPER_ADMIN'))throw new ForbiddenException('Only a super admin can authorize forwarding.');
+ async officeInboxes(actor:AuthUser) {
+  this.office(actor);
+  return (await this.db.execute(sql`SELECT c.entity_key AS key,l.name,c.inbox_address AS address
+   FROM partner_compliance_cases c JOIN lender_orgs l ON l.id=c.lender_id
+   WHERE c.inbox_enabled=true ORDER BY l.name`)).rows;
  }
 
  async forwardingRules(actor:AuthUser,key:string) {
-  this.superAdmin(actor);const org=await this.access(actor,key);
+  this.office(actor);const org=await this.access(actor,key);
   if(!org.id)throw new NotFoundException();
   const owner=(await this.db.execute<{email:string}>(sql`SELECT u.email FROM lender_orgs l JOIN users u ON u.id=l.owner_user_id WHERE l.id=${org.id}`)).rows[0];
   const records=(await this.db.execute(sql`SELECT m.id AS message_id,r.id AS rule_id,r.active,f.status
@@ -84,7 +87,7 @@ export class PartnerCompliance {
  }
 
  async authorizeForward(actor:AuthUser,key:string,id:string,input:unknown) {
-  this.superAdmin(actor);
+  this.office(actor);
   const d=parse(z.object({confirmed:z.literal(true),future:z.boolean()}).strict(),input);
   await this.access(actor,key);
   if(!z.string().uuid().safeParse(id).success)throw new NotFoundException();
@@ -94,7 +97,7 @@ export class PartnerCompliance {
   if(!row)throw new NotFoundException();
   if(d.future && !row.thread_ref)throw new BadRequestException('This message has no thread identifier. Forward it once only.');
   const content=await this.readInbound(actor,key,id);
-  if(content.held)throw new BadRequestException('Private verification messages cannot be forwarded.');
+  if(content.held || content.privateMessage)throw new BadRequestException('Private verification messages cannot be forwarded.');
   let ruleId:string|null=null;
   if(d.future) {
    const rule=(await this.db.execute<{id:string}>(sql`INSERT INTO partner_email_forward_rules(id,case_id,message_id,root_message_id,authorized_by)
@@ -109,7 +112,7 @@ export class PartnerCompliance {
  }
 
  async revokeForward(actor:AuthUser,key:string,id:string) {
-  this.superAdmin(actor);await this.access(actor,key);
+  this.office(actor);await this.access(actor,key);
   if(!z.string().uuid().safeParse(id).success)throw new NotFoundException();
   const updated=await this.db.execute(sql`UPDATE partner_email_forward_rules r SET active=false
    FROM partner_compliance_cases c WHERE r.case_id=c.id AND c.entity_key=${key} AND r.id=${id} RETURNING r.id`);
@@ -118,8 +121,8 @@ export class PartnerCompliance {
   return {revoked:true};
  }
 
- private async forwardContent(actor:AuthUser,key:string,id:string,content:{subject:string;body:string;held:boolean},ruleId:string|null) {
-  if(content.held || !partnerTransportReady())throw new BadRequestException('Private messages cannot be forwarded.');
+ private async forwardContent(actor:AuthUser,key:string,id:string,content:{subject:string;body:string;held:boolean;privateMessage?:boolean},ruleId:string|null) {
+  if(content.held || content.privateMessage || !partnerTransportReady())throw new BadRequestException('Private messages cannot be forwarded.');
   const row=(await this.db.execute<{email:string;inbox_address:string}>(sql`SELECT u.email,c.inbox_address
    FROM partner_correspondence m JOIN partner_compliance_cases c ON c.id=m.case_id
    JOIN lender_orgs l ON l.id=c.lender_id JOIN users u ON u.id=l.owner_user_id
@@ -328,10 +331,10 @@ export class PartnerCompliance {
     const rule=possible.find(r=>referenceIds.has(r.root_message_id));
     if(!rule)continue;
     const user=await this.db.query.users.findFirst({where:eq(users.id,rule.authorized_by)});
-    if(!user || user.status!=='ACTIVE'||!user.roles.includes('SUPER_ADMIN'))continue;
+    if(!user || user.status!=='ACTIVE'||!user.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN'))continue;
     const actor:AuthUser={id:user.id,email:user.email,roles:user.roles};
     const content=await this.readInbound(actor,c.entity_key,m.id);
-    if(!content.held)await this.forwardContent(actor,c.entity_key,m.id,content,rule.id);
+    if(!content.held && !content.privateMessage)await this.forwardContent(actor,c.entity_key,m.id,content,rule.id);
    } catch { /* Leave unmatched or unavailable messages for manual review. */ }
   }
  }
@@ -346,7 +349,7 @@ export class PartnerCompliance {
   if(!c?.inbox_enabled || (owner!==actor.id && !(await this.db.execute(sql`SELECT 1 FROM partner_inbox_members WHERE case_id=${c.id} AND user_id=${actor.id} AND access='EDITOR'`)).rows.length))
    throw new ForbiddenException('Your inbox access is read only.');
   const content=await this.readInbound(actor,key,id);
-  if(content.held) throw new BadRequestException('Handle private verification messages through the provider.');
+  if(content.held || content.privateMessage) throw new BadRequestException('Handle private verification messages through the provider.');
   const parent=(await this.db.execute<{sender:string}>(sql`SELECT sender FROM partner_correspondence WHERE id=${id} AND case_id=${c.id} AND direction='INBOUND'`)).rows[0];
   const allowed=(process.env.PARTNER_PROVIDER_RECIPIENTS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
   if(!parent?.sender || !allowed.includes(parent.sender)) throw new BadRequestException('This sender is not an approved provider recipient.');
@@ -532,7 +535,26 @@ export class PartnerCompliance {
   }) : '')).slice(0,30000);
   const sensitive=/liveness|one.time|verification code|password|sign.in|biometric|security code|authentication code|bank account|identity number|id number/i;
   await this.audit.log(actor,'partner.inbound_read','partner_message',id,{});
-  if(sensitive.test(subject+' '+body)) return {held:true,subject:'Private verification message',body:''};
+  if(row.sender==='noreply@veriflowportal.co.za' || sensitive.test(subject+' '+body)) {
+   // Verification messages belong to the lender inbox. Office access alone
+   // must never expose their links or codes.
+   const authorized=(await this.db.execute(sql`SELECT 1 FROM lender_orgs l
+     JOIN partner_compliance_cases c ON c.lender_id=l.id
+     WHERE c.entity_key=${key} AND (l.owner_user_id=${actor.id} OR EXISTS
+       (SELECT 1 FROM partner_inbox_members m WHERE m.case_id=c.id AND m.user_id=${actor.id}))`)).rows.length>0;
+   if(!authorized) return {held:true,subject:'Private verification message',body:'',links:[]};
+   const hosts=new Set(['veriflowportal.co.za',...(process.env.VERIFLOW_PORTAL_HOSTS??'').split(',').map(h=>h.trim().toLowerCase()).filter(Boolean)]);
+   const links:string[]=[];
+   const candidates=(data.text+' '+(data.html??'')).match(/https:\/\/[^\s<>"']+/gi)??[];
+   for(const candidate of candidates) {
+    try {
+     const url=new URL(candidate.replace(/&amp;/g,'&').replace(/[),.;]+$/,''));
+     if(!url.username&&!url.password && hosts.has(url.hostname.toLowerCase()) && !links.includes(url.toString()))
+      links.push(url.toString());
+    } catch { /* Ignore malformed links. */ }
+   }
+   return {held:false,privateMessage:true,subject,body:body.replace(/https?:\/\/[^\s<>"']+/gi,'[link]'),links};
+  }
   return {held:false,subject,body:body||'This message has no plain-text content.'};
  }
  async previewInbound(actor:AuthUser,key:string,id:string) {
@@ -703,6 +725,8 @@ export class PartnerComplianceController {
   res.send(Buffer.from(bytes));
  }
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Get('mine') mine(@CurrentUser() a:AuthUser){return this.service.mine(a);}
+ @Roles('ADMIN','SUPER_ADMIN') @Get('office/inboxes') @Header('Cache-Control','private, no-store')
+ officeInboxes(@CurrentUser() a:AuthUser){return this.service.officeInboxes(a);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Get(':key') @Header('Cache-Control','private, no-store') read(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.read(a,k);}
  @Roles('ADMIN','SUPER_ADMIN') @Put(':key/reference') reference(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.updateReference(a,k,b);}
  @Roles('ADMIN','SUPER_ADMIN') @Put(':key/task') task(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.task(a,k,b);}
@@ -713,15 +737,15 @@ export class PartnerComplianceController {
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/inbox/enable') enable(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.enableInbox(a,k,b);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/inbox/disable') disable(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.disableInbox(a,k);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Get(':key/messages/:id/read') @Header('Cache-Control','private, no-store') readMessage(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.readInbound(a,k,id);}
- @Roles('SUPER_ADMIN') @Get(':key/forwarding') @Header('Cache-Control','private, no-store')
+ @Roles('ADMIN','SUPER_ADMIN') @Get(':key/forwarding') @Header('Cache-Control','private, no-store')
  forwarding(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.forwardingRules(a,k);}
- @Roles('SUPER_ADMIN') @Post(':key/messages/:id/forward') @Throttle({default:{limit:10,ttl:60000}})
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/forward') @Throttle({default:{limit:10,ttl:60000}})
  forward(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.authorizeForward(a,k,id,b);}
- @Roles('SUPER_ADMIN') @Post(':key/forwarding/:id/revoke')
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/forwarding/:id/revoke')
  revokeForward(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.revokeForward(a,k,id);}
  @Roles('LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/messages/:id/reply') @Throttle({default:{limit:10,ttl:60000}})
  replyMessage(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.replyToInbound(a,k,id,b);}
- @Roles('LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/inbox/sync') @Throttle({default:{limit:5,ttl:60000}})
+ @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/inbox/sync') @Throttle({default:{limit:5,ttl:60000}})
  sync(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.syncInbox(a,k);}
  @Roles('ADMIN','SUPER_ADMIN') @Get(':key/messages/:id/preview') @Header('Cache-Control','private, no-store') preview(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.previewInbound(a,k,id);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/review') review(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.reviewInbound(a,k,id,b);}

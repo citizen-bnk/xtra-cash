@@ -19,7 +19,7 @@ export function PartnerChecklist({entityKey,office=false}:{entityKey:string;offi
 function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boolean;reload:()=>void}) {
  const {client,me}=useAuth();
  const toast=useToast();
- const canForward=office&&!!me?.roles.includes('SUPER_ADMIN')&&v.key!=='PLATFORM';
+ const canForward=office&&!!me?.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN')&&v.key!=='PLATFORM';
  const forwards=useApi(c=>canForward?c.request<{email:string|null;records:{message_id:string;rule_id:string|null;active:boolean|null;status:string|null}[]}>('GET',path+'/forwarding'):Promise.resolve(null),[path,canForward]);
  const [forwardId,setForwardId]=useState<string|null>(null),[future,setFuture]=useState(false),[confirmed,setConfirmed]=useState(false);
  const forward=useAction(async()=>{
@@ -39,9 +39,9 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
  const [personName,setPersonName]=useState(''),[personEmail,setPersonEmail]=useState(''),[personRole,setPersonRole]=useState('DIRECTOR');
  const [reviewId,setReviewId]=useState<string|null>(null),[summary,setSummary]=useState(''),[verified,setVerified]=useState(false);
  const [preview,setPreview]=useState('');
- const [reading,setReading]=useState<{subject:string;body:string;held:boolean}|null>(null);
+ const [reading,setReading]=useState<{subject:string;body:string;held:boolean;links?:string[];privateMessage?:boolean}|null>(null);
  const readMail=useAction(async(id:string)=>{
-  const mail=await client.request<{subject:string;body:string;held:boolean}>('GET',path+'/messages/'+id+'/read');
+  const mail=await client.request<{subject:string;body:string;held:boolean;links?:string[];privateMessage?:boolean}>('GET',path+'/messages/'+id+'/read');
   setReading(mail);
  });
  const inspect=useAction(async(id:string)=>{
@@ -145,6 +145,7 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
     {reading&&<div role="dialog" aria-label="Email" className="space-y-2 rounded-lg border border-line bg-surface p-3">
      <div className="flex items-center justify-between gap-2"><b>{reading.subject}</b><Button size="sm" variant="secondary" onClick={()=>setReading(null)}>Close</Button></div>
      <p className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm">{reading.held?'This message contains private verification information. Open it privately with the provider.':reading.body}</p>
+     {reading.links?.map((link,i)=><a key={link} href={link} target="_blank" rel="noopener noreferrer" className="inline-block rounded-xl bg-violet-700 px-4 py-2 text-sm font-semibold text-white">Open provider link {reading.links!.length>1?i+1:''}</a>)}
     </div>}
     <Modal open={!!forwardId} title="Authorize email forwarding" onClose={()=>{if(!forward.loading)setForwardId(null);}}>
      <div className="space-y-3">

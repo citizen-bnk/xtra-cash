@@ -526,6 +526,13 @@
       "when": 1797950004000,
       "tag": "0074_lender_agency_forwards",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797950005000,
+      "tag": "0075_user_mail_connections",
+      "breakpoints": true
     }
   ]
 }

@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Activity,
+  Inbox,
   BadgeCheck,
   Banknote,
   CircleHelp,
@@ -44,6 +45,8 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
   if (me?.roles.includes('SALES_REP')) apps.push({ label: 'XTRA Payday', href: customerOrigin + '/team', current: false });
   const nav: NavItem[] = [
     { href: '/', label: 'Dashboard', icon: LayoutDashboard, exact: true },
+    { href: '/mailbox', group: 'People & access', label: 'My email inbox', icon: Inbox },
+    { href: '/partner-inboxes', group: 'Partners & payroll', label: 'Partner inboxes', icon: Inbox },
     { href: '/security', group: 'People & access', label: 'Sign-in & security', icon: UserCheck },
     { href: '/users', group: 'People & access', label: 'Users', icon: Users },
     { href: '/payday', group: 'Partners & payroll', label: 'XTRA Payday staff & leads', icon: Users, feature: 'payday' },

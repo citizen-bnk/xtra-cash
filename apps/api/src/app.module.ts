@@ -25,6 +25,7 @@ import { LaunchControlsController, LaunchFeatureGuard } from './common/launch-co
 import { ChatIntegrationModule } from './chat-integration/chat-integration.module';
 import { AnalyticsController } from './common/analytics.controller';
 import { BillerModule } from './billers/biller.module';
+import { UserMailbox, UserMailboxController } from './mailbox/user-mailbox';
 
 @Module({
   imports: [
@@ -46,13 +47,14 @@ import { BillerModule } from './billers/biller.module';
     BillerModule,
     ChatIntegrationModule,
   ],
-  controllers: [HealthController, JobsController, LaunchControlsController, AnalyticsController],
+  controllers: [HealthController, JobsController, LaunchControlsController, AnalyticsController, UserMailboxController],
   providers: [
     { provide: APP_INTERCEPTOR, useClass: ActivityInterceptor },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: LaunchFeatureGuard },
     JobsService,
+    UserMailbox,
   ],
 })
 export class AppModule {}

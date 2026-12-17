@@ -27,12 +27,12 @@ function InboxView({id}:{id:string}) {
  const {client}=useAuth(), toast=useToast();
  const path='/partner-compliance/'+id;
  const inbox=useApi(c=>c.request<Inbox>('GET',path),[path]);
- const [reading,setReading]=useState<{id:string;subject:string;body:string;held:boolean;sender:string|null}|null>(null);
+ const [reading,setReading]=useState<{id:string;subject:string;body:string;held:boolean;privateMessage?:boolean;links?:string[];sender:string|null}|null>(null);
  const [subject,setSubject]=useState(''),[body,setBody]=useState(''),[replying,setReplying]=useState(false);
  const sync=useAction(async()=>{const r=await client.request<{imported:number}>('POST',path+'/inbox/sync',{});
   await inbox.reload();return r;});
  const read=useAction(async(m:Message)=>{
-  const content=await client.request<{subject:string;body:string;held:boolean}>('GET',path+'/messages/'+m.id+'/read');
+  const content=await client.request<{subject:string;body:string;held:boolean;privateMessage?:boolean;links?:string[]}>('GET',path+'/messages/'+m.id+'/read');
   setReading({...content,id:m.id,sender:m.sender});setSubject('Re: '+content.subject);setBody('');setReplying(false);
  });
  const send=useAction(async()=>{
@@ -66,7 +66,9 @@ function InboxView({id}:{id:string}) {
       <div className="flex justify-end gap-2"><Button variant="secondary" onClick={()=>setReplying(false)}>Back</Button>
        <Button loading={send.loading} disabled={body.trim().length<3||subject.trim().length<3} onClick={()=>void send.run()}>Send reply</Button></div></>:
      <><p className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm">{reading.body}</p>
-      {inbox.data?.canDraft&&<Button onClick={()=>setReplying(true)}>Reply</Button>}</>}
+      {reading.links?.map((link,i)=><a key={link} href={link} target="_blank" rel="noopener noreferrer" className="inline-block rounded-xl bg-violet-700 px-4 py-2 text-sm font-semibold text-white">Open provider link {reading.links!.length>1?i+1:''}</a>)}
+      {reading.privateMessage&&<p className="text-xs text-muted">Complete personal verification with the named signatory. Keep codes private.</p>}
+      {inbox.data?.canDraft&&!reading.privateMessage&&<Button onClick={()=>setReplying(true)}>Reply</Button>}</>}
    </div>}
   </Modal>
  </Card>;

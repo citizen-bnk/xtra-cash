@@ -30,3 +30,4 @@ export * from './logo-editor';
 export * from './signature-input';
 export * from './signature-profile';
 export * from './lender-document-record';
+export * from './mailbox-page';
