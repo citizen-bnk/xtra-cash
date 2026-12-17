@@ -6,7 +6,7 @@ import { LenderCapacity } from '@xtra/ui';
 import { use, useRef, useState } from 'react';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { bpsToPercent, DOCUMENT_LABELS, type DocumentType, formatZAR } from '@xtra/shared';
-import { LenderDocumentRecord, LogoEditor, PartnerChecklist, AgencyContract, LenderActivitySummary, WorkspaceDashboard, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { useDocumentView, LenderDocumentRecord, LogoEditor, PartnerChecklist, AgencyContract, LenderActivitySummary, WorkspaceDashboard, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 export default function LenderDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -21,6 +21,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
     toast('Replacement uploaded as a new version');await lender.reload();
   });
   const lender = useApi((c) => c.admin.lender(id), [id]);
+  const documentView = useDocumentView(lender.data?.documents ?? []);
   const invitation = useApi(c => c.request<{ status: string | null; error_code: string | null; claimed_at: string | null } | null>(
     'GET', '/lender-onboarding/organisations/' + id + '/invitation-delivery'), [id]);
   const [requesting,setRequesting]=useState(false);
@@ -177,9 +178,10 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
             {upload.error&&<Alert tone="red">{upload.error}</Alert>}
             <Button size="sm" type="submit" loading={upload.loading}>Upload for lender</Button>
           </form>
-          {(l.documents ?? []).length === 0 && <p className="text-sm text-muted">No documents uploaded.</p>}
+          {documentView.controls}
+          {!(l.documents ?? []).some(documentView.matches) && <p className="text-sm text-muted">No documents in this view.</p>}
           <div className="divide-y divide-line">
-            {(l.documents ?? []).map(d=><LenderDocumentRecord key={d.id} doc={d}
+            {(l.documents ?? []).filter(documentView.matches).map(d=><LenderDocumentRecord key={d.id} doc={d}
               endpoint={'/admin/lenders/'+id+'/documents/'+d.id} onChange={lender.reload}
               onReplace={()=>{replacementType.current=d.type;replacement.current?.click();}}
               reviewActions={[
