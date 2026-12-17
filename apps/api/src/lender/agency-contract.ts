@@ -322,6 +322,7 @@ export class LenderAgencyContracts {
     return (await this.db.execute(sql`
       SELECT 'SIGNED' AS action,s.side AS detail,s.signed_at AS occurred_at FROM lender_agency_signatures s WHERE s.contract_id=${contractId}
       UNION ALL SELECT 'DOWNLOADED',d.format,d.downloaded_at FROM lender_agency_downloads d WHERE d.contract_id=${contractId}
+      UNION ALL SELECT 'FORWARD_'||f.status,f.recipient,f.created_at FROM lender_agency_forwards f WHERE f.contract_id=${contractId}
       UNION ALL SELECT e.action,COALESCE(e.reason,e.status),e.created_at FROM agreement_register_actions e WHERE e.agency_contract_id=${contractId}
       ORDER BY occurred_at DESC`)).rows;
   }
@@ -396,7 +397,7 @@ export class LenderAgencyContracts {
     });
   }
 
-  async download(actor: AuthUser, lenderId: string | undefined, contractId: string, format: string) {
+  async download(actor: AuthUser, lenderId: string | undefined, contractId: string, format: string, recordDownload = true) {
     if (format !== 'pdf' && format !== 'docx') throw new NotFoundException();
     const org = await this.organisation(this.db,actor,lenderId);
     if (!org || (!org.agencyOnboarding && org.accreditationStatus !== 'ACCREDITED')) throw new NotFoundException();
@@ -449,9 +450,41 @@ export class LenderAgencyContracts {
       for (const page of await pdf.copyPages(certificate,certificate.getPageIndices())) pdf.addPage(page);
       bytes = await pdf.save();
     } else bytes = format === 'pdf' ? await makeAgencyPdf(lines,brand,images) : makeAgencyDocx(lines,brand,images);
-    await this.db.execute(sql`INSERT INTO lender_agency_downloads(contract_id,lender_id,actor_id,format) VALUES(${c.id},${org.id},${actor.id},${format})`);
-    await this.audit.log(actor,'lender.agency_contract_downloaded','lender_agency_contract',c.id,{format,digest:c.digest});
+    if(recordDownload) {
+      await this.db.execute(sql`INSERT INTO lender_agency_downloads(contract_id,lender_id,actor_id,format) VALUES(${c.id},${org.id},${actor.id},${format})`);
+      await this.audit.log(actor,'lender.agency_contract_downloaded','lender_agency_contract',c.id,{format,digest:c.digest});
+    }
     return bytes;
+  }
+
+  async forward(actor:AuthUser, contractId:string, recipient:string) {
+    realSession(actor);
+    const org=await this.organisation(this.db,actor);
+    if(!org) throw new NotFoundException();
+    const c=(await this.db.execute<Contract & {superseded_at:Date|null}>(sql`SELECT * FROM lender_agency_contracts
+      WHERE id=${contractId} AND lender_id=${org.id} AND lender_user_id=${actor.id}`)).rows[0];
+    if(!c || c.superseded_at || (await this.signatures(this.db,c.id)).length!==2)
+      throw new ConflictException('Only the current agreement signed by both parties can be forwarded.');
+    if(!process.env.RESEND_API_KEY || !process.env.NOTIFICATION_FROM_EMAIL)
+      throw new ServiceUnavailableException('Email delivery is not configured.');
+    const bytes=await this.download(actor,undefined,c.id,'pdf',false);
+    const event=(await this.db.execute<{id:string}>(sql`INSERT INTO lender_agency_forwards(contract_id,actor_id,recipient,status)
+      VALUES(${c.id},${actor.id},${recipient},'QUEUED') RETURNING id`)).rows[0];
+    let messageId:string|undefined;
+    try {
+      const response=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',
+        headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'agency-forward/'+event.id},
+        body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[recipient],
+          subject:'Signed XTRA-CASH lender agreement',
+          text:'A signed agreement has been shared with you through XTRA-CASH. Please find the PDF attached.',
+          attachments:[{filename:'XTRA-CASH-signed-agreement.pdf',content:Buffer.from(bytes).toString('base64')}]}),
+        signal:AbortSignal.timeout(12000)});
+      if(response.ok) messageId=(await response.json() as {id?:string}).id;
+    } catch { /* Record the delivery outcome below. */ }
+    await this.db.execute(sql`UPDATE lender_agency_forwards SET status=${messageId?'SENT':'FAILED'},provider_message_id=${messageId||null},updated_at=now() WHERE id=${event.id}`);
+    await this.audit.log(actor,'lender.agency_contract_forwarded','lender_agency_contract',c.id,{eventId:event.id,recipient,status:messageId?'SENT':'FAILED',digest:c.digest});
+    if(!messageId) throw new ServiceUnavailableException('Email could not be confirmed. Check activity before retrying.');
+    return {sent:true};
   }
 }
 
@@ -471,6 +504,11 @@ export class LenderAgencyContractController {
   authorize(@CurrentUser() actor:AuthUser,@Body() input:unknown){return this.agency.authorize(actor,undefined,parse(consent,input));}
   @Post('sign') @Throttle({default:{limit:5,ttl:60000}})
   sign(@CurrentUser() actor:AuthUser,@Body() input:unknown) { return this.agency.sign(actor,undefined,parse(consent,input)); }
+  @Post(':contractId/forward') @Throttle({default:{limit:5,ttl:60000}})
+  forward(@CurrentUser() actor:AuthUser,@Param('contractId') contractId:string,@Body() input:unknown) {
+    const data=parse(z.object({email:z.string().trim().email().max(254),confirmed:z.literal(true)}).strict(),input);
+    return this.agency.forward(actor,id(contractId),data.email);
+  }
   @Get(':contractId/export/:format')
   async download(@CurrentUser() actor:AuthUser,@Param('contractId') contractId:string,@Param('format') format:string,@Res() res:Response) {
     sendDocument(res,await this.agency.download(actor,undefined,id(contractId),format),format);

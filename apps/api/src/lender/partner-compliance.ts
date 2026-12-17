@@ -67,6 +67,79 @@ export class PartnerCompliance {
  private office(actor:AuthUser) {
   if(actor.supportSessionId || !actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN')) throw new ForbiddenException();
  }
+ private superAdmin(actor:AuthUser) {
+  if(actor.supportSessionId || !actor.roles.includes('SUPER_ADMIN'))throw new ForbiddenException('Only a super admin can authorize forwarding.');
+ }
+
+ async forwardingRules(actor:AuthUser,key:string) {
+  this.superAdmin(actor);const org=await this.access(actor,key);
+  if(!org.id)throw new NotFoundException();
+  const owner=(await this.db.execute<{email:string}>(sql`SELECT u.email FROM lender_orgs l JOIN users u ON u.id=l.owner_user_id WHERE l.id=${org.id}`)).rows[0];
+  const records=(await this.db.execute(sql`SELECT m.id AS message_id,r.id AS rule_id,r.active,f.status
+   FROM partner_correspondence m JOIN partner_compliance_cases c ON c.id=m.case_id
+   LEFT JOIN partner_email_forward_rules r ON r.message_id=m.id
+   LEFT JOIN partner_email_forwards f ON f.message_id=m.id WHERE c.entity_key=${key}
+   AND (r.id IS NOT NULL OR f.message_id IS NOT NULL)`)).rows;
+  return {email:owner?.email??null,records};
+ }
+
+ async authorizeForward(actor:AuthUser,key:string,id:string,input:unknown) {
+  this.superAdmin(actor);
+  const d=parse(z.object({confirmed:z.literal(true),future:z.boolean()}).strict(),input);
+  await this.access(actor,key);
+  if(!z.string().uuid().safeParse(id).success)throw new NotFoundException();
+  const row=(await this.db.execute<{id:string;case_id:string;thread_ref:string|null}>(sql`SELECT m.id,m.case_id,m.thread_ref
+   FROM partner_correspondence m JOIN partner_compliance_cases c ON c.id=m.case_id
+   WHERE m.id=${id} AND c.entity_key=${key} AND c.inbox_enabled=true AND m.direction='INBOUND'`)).rows[0];
+  if(!row)throw new NotFoundException();
+  if(d.future && !row.thread_ref)throw new BadRequestException('This message has no thread identifier. Forward it once only.');
+  const content=await this.readInbound(actor,key,id);
+  if(content.held)throw new BadRequestException('Private verification messages cannot be forwarded.');
+  let ruleId:string|null=null;
+  if(d.future) {
+   const rule=(await this.db.execute<{id:string}>(sql`INSERT INTO partner_email_forward_rules(id,case_id,message_id,root_message_id,authorized_by)
+    VALUES(${randomUUID()},${row.case_id},${id},${row.thread_ref!},${actor.id})
+    ON CONFLICT(case_id,root_message_id) DO UPDATE SET active=true,authorized_by=excluded.authorized_by RETURNING id`)).rows[0];
+   ruleId=rule!.id;
+   await this.audit.log(actor,'partner.forward_rule_authorized','partner_message',id,{ruleId});
+  }
+  const prior=(await this.db.execute<{status:string}>(sql`SELECT status FROM partner_email_forwards WHERE message_id=${id}`)).rows[0];
+  if(prior)return {accepted:prior.status==='ACCEPTED_BY_PROVIDER',alreadyAttempted:true};
+  return this.forwardContent(actor,key,id,content,ruleId);
+ }
+
+ async revokeForward(actor:AuthUser,key:string,id:string) {
+  this.superAdmin(actor);await this.access(actor,key);
+  if(!z.string().uuid().safeParse(id).success)throw new NotFoundException();
+  const updated=await this.db.execute(sql`UPDATE partner_email_forward_rules r SET active=false
+   FROM partner_compliance_cases c WHERE r.case_id=c.id AND c.entity_key=${key} AND r.id=${id} RETURNING r.id`);
+  if(!updated.rows.length)throw new NotFoundException();
+  await this.audit.log(actor,'partner.forward_rule_revoked','partner_forward_rule',id,{});
+  return {revoked:true};
+ }
+
+ private async forwardContent(actor:AuthUser,key:string,id:string,content:{subject:string;body:string;held:boolean},ruleId:string|null) {
+  if(content.held || !partnerTransportReady())throw new BadRequestException('Private messages cannot be forwarded.');
+  const row=(await this.db.execute<{email:string;inbox_address:string}>(sql`SELECT u.email,c.inbox_address
+   FROM partner_correspondence m JOIN partner_compliance_cases c ON c.id=m.case_id
+   JOIN lender_orgs l ON l.id=c.lender_id JOIN users u ON u.id=l.owner_user_id
+   WHERE m.id=${id} AND c.entity_key=${key} AND c.inbox_enabled=true AND u.status='ACTIVE'`)).rows[0];
+  if(!row?.email || !z.string().email().safeParse(row.email).success)throw new BadRequestException('The lender profile has no valid email.');
+  const claim=await this.db.execute(sql`INSERT INTO partner_email_forwards(message_id,rule_id,authorized_by,recipient,status)
+   VALUES(${id},${ruleId},${actor.id},${row.email},'SENDING') ON CONFLICT(message_id) DO NOTHING RETURNING message_id`);
+  if(!claim.rows.length)throw new BadRequestException('This message has already been forwarded or attempted. Check its delivery record.');
+  let accepted=false;
+  try {
+   const res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+    headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'partner-forward-'+id},
+    body:JSON.stringify({from:'XTRA-CASH Partner Inbox <'+row.inbox_address+'>',to:[row.email],
+     subject:'Fwd: '+content.subject.replace(/[\r\n]/g,' ').slice(0,150),text:'Forwarded from your XTRA-CASH partner inbox.\n\n'+content.body})});
+   accepted=res.ok;
+  } catch { /* An uncertain delivery must be reviewed before retrying. */ }
+  await this.db.execute(sql`UPDATE partner_email_forwards SET status=${accepted?'ACCEPTED_BY_PROVIDER':'DELIVERY_UNCONFIRMED'},updated_at=now() WHERE message_id=${id}`);
+  await this.audit.log(actor,'partner.email_forwarded','partner_message',id,{accepted,ruleId});
+  return {accepted};
+ }
  private async ensure(actor:AuthUser,key:string,tx:DbOrTx) {
   const org=await this.access(actor,key,tx);
   await tx.execute(sql`INSERT INTO partner_compliance_cases(id,entity_key,lender_id) VALUES(${randomUUID()},${key},${org.id}) ON CONFLICT(entity_key) DO NOTHING`);
@@ -189,7 +262,78 @@ export class PartnerCompliance {
    after=parsed.data.data[parsed.data.data.length-1]!.id;
   }
   await this.notifyInbox(undefined,c.id);
+  await this.acknowledgeInbox(c);
+  await this.processForwardRules(c);
   return {imported};
+ }
+
+ private async acknowledgeInbox(c:Case) {
+  if(!c.inbox_enabled || !c.inbox_address || !partnerTransportReady())return;
+  const messages=(await this.db.execute<{id:string;sender:string;provider_event_id:string}>(sql`SELECT m.id,m.sender,m.provider_event_id FROM partner_correspondence m
+   LEFT JOIN partner_email_acknowledgements a ON a.message_id=m.id
+   WHERE m.case_id=${c.id} AND m.direction='INBOUND' AND m.created_at>now()-interval '7 days'
+    AND a.message_id IS NULL AND m.sender IS NOT NULL ORDER BY m.created_at DESC LIMIT 25`)).rows;
+  for(const m of messages) {
+   if(!z.string().email().safeParse(m.sender).success || m.sender===c.inbox_address ||
+      !z.string().uuid().safeParse(m.provider_event_id).success)continue;
+   let automated=false;
+   try {
+    const response=await fetch('https://api.resend.com/emails/receiving/'+m.provider_event_id,{headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_RECEIVING_KEY},redirect:'error',signal:AbortSignal.timeout(8000)});
+    if(!response.ok)continue;
+    const data=z.object({headers:z.record(z.string(),z.string()).nullable().optional()}).safeParse(await response.json());
+    if(!data.success)continue;
+    const headers=Object.fromEntries(Object.entries(data.data.headers??{}).map(([k,v])=>[k.toLowerCase(),v.toLowerCase()]));
+    automated=!!(headers['auto-submitted']&&headers['auto-submitted']!=='no')||!!headers['list-id']||!!headers['x-auto-response-suppress'];
+   } catch {continue;}
+   const claim=await this.db.execute(sql`INSERT INTO partner_email_acknowledgements(message_id,status)
+    VALUES(${m.id},${automated?'SKIPPED_AUTOMATED':'SENDING'}) ON CONFLICT(message_id) DO NOTHING RETURNING message_id`);
+   if(!claim.rows.length)continue;
+   if(automated)continue;
+   let accepted=false;
+   try {
+    const res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+     headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'partner-ack-'+m.id},
+     body:JSON.stringify({from:'XTRA-CASH Partnerships <'+c.inbox_address+'>',reply_to:c.inbox_address,to:[m.sender],headers:{'Auto-Submitted':'auto-replied'},
+      subject:'XTRA-CASH partnership correspondence received',
+      text:'Thank you for contacting XTRA-CASH Partnerships. We have received your message and will review it. Please continue the conversation using this partner email address.'})});
+    accepted=res.ok;
+   } catch { /* Do not resend automatically when delivery is uncertain. */ }
+   await this.db.execute(sql`UPDATE partner_email_acknowledgements SET status=${accepted?'ACCEPTED_BY_PROVIDER':'DELIVERY_UNCONFIRMED'},updated_at=now() WHERE message_id=${m.id}`);
+   await this.audit.log(null,'partner.acknowledgement','partner_message',m.id,{accepted});
+  }
+ }
+
+ private async processForwardRules(c:Case) {
+  const rules=(await this.db.execute<{id:string;root_message_id:string;authorized_by:string;sender:string}>(sql`
+   SELECT r.id,r.root_message_id,r.authorized_by,m.sender FROM partner_email_forward_rules r
+   JOIN partner_correspondence m ON m.id=r.message_id
+   WHERE r.case_id=${c.id} AND r.active=true`)).rows;
+  if(!rules.length)return;
+  const allowed=(process.env.PARTNER_PROVIDER_RECIPIENTS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+  const pending=(await this.db.execute<{id:string;sender:string;provider_event_id:string}>(sql`SELECT m.id,m.sender,m.provider_event_id
+   FROM partner_correspondence m LEFT JOIN partner_email_forwards f ON f.message_id=m.id
+   WHERE m.case_id=${c.id} AND m.direction='INBOUND' AND f.message_id IS NULL
+    AND m.created_at>now()-interval '7 days' ORDER BY m.created_at DESC LIMIT 50`)).rows;
+  for(const m of pending) {
+   if(!allowed.includes(m.sender) || !z.string().uuid().safeParse(m.provider_event_id).success)continue;
+   const possible=rules.filter(r=>r.sender===m.sender);
+   if(!possible.length)continue;
+   try {
+    const res=await fetch('https://api.resend.com/emails/receiving/'+m.provider_event_id,{headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_RECEIVING_KEY},redirect:'error',signal:AbortSignal.timeout(8000)});
+    if(!res.ok)continue;
+    const data=z.object({headers:z.record(z.string(),z.string()).nullable().optional()}).safeParse(await res.json());
+    if(!data.success)continue;
+    const refs=Object.entries(data.data.headers??{}).filter(([k])=>['in-reply-to','references'].includes(k.toLowerCase())).map(([,v])=>v).join(' ');
+    const referenceIds=new Set<string>(refs.match(/<[^<>\s]+>/g) ?? []);
+    const rule=possible.find(r=>referenceIds.has(r.root_message_id));
+    if(!rule)continue;
+    const user=await this.db.query.users.findFirst({where:eq(users.id,rule.authorized_by)});
+    if(!user || user.status!=='ACTIVE'||!user.roles.includes('SUPER_ADMIN'))continue;
+    const actor:AuthUser={id:user.id,email:user.email,roles:user.roles};
+    const content=await this.readInbound(actor,c.entity_key,m.id);
+    if(!content.held)await this.forwardContent(actor,c.entity_key,m.id,content,rule.id);
+   } catch { /* Leave unmatched or unavailable messages for manual review. */ }
+  }
  }
 
  async replyToInbound(actor:AuthUser,key:string,id:string,input:unknown) {
@@ -502,7 +646,7 @@ export class PartnerCompliance {
   try {
    const response=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
     headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'partner-'+messageId},
-    body:JSON.stringify({from:'XTRA-CASH on behalf of lender <'+item.from+'>',reply_to:item.from,to:[item.recipient],...(item.copy && item.copy!==item.recipient?{cc:[item.copy]}:{}),subject:item.subject,text:item.body,...(item.thread?{headers:{'In-Reply-To':item.thread,References:item.thread}}:{})})});
+    body:JSON.stringify({from:'XTRA-CASH on behalf of lender <'+item.from+'>',reply_to:item.from,to:[item.recipient],...(item.copy && item.copy!==item.recipient?{cc:[item.copy]}:{}),subject:item.subject,text:item.body})});
    success=response.ok;
   } catch { /* Unknown delivery is held for manual review. */ }
   await this.db.transaction(async tx=>{
@@ -536,6 +680,7 @@ export class PartnerCompliance {
    VALUES(${randomUUID()},${cases[0]!.id},'INBOUND',${event.data.data.email_id},${address??null},${subject},'','QUARANTINED',${thread})
    ON CONFLICT(provider_event_id) DO NOTHING`);
   await this.notifyInbox(undefined,cases[0]!.id);
+  await this.acknowledgeInbox(cases[0]!);
   return {accepted:true};
  }
 }
@@ -568,6 +713,12 @@ export class PartnerComplianceController {
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/inbox/enable') enable(@CurrentUser() a:AuthUser,@Param('key') k:string,@Body() b:unknown){return this.service.enableInbox(a,k,b);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/inbox/disable') disable(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.disableInbox(a,k);}
  @Roles('ADMIN','SUPER_ADMIN','LENDER','CONSUMER','AFFILIATE','SALES_REP') @Get(':key/messages/:id/read') @Header('Cache-Control','private, no-store') readMessage(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.readInbound(a,k,id);}
+ @Roles('SUPER_ADMIN') @Get(':key/forwarding') @Header('Cache-Control','private, no-store')
+ forwarding(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.forwardingRules(a,k);}
+ @Roles('SUPER_ADMIN') @Post(':key/messages/:id/forward') @Throttle({default:{limit:10,ttl:60000}})
+ forward(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.authorizeForward(a,k,id,b);}
+ @Roles('SUPER_ADMIN') @Post(':key/forwarding/:id/revoke')
+ revokeForward(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.revokeForward(a,k,id);}
  @Roles('LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/messages/:id/reply') @Throttle({default:{limit:10,ttl:60000}})
  replyMessage(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.replyToInbound(a,k,id,b);}
  @Roles('LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/inbox/sync') @Throttle({default:{limit:5,ttl:60000}})

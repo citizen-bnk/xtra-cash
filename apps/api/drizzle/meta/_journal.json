@@ -512,6 +512,20 @@
       "when": 1797950002000,
       "tag": "0072_partner_inbox_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797950003000,
+      "tag": "0073_partner_email_forwarding",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797950004000,
+      "tag": "0074_lender_agency_forwards",
+      "breakpoints": true
     }
   ]
 }

@@ -19,6 +19,14 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
   const url=lenderId ? '/admin/lenders/'+lenderId+'/agency-contract' : '/lender/agency-contract';
   const view=useApi(c=>c.request<ContractView>('GET',url),[url]);
   const [downloadError,setDownloadError]=useState('');
+  const [forwardOpen,setForwardOpen]=useState(false);
+  const [email,setEmail]=useState('');
+  const [confirmed,setConfirmed]=useState(false);
+  const [forwarded,setForwarded]=useState(false);
+  const forward=useAction(async()=>{
+    await client.request('POST',url+'/'+d?.id+'/forward',{email,confirmed});
+    setForwardOpen(false);setForwarded(true);setEmail('');setConfirmed(false);
+  });
   async function refreshRecords() {
     await view.reload();
     if (lenderId) window.dispatchEvent(new Event('xtra-agreement-updated'));
@@ -75,11 +83,22 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" onClick={()=>save('pdf')}>Download PDF</Button>
         {!s.sourceSha256 && <Button variant="secondary" onClick={()=>save('docx')}>Download Word copy</Button>}
+        {!lenderId && signed===2 && <Button variant="secondary" onClick={()=>{setForwarded(false);setForwardOpen(true);}}>Forward by email</Button>}
         <Button variant="secondary" onClick={()=>view.reload()} loading={view.loading}>Refresh status</Button>
         {!!lenderId && d.enabled && signed<2 && d.id && <Button loading={request.loading} onClick={async()=>{
           if(await request.run(d.id!)) setRequested(true);
         }}>Request {signed===0?'lender signature':'countersignature'}</Button>}
       </div>
+      {forwarded && <Alert tone="green">The email provider accepted the signed PDF for delivery.</Alert>}
+      {forwardOpen && <Modal open title="Forward signed agreement" onClose={()=>{if(!forward.loading)setForwardOpen(false);}}>
+        <form className="space-y-4" onSubmit={e=>{e.preventDefault();void forward.run();}}>
+          <Field label="Recipient email"><Input type="email" required value={email} onChange={e=>setEmail(e.target.value)} autoComplete="email"/></Field>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> I authorise sharing this signed agreement with this recipient.</label>
+          {forward.error && <Alert tone="red">{forward.error}</Alert>}
+          <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={()=>setForwardOpen(false)}>Cancel</Button>
+          <Button type="submit" loading={forward.loading} disabled={!confirmed||!email}>Send PDF</Button></div>
+        </form>
+      </Modal>}
       {requested && <Alert tone="green">Signing request processed. Check the agreement activity for delivery status.</Alert>}
       {request.error && <Alert tone="red">{request.error}</Alert>}
       {downloadError && <Alert tone="red">{downloadError}</Alert>}

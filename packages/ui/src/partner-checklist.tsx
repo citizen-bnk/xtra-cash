@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Alert, Button, Card, Field, Input, Textarea } from './components';
+import { Alert, Button, Card, Field, Input, Modal, Textarea } from './components';
 import { useAction, useApi, useAuth, useToast } from './api';
 
 type Task = {status:string;evidence?:string;assignee?:string};
@@ -17,8 +17,21 @@ export function PartnerChecklist({entityKey,office=false}:{entityKey:string;offi
  return <Checklist key={path} view={data.data} path={path} office={office} reload={()=>void data.reload()}/>;
 }
 function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boolean;reload:()=>void}) {
- const {client}=useAuth();
+ const {client,me}=useAuth();
  const toast=useToast();
+ const canForward=office&&!!me?.roles.includes('SUPER_ADMIN')&&v.key!=='PLATFORM';
+ const forwards=useApi(c=>canForward?c.request<{email:string|null;records:{message_id:string;rule_id:string|null;active:boolean|null;status:string|null}[]}>('GET',path+'/forwarding'):Promise.resolve(null),[path,canForward]);
+ const [forwardId,setForwardId]=useState<string|null>(null),[future,setFuture]=useState(false),[confirmed,setConfirmed]=useState(false);
+ const forward=useAction(async()=>{
+  if(!forwardId)return;
+  const result=await client.request<{accepted:boolean;alreadyAttempted?:boolean}>('POST',path+'/messages/'+forwardId+'/forward',{confirmed:true,future});
+  toast(result.accepted?'Forward accepted for delivery.':'Delivery unconfirmed. Review the record.',result.accepted?'ok':'err');
+  setForwardId(null);setConfirmed(false);setFuture(false);await forwards.reload();reload();
+ });
+ const revokeForward=useAction(async(id:string)=>{
+  await client.request('POST',path+'/forwarding/'+id+'/revoke',{});
+  toast('Automatic forwarding stopped.');await forwards.reload();
+ });
  const [memberEmail,setMemberEmail]=useState(''),[memberAccess,setMemberAccess]=useState('VIEWER');
  const [ref,setRef]=useState(v.case?.provider_reference??'');
  const [key,setKey]=useState('COMPANY_INTAKE'), [status,setStatus]=useState('REQUESTED'), [evidence,setEvidence]=useState(''), [assignee,setAssignee]=useState('');
@@ -115,6 +128,16 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
      {m.body&&<p className="whitespace-pre-wrap">{m.body}</p>}
      {m.direction==='DRAFT'&&m.status==='PENDING_REVIEW'&&office&&<Button size="sm" onClick={()=>{if(window.confirm('Approve and send this draft to '+m.recipient+'?'))run('POST','/drafts/'+m.id+'/send',{});}}>Approve and send</Button>}
      {m.direction==='INBOUND'&&v.case?.inbox_enabled&&<Button size="sm" variant="secondary" loading={readMail.loading} onClick={()=>void readMail.run(m.id)}>Read email</Button>}
+     {m.direction==='INBOUND'&&canForward&&v.case?.inbox_enabled&&(()=>{
+       const record=forwards.data?.records.find(r=>r.message_id===m.id);
+       return <div className="flex flex-wrap gap-2">
+        {!record&&<Button size="sm" variant="secondary" onClick={()=>{setForwardId(m.id);setFuture(false);setConfirmed(false);}}>Forward to lender</Button>}
+        {record?.status&&<span className="text-xs text-muted">Forward: {title(record.status)}</span>}
+        {record?.rule_id&&record.active&&<Button size="sm" variant="secondary" loading={revokeForward.loading} onClick={()=>void revokeForward.run(record.rule_id!)}>Stop auto-forward</Button>}
+        {record?.status==='ACCEPTED_BY_PROVIDER'&&!record.active&&<Button size="sm" variant="secondary" onClick={()=>{setForwardId(m.id);setFuture(true);setConfirmed(false);}}>Authorize future replies</Button>}
+        {record&&!record.active&&!record.status&&<Button size="sm" variant="secondary" onClick={()=>{setForwardId(m.id);setFuture(false);setConfirmed(false);}}>Authorize forwarding</Button>}
+       </div>;
+     })()}
      {m.direction==='INBOUND'&&m.status==='QUARANTINED'&&office&&<Button size="sm" variant="secondary" loading={inspect.loading} onClick={()=>inspect.run(m.id)}>Review message</Button>}
      {m.direction==='INBOUND'&&m.status==='REVIEWED'&&<Button size="sm" variant="secondary" onClick={()=>{setReply(m.id);setTo(m.sender??'');setSubject('Re: provider correspondence');}}>Draft reply</Button>}
      {m.direction==='INBOUND'&&m.status==='REVIEWED'&&office&&<Button size="sm" variant="secondary" loading={retryCopy.loading} onClick={()=>void retryCopy.run(m.id)}>Send configured summary copy</Button>}
@@ -123,6 +146,17 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
      <div className="flex items-center justify-between gap-2"><b>{reading.subject}</b><Button size="sm" variant="secondary" onClick={()=>setReading(null)}>Close</Button></div>
      <p className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm">{reading.held?'This message contains private verification information. Open it privately with the provider.':reading.body}</p>
     </div>}
+    <Modal open={!!forwardId} title="Authorize email forwarding" onClose={()=>{if(!forward.loading)setForwardId(null);}}>
+     <div className="space-y-3">
+      <p className="text-sm">Forward the message text to the lender’s profile email, {forwards.data?.email??'unavailable'}.</p>
+      <p className="text-xs text-muted">Private verification messages and attachments are excluded.</p>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={future} onChange={e=>setFuture(e.target.checked)}/>Automatically forward future replies in this thread from the same approved provider.</label>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I authorize this forwarding.</label>
+      {forward.error&&<Alert tone="red">{forward.error}</Alert>}
+      <Button disabled={!confirmed||!forwards.data?.email} loading={forward.loading} onClick={()=>void forward.run()}>Authorize & forward</Button>
+     </div>
+    </Modal>
+    {revokeForward.error&&<Alert tone="red">{revokeForward.error}</Alert>}
     {readMail.error&&<Alert tone="red">{readMail.error}</Alert>}
     {office&&reviewId&&<div className="space-y-2 rounded-lg border p-3">
       <p className="max-h-60 overflow-auto whitespace-pre-wrap text-sm">{preview}</p>
