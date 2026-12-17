@@ -534,6 +534,8 @@ export class PartnerCompliance {
    wordwrap:false,selectors:[{selector:'a',options:{ignoreHref:true}},{selector:'img',format:'skip'}]
   }) : '')).slice(0,30000);
   const sensitive=/liveness|one.time|verification code|password|sign.in|biometric|security code|authentication code|bank account|identity number|id number/i;
+  await this.db.execute(sql`INSERT INTO partner_message_reads(message_id,user_id) VALUES(${id},${actor.id})
+   ON CONFLICT(message_id,user_id) DO UPDATE SET read_at=now()`);
   await this.audit.log(actor,'partner.inbound_read','partner_message',id,{});
   if(row.sender==='noreply@veriflowportal.co.za' || sensitive.test(subject+' '+body)) {
    // Verification messages belong to the lender inbox. Office access alone

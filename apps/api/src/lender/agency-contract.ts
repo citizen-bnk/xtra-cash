@@ -95,7 +95,7 @@ export class LenderAgencyContracts {
 
   private async organisation(tx: DbOrTx, actor: AuthUser, lenderId?: string, lock = false) {
     realSession(actor);
-    if (lenderId && !platformRole(actor)) throw new ForbiddenException();
+    if (lenderId && !actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN')) throw new ForbiddenException();
     const query = tx.select().from(lenderOrgs).where(lenderId ? eq(lenderOrgs.id, lenderId) : eq(lenderOrgs.ownerUserId, actor.id));
     const [lender] = lock ? await query.for('update') : await query;
     return lender;
@@ -103,7 +103,7 @@ export class LenderAgencyContracts {
 
   private async notify(tx: DbOrTx, userId: string, key: string, title: string, body: string, office = false, lenderId = '') {
     await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
-      VALUES(${userId},${key},${title},${body},${office ? '/lenders/' + lenderId : '/lender/accreditation'},'Open onboarding',${office ? 'Admin' : 'Lender'})`);
+      VALUES(${userId},${key},${title},${body},${(office ? '/lenders/' + lenderId : '/lender/accreditation')+'#agency-agreement'},'Open agreement',${office ? 'Admin' : 'Lender'})`);
   }
 
   async read(actor: AuthUser, lenderId?: string) {
@@ -516,17 +516,17 @@ export class LenderAgencyContractController {
 }
 
 @Controller('admin/lenders/:lenderId/agency-contract')
-@Roles('SUPER_ADMIN')
+@Roles('ADMIN','SUPER_ADMIN')
 export class OfficeAgencyContractController {
   constructor(private agency:LenderAgencyContracts) {}
-  @Get('signatories') @Header('Cache-Control','private, no-store')
+  @Roles('SUPER_ADMIN') @Get('signatories') @Header('Cache-Control','private, no-store')
   signatories(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string){return this.agency.signatories(actor,id(lenderId));}
   @Get() @Header('Cache-Control','private, no-store') read(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string) { return this.agency.read(actor,id(lenderId)); }
-  @Post('issue') @Throttle({default:{limit:5,ttl:60000}})
+  @Roles('SUPER_ADMIN') @Post('issue') @Throttle({default:{limit:5,ttl:60000}})
   issue(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown) { return this.agency.issue(actor,id(lenderId),parse(issueInput,input)); }
-  @Post('preauthorize') @Throttle({default:{limit:5,ttl:60000}})
+  @Roles('SUPER_ADMIN') @Post('preauthorize') @Throttle({default:{limit:5,ttl:60000}})
   authorize(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown){return this.agency.authorize(actor,id(lenderId),parse(consent,input));}
-  @Post('sign') @Throttle({default:{limit:5,ttl:60000}})
+  @Roles('SUPER_ADMIN') @Post('sign') @Throttle({default:{limit:5,ttl:60000}})
   sign(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown) { return this.agency.sign(actor,id(lenderId),parse(consent,input)); }
   @Get(':contractId/export/:format')
   async download(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Param('contractId') contractId:string,@Param('format') format:string,@Res() res:Response) {

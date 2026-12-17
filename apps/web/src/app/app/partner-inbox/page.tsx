@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Field, Input, Loading, Modal, PageHeader, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 type Message={id:string;direction:string;sender:string|null;recipient:string|null;subject:string;body:string;status:string;created_at:string};
@@ -29,6 +29,7 @@ function InboxView({id}:{id:string}) {
  const inbox=useApi(c=>c.request<Inbox>('GET',path),[path]);
  const [reading,setReading]=useState<{id:string;subject:string;body:string;held:boolean;privateMessage?:boolean;links?:string[];sender:string|null}|null>(null);
  const [subject,setSubject]=useState(''),[body,setBody]=useState(''),[replying,setReplying]=useState(false);
+ const opened=useRef(false);
  const sync=useAction(async()=>{const r=await client.request<{imported:number}>('POST',path+'/inbox/sync',{});
   await inbox.reload();return r;});
  const read=useAction(async(m:Message)=>{
@@ -42,6 +43,11 @@ function InboxView({id}:{id:string}) {
   toast('Reply accepted for delivery.');setReading(null);await inbox.reload();
  });
  useEffect(()=>{void sync.run();},[id]); // Refresh only when opening this inbox.
+ useEffect(()=>{
+  const requested=new URLSearchParams(window.location.search).get('message');
+  const message=inbox.data?.messages.find(m=>m.id===requested&&m.direction==='INBOUND');
+  if(message&&!opened.current){opened.current=true;void read.run(message);}
+ },[inbox.data]);
  return <Card className="space-y-3">
   <div className="flex items-center justify-between gap-2"><div><h2 className="font-bold">{inbox.data?.entity??'Partner inbox'}</h2>
    <p className="text-xs text-muted">{inbox.data?.case?.inbox_address}</p></div>

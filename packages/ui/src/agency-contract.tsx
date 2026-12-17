@@ -16,6 +16,8 @@ type ContractView = {
 };
 export function AgencyContract({ lenderId }: {lenderId?:string}) {
   const client = useClient();
+  const {me}=useAuth();
+  const readOnly=!!lenderId&&!me?.roles.includes('SUPER_ADMIN');
   const url=lenderId ? '/admin/lenders/'+lenderId+'/agency-contract' : '/lender/agency-contract';
   const view=useApi(c=>c.request<ContractView>('GET',url),[url]);
   const [downloadError,setDownloadError]=useState('');
@@ -85,7 +87,7 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
         {!s.sourceSha256 && <Button variant="secondary" onClick={()=>save('docx')}>Download Word copy</Button>}
         {!lenderId && signed===2 && <Button variant="secondary" onClick={()=>{setForwarded(false);setForwardOpen(true);}}>Forward by email</Button>}
         <Button variant="secondary" onClick={()=>view.reload()} loading={view.loading}>Refresh status</Button>
-        {!!lenderId && d.enabled && signed<2 && d.id && <Button loading={request.loading} onClick={async()=>{
+        {!!lenderId && !readOnly && d.enabled && signed<2 && d.id && <Button loading={request.loading} onClick={async()=>{
           if(await request.run(d.id!)) setRequested(true);
         }}>Request {signed===0?'lender signature':'countersignature'}</Button>}
       </div>
@@ -102,10 +104,10 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
       {requested && <Alert tone="green">Signing request processed. Check the agreement activity for delivery status.</Alert>}
       {request.error && <Alert tone="red">{request.error}</Alert>}
       {downloadError && <Alert tone="red">{downloadError}</Alert>}
-      {d.canSign && d.id && d.digest && <Sign key={d.id} url={url} id={d.id} digest={d.digest}
+      {!readOnly && d.canSign && d.id && d.digest && <Sign key={d.id} url={url} id={d.id} digest={d.digest}
         name={d.side==='PLATFORM'?s.platformRepresentative:s.lenderRepresentative} onReview={()=>save('pdf')} onChange={refreshRecords}/>}
     </>}
-    {!!lenderId && d.enabled && signed<2 && <Issue key={d.id??'new'} url={url} previous={s} template={d.template} digest={d.digest} onChange={refreshRecords}/>}
+    {!!lenderId && !readOnly && d.enabled && signed<2 && <Issue key={d.id??'new'} url={url} previous={s} template={d.template} digest={d.digest} onChange={refreshRecords}/>}
   </Card>;
 }
 

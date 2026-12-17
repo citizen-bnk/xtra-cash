@@ -4,7 +4,7 @@ import { Alert, Button, Card, Field, Input, Modal, PageHeader } from './componen
 import { useAction, useApi, useAuth } from './api';
 
 type Message={uid:string;from:string;subject:string;date:string};
-export function MailboxPage() {
+export function MailboxPage({scope='lender'}:{scope?:'lender'|'office'}) {
  const {client}=useAuth();
  const status=useApi(c=>c.request<{connected:boolean;address:string|null}>('GET','/mailbox'));
  const [address,setAddress]=useState(''),[password,setPassword]=useState('');
@@ -22,9 +22,18 @@ export function MailboxPage() {
    setSelected(content);
  });
  return <div className="mx-auto max-w-3xl space-y-4 p-4">
-  <PageHeader title="My email inbox"/>
+  <PageHeader title="Email inbox"/>
+  <Card className="space-y-2">
+   <h2 className="font-semibold">XTRA-CASH partner mail</h2>
+   <p className="text-sm text-muted">Read correspondence linked to your partner account.</p>
+   <a className="inline-flex rounded-xl bg-violet-700 px-4 py-2 text-sm font-semibold text-white"
+    href={scope==='office'?'/partner-inboxes':'/lender/inbox'}>Open partner inbox ›</a>
+  </Card>
+  {!status.data?.connected&&<details className="rounded-xl border border-line p-3">
+   <summary className="cursor-pointer font-semibold">Connect a personal Zoho mailbox</summary>
+   <div className="mt-3">
   {status.error&&<Alert tone="red">{status.error}</Alert>}
-  {!status.data?.connected&&<Card className="space-y-3">
+  <Card className="space-y-3">
    <h2 className="font-semibold">Connect Zoho Mail</h2>
    <p className="text-sm text-muted">Use your mailbox address and a Zoho app password. Only your XTRA-CASH account can access this connection.</p>
    <form className="space-y-3" onSubmit={e=>{e.preventDefault();void connect.run();}}>
@@ -33,7 +42,7 @@ export function MailboxPage() {
     {connect.error&&<Alert tone="red">{connect.error}</Alert>}
     <Button type="submit" loading={connect.loading}>Connect inbox</Button>
    </form>
-  </Card>}
+  </Card></div></details>}
   {status.data?.connected&&<Card className="space-y-3">
    <div className="flex flex-wrap items-center justify-between gap-2"><strong>{status.data.address}</strong>
     <div className="flex gap-2"><Button size="sm" variant="secondary" onClick={()=>void list.reload()}>Refresh</Button>

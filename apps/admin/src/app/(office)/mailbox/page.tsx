@@ -1,2 +1,3 @@
 'use client';
-export { MailboxPage as default } from '@xtra/ui';
+import { MailboxPage } from '@xtra/ui';
+export default function Page(){return <MailboxPage scope="office"/>;}

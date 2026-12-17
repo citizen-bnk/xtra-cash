@@ -44,8 +44,9 @@ function accountAlertUrl(value) {
 self.addEventListener('push', event => {
   let data; try { data = event.data.json(); } catch { return; }
   if (data?.type === 'ACCOUNT_ACTIVITY' && accountAlertUrl(data.url)) {
-    event.waitUntil(self.registration.showNotification('XTRA-CASH account update', {
-      body: 'Open XTRA-CASH to view your update.', icon: '/icons/icon-192.png',
+    const agreement = new URL(data.url).hash === '#agency-agreement';
+    event.waitUntil(self.registration.showNotification(agreement ? 'XTRA-CASH agreement update' : 'XTRA-CASH account update', {
+      body: agreement ? 'Open agreement to review and sign.' : 'Open XTRA-CASH to view your update.', icon: '/icons/icon-192.png',
       tag: 'account-' + data.notificationId, data: { accountUrl: data.url },
     }));
     return;

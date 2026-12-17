@@ -6,7 +6,7 @@ import { LenderCapacity } from '@xtra/ui';
 import { use, useRef, useState } from 'react';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { bpsToPercent, DOCUMENT_LABELS, type DocumentType, formatZAR } from '@xtra/shared';
-import { LenderDocumentRecord, LogoEditor, PartnerChecklist, AgencyContract, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { LenderDocumentRecord, LogoEditor, PartnerChecklist, AgencyContract, LenderActivitySummary, WorkspaceDashboard, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 export default function LenderDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -90,7 +90,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
   return (
     <div className="space-y-6">
       <Link href="/lenders" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="h-4 w-4" /> Lenders</Link>
-      {(l.agencyOnboarding || l.accreditationStatus === 'ACCREDITED') && me?.roles.includes('SUPER_ADMIN') &&
+      {(l.agencyOnboarding || l.accreditationStatus === 'ACCREDITED') &&
         <a href="#agency-agreement" className="inline-flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-sm font-semibold text-brand-purple">
           <FileText size={16}/> Lender agency agreement
         </a>}
@@ -120,6 +120,8 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
           </div>
         }
       />
+      <LenderActivitySummary lenderId={id}/>
+      <WorkspaceDashboard scope="office" lenderId={id}/>
       {submitRecord.error&&<Alert tone="red">{submitRecord.error}</Alert>}
       {requesting&&<Modal open title="Contact lender" onClose={()=>{if(!requestDocuments.loading)setRequesting(false);}}>
         <form className="space-y-3" onSubmit={e=>{e.preventDefault();requestDocuments.run();}}>
@@ -139,7 +141,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
       </Modal>}
       <PartnerChecklist entityKey={id} office />
       {l.agencyOnboarding && <LogoEditor lenderId={id}/>}
-      {(l.agencyOnboarding || l.accreditationStatus === 'ACCREDITED') && me?.roles.includes('SUPER_ADMIN') && <AgencyContract lenderId={id} />}
+      {(l.agencyOnboarding || l.accreditationStatus === 'ACCREDITED') && <AgencyContract lenderId={id} />}
       {me?.roles.some(r => r === 'ADMIN' || r === 'SUPER_ADMIN') && <ProviderAgreements lenderId={id} />}
       {!l.agencyOnboarding && <><FeeCommitment lenderId={id} />
       <LenderCapacity path={`/admin/lenders/${id}/capacity`} /></>}
@@ -161,8 +163,8 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
         <Stat href="/loans" label="In arrears" value={l.stats.loansInArrears} />
         <Stat href="/loans" label="Repaid to lender" value={formatZAR(l.stats.totalRepaidCents)} />
       </div>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
+      <div id="lender-review" className="grid gap-6 lg:grid-cols-2">
+        <Card id="accreditation-documents">
           <h2 className="mb-3 font-bold">Accreditation documents</h2>
           <input ref={replacement} type="file" className="hidden" accept="application/pdf,image/jpeg,image/png"
             onChange={e=>{const file=e.target.files?.[0];if(file)void replaceDocument.run(file);e.currentTarget.value='';}}/>

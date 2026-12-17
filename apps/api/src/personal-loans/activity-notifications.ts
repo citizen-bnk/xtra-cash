@@ -16,7 +16,11 @@ import { lenderInviteId, lenderInviteToken, lenderPortalPath } from '../lender/o
 import { notificationEmail } from './notification-email';
 import { formatWalletDepositDetails, WALLET_DEPOSIT_SETTINGS_KEY } from '../common/wallet-deposit-settings';
 
-export function notificationUrl(path: string) {
+export function notificationUrl(path: string): string {
+  if (/^\/(?:lender\/accreditation|lenders\/[0-9a-f-]{36})#agency-agreement$/i.test(path)) {
+    const [base]=path.split('#');
+    const url=new URL(notificationUrl(base!));url.hash='agency-agreement';return url.toString();
+  }
   if (path === '/lender/accreditation') return new URL(path, process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com').toString();
   if (/^\/lenders\/[0-9a-f-]{36}$/i.test(path)) return new URL(path, process.env.ADMIN_APP_URL || 'https://admin.xtra-cash.com').toString();
   const inviteId = path.startsWith('/lender-invite/') ? path.slice('/lender-invite/'.length) : '';
@@ -169,7 +173,9 @@ export class ActivityNotifications {
         } else {
           await webpush.sendNotification(JSON.parse(decryptIdentity(row.payload_encrypted)),
             JSON.stringify({ type: 'ACCOUNT_ACTIVITY', notificationId: row.notification_id,
-              title: 'XTRA-CASH account update', body: 'Open XTRA-CASH to view your loan or wallet update.', url }),
+              ...(String(row.event_key).startsWith('agency-') ? {
+                title: 'XTRA-CASH agreement update', body: 'Open the agreement to review its signing status.',
+              } : { title: 'XTRA-CASH account update', body: 'Open XTRA-CASH to view your loan or wallet update.' }), url }),
             { TTL: 3600, timeout: 7000, urgency: 'normal', vapidDetails: {
               subject: process.env.VAPID_SUBJECT || 'mailto:support@xtra-cash.co.za',
               publicKey: process.env.VAPID_PUBLIC_KEY!, privateKey: process.env.VAPID_PRIVATE_KEY!,
@@ -252,7 +258,7 @@ export class NotificationDispatchInterceptor implements NestInterceptor {
   constructor(private notifications: ActivityNotifications) {}
   intercept(context: ExecutionContext, next: CallHandler) {
     const req = context.switchToHttp().getRequest();
-    const relevant = req.method !== 'GET' && /personal-loans|loan-operations|wallet\/(?:deposits|transfers)|settlement|wallet-recovery|me\/loans|lender-onboarding|lender\/accreditation|admin\/lenders/.test(req.url);
+    const relevant = req.method !== 'GET' && /personal-loans|loan-operations|wallet\/(?:deposits|transfers)|settlement|wallet-recovery|me\/loans|lender-onboarding|lender\/accreditation|lender\/agency-contract|admin\/lenders|admin\/agency-contracts/.test(req.url);
     return relevant ? next.handle().pipe(mergeMap(async value => {
       try { await this.notifications.process(4); } catch { /* The durable queue retries through the scheduled job. */ }
       return value;

@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Modal, PageHeader, useAction, useApi, useAuth } from '@xtra/ui';
 
 type Inbox={key:string;name:string;address:string};
@@ -8,6 +8,7 @@ type Content={subject:string;body:string;held:boolean};
 export default function PartnerInboxes() {
  const directory=useApi(c=>c.request<Inbox[]>('GET','/partner-compliance/office/inboxes'));
  const [key,setKey]=useState('');
+ useEffect(()=>{setKey(new URLSearchParams(window.location.search).get('case')??'');},[]);
  const selected=directory.data?.find(i=>i.key===key)??directory.data?.[0];
  return <div className="space-y-4">
   <PageHeader title="Partner inboxes" subtitle="Read shared lender correspondence and forward to the linked profile."/>
@@ -26,10 +27,17 @@ function InboxView({inbox}:{inbox:Inbox}) {
  const data=useApi(c=>c.request<{messages:Message[]}>('GET',path),[path]);
  const forwarding=useApi(c=>c.request<{email:string|null;records:{message_id:string;status:string|null;active:boolean|null;rule_id:string|null}[]}>('GET',path+'/forwarding'),[path]);
  const [reading,setReading]=useState<Content|null>(null);
+ const opened=useRef(false);
  const [forwardId,setForwardId]=useState<string|null>(null);
  const [confirmed,setConfirmed]=useState(false),[future,setFuture]=useState(false),[result,setResult]=useState('');
  const sync=useAction(async()=>{await client.request('POST',path+'/inbox/sync',{});await data.reload();await forwarding.reload();});
  const read=useAction(async(id:string)=>{setReading(await client.request<Content>('GET',path+'/messages/'+id+'/read'));});
+ useEffect(()=>{
+  const requested=new URLSearchParams(window.location.search).get('message');
+  if(requested&&data.data?.messages.some(m=>m.id===requested&&m.direction==='INBOUND')&&!opened.current){
+   opened.current=true;void read.run(requested);
+  }
+ },[data.data]);
  const forward=useAction(async()=>{
   if(!forwardId)return;
   const response=await client.request<{accepted:boolean}>('POST',path+'/messages/'+forwardId+'/forward',{confirmed:true,future});

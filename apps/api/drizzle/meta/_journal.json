@@ -533,6 +533,13 @@
       "when": 1797950005000,
       "tag": "0075_user_mail_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1797950006000,
+      "tag": "0076_partner_message_reads",
+      "breakpoints": true
     }
   ]
 }

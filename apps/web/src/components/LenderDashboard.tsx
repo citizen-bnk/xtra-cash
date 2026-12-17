@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Banknote, FileStack, HandCoins } from 'lucide-react';
 import { formatZAR, type LendingProduct } from '@xtra/shared';
-import { Alert, Button, Card, Loading, PageHeader, Select, Stat, StatusBadge, useApi } from '@xtra/ui';
+import { Alert, Button, Card, Loading, PageHeader, Select, Stat, StatusBadge, useApi, WorkspaceDashboard } from '@xtra/ui';
 import { formatAccruedReturn, useLenderPerformance } from './useLenderPerformance';
 
 const labels: Record<LendingProduct, string> = { BNPL: 'BNPL', PERSONAL: 'Personal loans', BUSINESS: 'Business loans', OTHER: 'Other lending' };
@@ -15,18 +15,21 @@ export function LenderDashboard() {
   const pulse = useLenderPerformance(interval);
   const baseline = useRef<number | null>(null);
   useEffect(() => { if (pulse.data && baseline.current === null) baseline.current = pulse.data.totals.estimatedAccruedMicros; }, [pulse.data]);
-  if (!org.data || !pulse.data) return org.error || pulse.error ? <Alert tone="amber" title="Your dashboard is reconnecting">{org.error || pulse.error} {org.error ? <button type="button" className="font-semibold underline" onClick={org.reload}>Try again</button> : 'Your figures will update when the connection returns.'}</Alert> : <Loading />;
-  if (org.data.accreditationStatus !== 'ACCREDITED') return <div className="space-y-4">
+  if (org.data && org.data.accreditationStatus !== 'ACCREDITED') return <div className="space-y-4">
     <PageHeader title="Lender workspace" actions={<StatusBadge status={org.data.accreditationStatus}/>}/>
+    <WorkspaceDashboard scope="lender"/>
     <Alert tone="amber" title="Accreditation required">{org.data.reviewNotes || 'Complete or track accreditation before using lender operations.'}
       <div className="mt-3"><Link href="/lender/accreditation" className="font-semibold underline">View accreditation</Link></div>
     </Alert>
   </div>;
+  if (!org.data || !pulse.data) return <div className="space-y-4"><WorkspaceDashboard scope="lender"/>
+    {org.error || pulse.error ? <Alert tone="amber" title="Your dashboard is reconnecting">{org.error || pulse.error} <button type="button" className="font-semibold underline" onClick={()=>void org.reload()}>Try again</button></Alert> : <Loading />}</div>;
   const o = org.data, s = pulse.data, t = s.totals;
   const state = !pulse.visible ? 'Paused' : pulse.error ? 'Reconnecting' : 'Live';
   const change = t.estimatedAccruedMicros - (baseline.current ?? t.estimatedAccruedMicros);
   return <div className="space-y-5">
     <PageHeader title={o.tradingName || o.name} subtitle="Investments and lending performance" actions={<StatusBadge status={o.accreditationStatus} />} />
+    <WorkspaceDashboard scope="lender"/>
     {o.accreditationStatus !== 'ACCREDITED' && <Alert tone="amber" title="Your stall is not live yet">{o.reviewNotes || 'Complete accreditation to start lending.'} <Link className="font-semibold underline" href="/lender/accreditation">View accreditation</Link></Alert>}
     <Card className="p-5 sm:p-7">
       <div className="flex flex-wrap items-center justify-between gap-3">

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Activity, AlertTriangle, Banknote, CheckCircle2, FileStack, ShieldCheck, Users } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { formatZAR } from '@xtra/shared';
-import { Alert, Card, Loading, useApi } from '@xtra/ui';
+import { Alert, Card, Loading, useApi, WorkspaceDashboard } from '@xtra/ui';
 
 export default function Dashboard() {
   const stats = useApi((client) => client.admin.stats());
@@ -39,6 +39,7 @@ export default function Dashboard() {
       <div className="flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-sm"><span className="h-2 w-2 rounded-full bg-emerald-300"/>Live records</div>
     </div>
 
+    <WorkspaceDashboard scope="office"/>
     {stats.error && <Alert tone="red">Dashboard data could not be loaded. Refresh to try again.</Alert>}
     {stats.loading && !data ? <Loading /> : data && <>
       {cards.length > 0 && <section aria-label="Live platform summary" className="grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-5">

@@ -26,6 +26,7 @@ import { ChatIntegrationModule } from './chat-integration/chat-integration.modul
 import { AnalyticsController } from './common/analytics.controller';
 import { BillerModule } from './billers/biller.module';
 import { UserMailbox, UserMailboxController } from './mailbox/user-mailbox';
+import { WorkspaceSummary, WorkspaceController } from './workspace/workspace-summary';
 
 @Module({
   imports: [
@@ -47,7 +48,7 @@ import { UserMailbox, UserMailboxController } from './mailbox/user-mailbox';
     BillerModule,
     ChatIntegrationModule,
   ],
-  controllers: [HealthController, JobsController, LaunchControlsController, AnalyticsController, UserMailboxController],
+  controllers: [HealthController, JobsController, LaunchControlsController, AnalyticsController, UserMailboxController, WorkspaceController],
   providers: [
     { provide: APP_INTERCEPTOR, useClass: ActivityInterceptor },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
@@ -55,6 +56,7 @@ import { UserMailbox, UserMailboxController } from './mailbox/user-mailbox';
     { provide: APP_GUARD, useClass: LaunchFeatureGuard },
     JobsService,
     UserMailbox,
+    WorkspaceSummary,
   ],
 })
 export class AppModule {}
