@@ -505,6 +505,13 @@
       "when": 1797950001000,
       "tag": "0071_lender_document_versions",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797950002000,
+      "tag": "0072_partner_inbox_notifications",
+      "breakpoints": true
     }
   ]
 }

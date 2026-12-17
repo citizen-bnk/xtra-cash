@@ -3,6 +3,10 @@
   "buildCommand": "pnpm run vercel-build",
   "crons": [
     {
+      "path": "/partner-compliance/inbox/process",
+      "schedule": "*/15 * * * *"
+    },
+    {
       "path": "/notifications/process",
       "schedule": "* * * * *"
     },

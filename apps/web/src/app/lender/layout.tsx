@@ -1,5 +1,5 @@
 'use client';
-import { Activity, BadgeCheck, Banknote, FileStack, LayoutDashboard, Tags } from 'lucide-react';
+import { Activity, BadgeCheck, Banknote, FileStack, Inbox, LayoutDashboard, Tags } from 'lucide-react';
 import { RequireRole } from '@/lib/guard';
 import { LenderGate } from '@/components/LenderGate';
 import type { NavItem } from '@xtra/ui';
@@ -8,6 +8,7 @@ import { LenderPersonalAccess } from '@/components/LenderPersonalAccess';
 const NAV: NavItem[] = [
   { href: '/lender', label: 'Investments', icon: LayoutDashboard, exact: true },
   { href: '/lender/accreditation', label: 'Accreditation', short: 'Accredit', icon: BadgeCheck },
+  { href: '/lender/inbox', label: 'Partner inbox', short: 'Inbox', icon: Inbox },
   { href: '/lender/funds', label: 'Funds', icon: Banknote, feature: 'personalLoans' },
   { href: '/lender/offers', label: 'Offers & criteria', short: 'Offers', icon: Tags, feature: 'personalLoans' },
   { href: '/lender/campaigns', label: 'Nearby campaigns', short: 'Campaigns', icon: Tags, feature: 'nearbyStores' },
