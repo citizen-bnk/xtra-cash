@@ -1,0 +1,3 @@
+ALTER TYPE document_type ADD VALUE IF NOT EXISTS 'PROVIDER_INTAKE';
+--> statement-breakpoint
+ALTER TYPE document_type ADD VALUE IF NOT EXISTS 'FUNDS_FLOW_REVIEW';
