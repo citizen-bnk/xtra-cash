@@ -48,6 +48,8 @@ export const documentTypeEnum = pgEnum('document_type', [
   'BANK_CONFIRMATION',
   'DIRECTOR_ID',
   'FICA_PROOF_OF_ADDRESS',
+  'PROVIDER_INTAKE',
+  'FUNDS_FLOW_REVIEW',
 ]);
 export const documentStatusEnum = pgEnum('document_status', ['UPLOADED', 'ACCEPTED', 'REJECTED']);
 export const fundingTypeEnum = pgEnum('funding_type', ['LOAD', 'WITHDRAWAL']);
