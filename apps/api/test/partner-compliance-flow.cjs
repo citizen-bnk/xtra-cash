@@ -37,6 +37,15 @@ async function main(){
  assert.ok(formatted.body.includes('Dear Precious Affinity Holdings,\n\nWelcome'));
  assert.ok(!formatted.body.includes('banner.png'));
 
+ const imageAction=formatPartnerEmail(null,'<a href="https://veriflowportal.co.za/activate?token=test&amp;step=2"><img src="https://veriflowportal.co.za/banner.png"></a>',new Set(['veriflowportal.co.za']));
+ assert.deepEqual(imageAction.links,['https://veriflowportal.co.za/activate?token=test&step=2']);
+ assert.deepEqual(imageAction.linkLabels,['Complete onboarding form']);
+ const textAction=formatPartnerEmail('[Activate account](https://veriflowportal.co.za/activate?token=test)', '<p>Activate your account</p><a href="https://veriflowportal.co.za/banner.png"><img src="banner.png"></a>',new Set(['veriflowportal.co.za']));
+ assert.deepEqual(textAction.links,['https://veriflowportal.co.za/activate?token=test']);
+ assert.deepEqual(textAction.linkLabels,['Activate account']);
+ const untrusted=formatPartnerEmail('https://evil.invalid/activate', '<a href="https://veriflowportal.co.za.evil.invalid/activate">Activate</a>',new Set(['veriflowportal.co.za']));
+ assert.equal(untrusted.links.length,0);
+
  let app,received={from:'provider@example.invalid',to:['test-lender@partners.xtra-cash.com'],subject:'Company review',text:'The company review has started.'};
  global.fetch=async (url,options)=>{
   if(url.startsWith('https://api.resend.com/emails/receiving/')) return Response.json(received);

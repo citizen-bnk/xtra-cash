@@ -71,8 +71,14 @@ function InboxView({id}:{id:string}) {
       {send.error&&<Alert tone="red">{send.error}</Alert>}
       <div className="flex justify-end gap-2"><Button variant="secondary" onClick={()=>setReplying(false)}>Back</Button>
        <Button loading={send.loading} disabled={body.trim().length<3||subject.trim().length<3} onClick={()=>void send.run()}>Send reply</Button></div></>:
-     <><div className="max-h-96 space-y-3 overflow-auto text-sm leading-relaxed">{reading.body.split(/\n\s*\n/).map((paragraph,i)=><p key={i} className="whitespace-pre-line break-words">{paragraph}</p>)}</div>
-      {reading.links?.map((link,i)=><a key={link} href={link} target="_blank" rel="noopener noreferrer" className="inline-block rounded-xl bg-violet-700 px-4 py-2 text-sm font-semibold text-white">{reading.linkLabels?.[i]||'Open provider form'}</a>)}
+     <>{reading.privateMessage&&!!reading.links?.length&&<div className="space-y-2">
+        {reading.links.map((link,i)=><a key={link} href={link} target="_blank" rel="noopener noreferrer"
+          className="inline-flex items-center justify-center rounded-xl bg-violet-700 px-4 py-3 text-sm font-semibold text-white">
+          {reading.linkLabels?.[i]||'Open provider form'}
+        </a>)}
+      </div>}
+      <div className="max-h-96 space-y-3 overflow-auto text-sm leading-relaxed">{reading.body.split(/\n\s*\n/).map((paragraph,i)=><p key={i} className="whitespace-pre-line break-words">{paragraph}</p>)}</div>
+      {reading.privateMessage&&!reading.links?.length&&<Alert tone="amber">This email did not contain an accessible provider action link. Request a new onboarding link from the provider.</Alert>}
       {reading.privateMessage&&<p className="text-xs text-muted">Complete personal verification with the named signatory. Keep codes private.</p>}
       {inbox.data?.canDraft&&!reading.privateMessage&&<Button onClick={()=>setReplying(true)}>Reply</Button>}</>}
    </div>}

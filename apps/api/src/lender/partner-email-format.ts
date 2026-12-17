@@ -28,16 +28,21 @@ export function formatPartnerEmail(text: string | null | undefined, html: string
       if ('tagName' in node && node.tagName === 'a') {
         const href = node.attrs.find(a => a.name === 'href')?.value;
         const caption = label(node).trim();
-        // Image-only anchors are commonly logos or tracking pixels.
-        if (href && caption) add(href, caption);
+        // Some providers render their action as an image or an empty anchor.
+        // The destination must still pass the same HTTPS and host checks.
+        if (href && (caption || !imageUrl.test(href))) add(href, caption || 'Complete onboarding form');
       }
       if ('childNodes' in node) node.childNodes.forEach(walk);
     };
     walk(parse(markup));
-  } else {
-    for (const match of (text ?? '').matchAll(/https:\/\/[^\s<>"'\]\[]+/gi))
-      add(match[0].replace(/[),.;]+$/, ''), 'Open provider form');
   }
+  // Resend may supply a useful text alternative even when HTML is present.
+  // Prefer labelled HTML links, then recover missing Markdown and plain links.
+  const plain=(text ?? '').slice(0, 30000);
+  for (const match of plain.matchAll(/\[([^\]\n]+)\]\((https:\/\/[^\s<>]+?)\)/gi))
+    add(match[2]!,match[1]!);
+  for (const match of plain.matchAll(/https:\/\/[^\s<>"'\]\[]+/gi))
+    add(match[0].replace(/[),.;]+$/, ''), 'Open provider form');
   const raw = markup ? convert(markup, {
     wordwrap: false,
     selectors: [
