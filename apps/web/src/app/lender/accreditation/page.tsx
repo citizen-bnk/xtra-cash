@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Circle, FileUp } from 'lucide-react';
 import { DOCUMENT_LABELS, DocumentType, formatZAR, REQUIRED_DOCUMENTS, type LenderOrg } from '@xtra/shared';
-import { LenderDocumentRecord, PartnerChecklist, LogoEditor, AgencyContract, Alert, Button, Card, Field, Input, Loading, PageHeader, StatusBadge, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { useDocumentView, LenderDocumentRecord, PartnerChecklist, LogoEditor, AgencyContract, Alert, Button, Card, Field, Input, Loading, PageHeader, StatusBadge, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 import { openBlob } from '@/components/PortalShell';
 
 import { AccreditationGuide } from './AccreditationGuide';
@@ -169,6 +169,7 @@ function Documents({ org, onChange }: { org: LenderOrg; onChange: () => void }) 
     finally { setApplyingDocument(''); }
   }
   const docs = org.documents ?? [];
+  const documentView = useDocumentView(docs);
   const all = Object.keys(DOCUMENT_LABELS) as DocumentType[];
   const editable = ['DRAFT','REJECTED','SUBMITTED'].includes(org.accreditationStatus);
 
@@ -187,9 +188,15 @@ function Documents({ org, onChange }: { org: LenderOrg; onChange: () => void }) 
           e.target.value = '';
         }}
       />
-      <div className="divide-y divide-line">
+      {documentView.controls}
+      {documentView.view !== 'CURRENT' && !docs.some(documentView.matches) && <p className="text-sm text-muted">No documents in this view.</p>}
+      {documentView.view !== 'CURRENT' && <div className="divide-y divide-line">
+        {docs.filter(documentView.matches).map(d=><LenderDocumentRecord key={d.id} doc={d} endpoint={'/lender/documents/'+d.id} onChange={onChange}/>)}
+      </div>}
+      {documentView.view === 'CURRENT' && <div className="divide-y divide-line">
         {all.map((t) => {
-          const d = docs.find((x) => x.type === t);
+          const latest = docs.find((x) => x.type === t);
+          const d = latest?.status === 'REJECTED' ? undefined : latest;
           const fields = d?.extracted?.fields ?? {};
           const canApplyExtracted = !!d?.extracted && editable && ((d.type === 'CIPC_REGISTRATION' && ((!org.registrationNumber && typeof fields.registrationNumber === 'string') || (!org.name.trim() && typeof fields.legalName === 'string'))) || (d.type === 'NCR_CERTIFICATE' && ((!org.ncrNumber && typeof fields.ncrNumber === 'string') || (!org.name.trim() && typeof fields.registeredName === 'string'))));
           const replace=()=>{setType(t);fileRef.current?.click();};
@@ -201,10 +208,10 @@ function Documents({ org, onChange }: { org: LenderOrg; onChange: () => void }) 
             <Button size="sm" variant="secondary" onClick={replace}><FileUp size={15}/> Upload</Button>
           </div>;
         })}
-      </div>
-      {docs.some(d=>docs.find(x=>x.type===d.type)?.id!==d.id)&&
+      </div>}
+      {documentView.view === 'CURRENT' && docs.some(d=>documentView.matches(d)&&docs.find(x=>x.type===d.type)?.id!==d.id)&&
         <details className="mt-3"><summary className="cursor-pointer text-sm font-semibold">Earlier versions</summary>
-          {docs.filter(d=>docs.find(x=>x.type===d.type)?.id!==d.id).map(d=>
+          {docs.filter(d=>documentView.matches(d)&&docs.find(x=>x.type===d.type)?.id!==d.id).map(d=>
             <LenderDocumentRecord key={d.id} doc={d} endpoint={'/lender/documents/'+d.id} onChange={onChange}/>)}
         </details>}
       {upload.error && <div className="mt-3"><Alert tone="red">{upload.error}</Alert></div>}
