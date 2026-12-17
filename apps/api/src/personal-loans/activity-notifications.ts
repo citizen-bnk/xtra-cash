@@ -17,6 +17,8 @@ import { notificationEmail } from './notification-email';
 import { formatWalletDepositDetails, WALLET_DEPOSIT_SETTINGS_KEY } from '../common/wallet-deposit-settings';
 
 export function notificationUrl(path: string): string {
+  if (/^\/lender\/inbox\?case=[0-9a-f-]{36}&message=[0-9a-f-]{36}$/i.test(path))
+    return new URL(path,process.env.LENDER_APP_URL || process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com').toString();
   if (/^\/(?:lender\/accreditation|lenders\/[0-9a-f-]{36})#agency-agreement$/i.test(path)) {
     const [base]=path.split('#');
     const url=new URL(notificationUrl(base!));url.hash='agency-agreement';return url.toString();
@@ -86,6 +88,7 @@ export class ActivityNotifications {
   }
   async process(limit = 8) {
     const config = this.configuration();
+    await this.pool.query('SELECT reconcile_agency_workflow()');
     await this.queueWalletDepositReminders();
     await this.queueVaultEvidenceReminders();
     if (!config.email && !config.push) return { processed: 0 };
@@ -258,7 +261,7 @@ export class NotificationDispatchInterceptor implements NestInterceptor {
   constructor(private notifications: ActivityNotifications) {}
   intercept(context: ExecutionContext, next: CallHandler) {
     const req = context.switchToHttp().getRequest();
-    const relevant = req.method !== 'GET' && /personal-loans|loan-operations|wallet\/(?:deposits|transfers)|settlement|wallet-recovery|me\/loans|lender-onboarding|lender\/accreditation|lender\/agency-contract|admin\/lenders|admin\/agency-contracts/.test(req.url);
+    const relevant = req.method !== 'GET' && /personal-loans|loan-operations|wallet\/(?:deposits|transfers)|settlement|wallet-recovery|me\/loans|partner-compliance|lender-onboarding|lender\/accreditation|lender\/agency-contract|admin\/lenders|admin\/agency-contracts/.test(req.url);
     return relevant ? next.handle().pipe(mergeMap(async value => {
       try { await this.notifications.process(4); } catch { /* The durable queue retries through the scheduled job. */ }
       return value;

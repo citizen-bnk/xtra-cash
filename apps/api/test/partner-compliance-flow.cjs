@@ -30,6 +30,13 @@ const {configureApp}=require('../dist/setup');
 const {AuthService}=require('../dist/auth/auth.service');
 async function main(){
  const pg=new PGlite(), original=global.fetch, emails=[];
+ const {formatPartnerEmail}=require('../dist/lender/partner-email-format');
+ const formatted=formatPartnerEmail('broken [[link]', '<p>Dear Precious Affinity Holdings,</p><p>Welcome to FlexiFusions.</p><a href="https://veriflowportal.co.za/banner.png"><img src="https://veriflowportal.co.za/banner.png"></a><p><a href="https://veriflowportal.co.za/form?id=test&amp;v=1">Complete Onboarding Form</a></p><a href="https://evil.invalid/form">Untrusted</a>',new Set(['veriflowportal.co.za']));
+ assert.deepEqual(formatted.links,['https://veriflowportal.co.za/form?id=test&v=1']);
+ assert.deepEqual(formatted.linkLabels,['Complete Onboarding Form']);
+ assert.ok(formatted.body.includes('Dear Precious Affinity Holdings,\n\nWelcome'));
+ assert.ok(!formatted.body.includes('banner.png'));
+
  let app,received={from:'provider@example.invalid',to:['test-lender@partners.xtra-cash.com'],subject:'Company review',text:'The company review has started.'};
  global.fetch=async (url,options)=>{
   if(url.startsWith('https://api.resend.com/emails/receiving/')) return Response.json(received);
@@ -44,7 +51,7 @@ async function main(){
   app=mod.createNestApplication({rawBody:true,logger:false});configureApp(app);await app.init();
   const http=()=>request(app.getHttpServer()), check=n=>r=>assert.equal(r.status,n,JSON.stringify(r.body));
   const auth=token=>({Authorization:'Bearer '+token});
-  const [admin]=await db.insert(schema.users).values({firstName:'Test',lastName:'Admin',roles:['SUPER_ADMIN'],referralCode:'PARTNERADMIN'}).returning();
+  const [admin]=await db.insert(schema.users).values({firstName:'Test',lastName:'Admin',email:'admin@test.invalid',roles:['SUPER_ADMIN'],referralCode:'PARTNERADMIN'}).returning();
   const staff=auth((await app.get(AuthService).issueTokens(admin)).accessToken);
   const {body:inv}=await http().post('/lender-onboarding/invitations').set(staff)
    .send({name:'Test Lender',email:'lender@test.invalid',registrationNumber:'2099/123456/07',ncrNumber:'NCRCP-TEST',agencyOnboarding:true}).expect(check(201));
@@ -105,7 +112,16 @@ async function main(){
   assert.match(htmlMail.body.body,/Review complete/);
   received={...received,text:'Your verification code is private.'};
   const privateMail=await http().get(base+'/messages/'+mid+'/read').set(lender).expect(check(200));
-  assert.equal(privateMail.body.held,true);
+  assert.equal(privateMail.body.privateMessage,true);
+  await http().post(base+'/messages/'+mid+'/send-inbox-link').set(lender).send({confirmed:true}).expect(check(403));
+  await http().post(base+'/messages/'+mid+'/send-inbox-link').set(staff).send({confirmed:true}).expect(check(201));
+  await app.get(require('../dist/personal-loans/activity-notifications').ActivityNotifications).process(100);
+  const secureEmail=emails.find(m=>m.subject?.includes('New partner inbox message'));
+  assert.deepEqual(secureEmail?.to,['lender@test.invalid']);
+  assert.ok(JSON.stringify(secureEmail).includes('/lender/inbox?case='+inv.id));
+  assert.ok(!JSON.stringify(secureEmail).includes('Your verification code is private.'));
+  await http().post(base+'/messages/'+mid+'/send-inbox-link').set(staff).send({confirmed:true}).expect(check(400));
+
   received={...received,to:['other@partners.xtra-cash.com']};
   await http().get(base+'/messages/'+mid+'/read').set(lender).expect(check(403));
   received={from:'provider@example.invalid',to:['test-lender@partners.xtra-cash.com'],subject:'Company review',text:'The company review has started.'};
@@ -125,6 +141,24 @@ async function main(){
   assert.equal(emails.find(m=>m.subject==='Review update')?.reply_to,'test-lender@partners.xtra-cash.com');
   assert.ok(emails.find(m=>m.subject==='Review update')?.from.includes('test-lender@partners.xtra-cash.com'));
   await http().post(base+'/drafts/'+draft.id+'/send').set(staff).send({}).expect(check(400));
+  const pixels=crypto.randomBytes(100*40*3);
+  const signature='data:image/png;base64,'+(await sharp(pixels,{raw:{width:100,height:40,channels:3}}).png().toBuffer()).toString('base64');
+  await http().post('/lender/agency-contract/sign').set(lender)
+    .send({contractId:contract.id,digest:contract.digest,accept:true,signature}).expect(check(201));
+  const {body:afterLender}=await http().get(office).set(staff).expect(check(200));
+  assert.equal(afterLender.signatures.length,1);assert.equal(afterLender.canSign,true);
+  await app.get(require('../dist/personal-loans/activity-notifications').ActivityNotifications).process(100);
+  const notices=(await pg.query('SELECT n.id,d.status FROM activity_notifications n LEFT JOIN notification_deliveries d ON d.notification_id=n.id AND d.channel=$2 WHERE n.event_key=$1',['agency-countersign:'+contract.id,'EMAIL'])).rows;
+  assert.equal(notices.length,1);assert.equal(notices[0].status,'ACCEPTED');
+  await pg.query('SELECT reconcile_agency_workflow()');
+  assert.equal((await pg.query('SELECT count(*)::int AS n FROM activity_notifications WHERE event_key=$1',['agency-countersign:'+contract.id])).rows[0].n,1);
+  await http().post(office+'/sign').set(staff)
+    .send({contractId:contract.id,digest:contract.digest,accept:true,signature}).expect(check(201));
+  const {body:complete}=await http().get(office).set(staff).expect(check(200));
+  assert.equal(complete.signatures.length,2);
+  const {body:history}=await http().get('/admin/agency-contracts/'+contract.id+'/activity').set(staff).expect(check(200));
+  assert.ok(history.some(e=>e.action==='COUNTERSIGN_NOTIFICATION'));
+  assert.ok(history.some(e=>e.action==='PLATFORM_SIGNED'));
   console.log('PASS: isolated migrations, access control, separate cases, logo validation and versioning, signed webhook deduplication, review and approved reply');
  }finally{global.fetch=original;if(app) await app.close();else await pg.close();}
 }

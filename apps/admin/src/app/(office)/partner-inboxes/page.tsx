@@ -44,11 +44,17 @@ function InboxView({inbox}:{inbox:Inbox}) {
   setResult(response.accepted?'Forward accepted by the email provider.':'Delivery unconfirmed. Review the audit record.');
   setForwardId(null);await forwarding.reload();
  });
+ const link=useAction(async()=>{
+  if(!forwardId)return;
+  await client.request('POST',path+'/messages/'+forwardId+'/send-inbox-link',{confirmed:true});
+  setResult('Secure inbox link queued for the linked lender. Check notification delivery for confirmation.');
+  setForwardId(null);
+ });
  const revoke=useAction(async(id:string)=>{await client.request('POST',path+'/forwarding/'+id+'/revoke',{});await forwarding.reload();});
  return <Card className="space-y-3">
   <div className="flex items-center justify-between gap-2"><div><h2 className="font-bold">{inbox.name}</h2><p className="text-sm text-muted">{inbox.address}</p></div>
    <Button variant="secondary" loading={sync.loading} onClick={()=>void sync.run()}>Refresh</Button></div>
-  {(data.error||sync.error||read.error||forward.error||revoke.error||forwarding.error)&&<Alert tone="red">{data.error||sync.error||read.error||forward.error||revoke.error||forwarding.error}</Alert>}
+  {(data.error||sync.error||read.error||forward.error||link.error||revoke.error||forwarding.error)&&<Alert tone="red">{data.error||sync.error||read.error||forward.error||link.error||revoke.error||forwarding.error}</Alert>}
   {result&&<Alert tone="amber">{result}</Alert>}
   {!data.loading&&!data.data?.messages.length&&<p className="text-sm text-muted">No messages yet.</p>}
   {data.data?.messages.filter(m=>m.direction==='INBOUND').map(m=>{
@@ -57,7 +63,7 @@ function InboxView({inbox}:{inbox:Inbox}) {
     <div className="min-w-0 flex-1"><p className="truncate font-semibold">{m.subject}</p>
     <p className="truncate text-xs text-muted">{m.sender} · {new Date(m.created_at).toLocaleDateString()}</p></div>
     <Button size="sm" variant="secondary" onClick={()=>void read.run(m.id)}>Read</Button>
-    {!record?.status&&<Button size="sm" variant="secondary" onClick={()=>{setForwardId(m.id);setConfirmed(false);setFuture(false);}}>Forward</Button>}
+    <Button size="sm" variant="secondary" onClick={()=>{setForwardId(m.id);setConfirmed(false);setFuture(false);}}>Send / forward</Button>
     {record?.status&&<span className="text-xs text-muted">{record.status.replaceAll('_',' ')}</span>}
     {record?.active&&record.rule_id&&<Button size="sm" variant="secondary" onClick={()=>void revoke.run(record.rule_id!)}>Stop forwarding</Button>}
    </div>;
@@ -66,11 +72,16 @@ function InboxView({inbox}:{inbox:Inbox}) {
    <p className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm">{reading?.held?'Private verification content is available to the authorized lender only.':reading?.body}</p>
   </Modal>
   <Modal open={!!forwardId} title="Forward to lender" onClose={()=>setForwardId(null)}>
-   <div className="space-y-3"><p className="text-sm">Send message text to {forwarding.data?.email??'the linked profile'}.</p>
+   <div className="space-y-3"><p className="text-sm">Send an email to {forwarding.data?.email??'the linked profile'}.</p>
     <p className="text-xs text-muted">Private verification messages and attachments are excluded.</p>
     <label className="flex gap-2 text-sm"><input type="checkbox" checked={future} onChange={e=>setFuture(e.target.checked)}/>Forward future replies from the same approved provider</label>
-    <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Authorize forwarding</label>
-    <Button disabled={!confirmed||!forwarding.data?.email} loading={forward.loading} onClick={()=>void forward.run()}>Forward</Button>
+    <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Authorize email to the linked lender</label>
+    <div className="flex flex-wrap gap-2">
+     <Button disabled={!confirmed||!forwarding.data?.email} loading={link.loading} onClick={()=>void link.run()}>Send secure inbox link</Button>
+     <Button variant="secondary" disabled={!confirmed||!forwarding.data?.email} loading={forward.loading} onClick={()=>void forward.run()}>Forward text</Button>
+    </div>
+    <p className="text-xs text-muted">The secure link opens the message after sign-in. Private content and attachments stay in the inbox.</p>
+    {link.error&&<Alert tone="red">{link.error}</Alert>}
     {forward.error&&<Alert tone="red">{forward.error}</Alert>}
    </div>
   </Modal>

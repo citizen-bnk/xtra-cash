@@ -120,9 +120,12 @@ export class LenderAgencyContracts {
     const side = !lenderId && actor.id === c.lender_user_id ? 'LENDER' :
       lenderId && actor.id === c.platform_user_id ? 'PLATFORM' : null;
     const marks = await this.signatures(this.db,c.id);
+    const pendingAuthorization=(await this.db.execute<{side:Side;expires_at:Date}>(sql`
+      SELECT side,expires_at FROM agreement_sign_authorizations WHERE contract_id=${c.id}
+      AND revoked_at IS NULL AND consumed_at IS NULL AND expires_at>now() LIMIT 1`)).rows[0];
     const { sourcePdfBase64: _privateSource, ...publicSnapshot } = c.snapshot;
     return { planned: true, enabled: enabled(), id: c.id, digest: c.digest, snapshot: publicSnapshot,
-      side, signatures: marks.map(m => ({ side:m.side, signedAt:m.signed_at })),
+      side, pendingAuthorization:pendingAuthorization ? {side:pendingAuthorization.side,expiresAt:pendingAuthorization.expires_at} : null, signatures: marks.map(m => ({ side:m.side, signedAt:m.signed_at })),
       canSign: enabled() && !!side && !marks.some(m => m.side === side) &&
         (side !== 'PLATFORM' || marks.some(m => m.side === 'LENDER')) };
   }
@@ -272,14 +275,6 @@ export class LenderAgencyContracts {
         ON CONFLICT(user_id) DO UPDATE SET image_encrypted=excluded.image_encrypted,updated_at=now()`);
       await this.audit.log(actor,'lender.agency_contract_signed','lender',org.id,
         {contractId:contract.id,digest:contract.digest,side,consentVersion:'agency-image-consent-v1'},tx);
-      if (side === 'PLATFORM') {
-        await this.notify(tx,contract.lender_user_id,'agency-complete:'+contract.id,'Both parties signed the agency agreement',
-          'The completed agreement is available in onboarding. Signing does not enable payment services.');
-      }
-      if (side === 'LENDER') {
-        await this.notify(tx,contract.platform_user_id,'agency-countersign:'+contract.id,'Agreement ready for countersignature',
-          'The lender has signed. Open the agreement to review and countersign.',true,org.id);
-      }
       return { signed:true, fullySigned:side === 'PLATFORM' };
     });
   }
@@ -324,6 +319,13 @@ export class LenderAgencyContracts {
       UNION ALL SELECT 'DOWNLOADED',d.format,d.downloaded_at FROM lender_agency_downloads d WHERE d.contract_id=${contractId}
       UNION ALL SELECT 'FORWARD_'||f.status,f.recipient,f.created_at FROM lender_agency_forwards f WHERE f.contract_id=${contractId}
       UNION ALL SELECT e.action,COALESCE(e.reason,e.status),e.created_at FROM agreement_register_actions e WHERE e.agency_contract_id=${contractId}
+      UNION ALL SELECT e.event_type,COALESCE(
+        (SELECT string_agg(d.channel||': '||d.status, ', ' ORDER BY d.channel)
+         FROM notification_deliveries d WHERE d.notification_id=e.notification_id),
+        'Recorded') AS detail,e.occurred_at FROM agreement_workflow_events e WHERE e.contract_id=${contractId}
+      UNION ALL SELECT 'SIGNATURE_AUTHORIZED',CASE WHEN consumed_at IS NOT NULL THEN 'Applied'
+        WHEN revoked_at IS NOT NULL THEN 'Revoked' WHEN expires_at<=now() THEN 'Expired' ELSE 'Awaiting request' END,created_at
+        FROM agreement_sign_authorizations WHERE contract_id=${contractId}
       ORDER BY occurred_at DESC`)).rows;
   }
 

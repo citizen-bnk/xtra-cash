@@ -4,6 +4,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { convert } from 'html-to-text';
+import { formatPartnerEmail } from './partner-email-format';
 import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
 import { InjectDb } from '../common/db.module';
 import { AuditService } from '../common/audit.service';
@@ -109,6 +110,32 @@ export class PartnerCompliance {
   const prior=(await this.db.execute<{status:string}>(sql`SELECT status FROM partner_email_forwards WHERE message_id=${id}`)).rows[0];
   if(prior)return {accepted:prior.status==='ACCEPTED_BY_PROVIDER',alreadyAttempted:true};
   return this.forwardContent(actor,key,id,content,ruleId);
+ }
+
+ async sendInboxLink(actor:AuthUser,key:string,id:string,input:unknown) {
+  this.office(actor);
+  parse(z.object({confirmed:z.literal(true)}).strict(),input);
+  await this.access(actor,key);
+  if(!z.string().uuid().safeParse(id).success || !z.string().uuid().safeParse(key).success) throw new NotFoundException();
+  return this.db.transaction(async tx=>{
+   const row=(await tx.execute<{user_id:string;email:string}>(sql`
+    SELECT u.id AS user_id,u.email FROM partner_correspondence m
+    JOIN partner_compliance_cases c ON c.id=m.case_id
+    JOIN lender_orgs l ON l.id=c.lender_id JOIN users u ON u.id=l.owner_user_id
+    WHERE m.id=${id} AND c.entity_key=${key} AND c.inbox_enabled=true
+      AND m.direction='INBOUND' AND u.status='ACTIVE' FOR UPDATE OF m`)).rows[0];
+   if(!row?.email || !z.string().email().safeParse(row.email).success)
+    throw new BadRequestException('The linked lender profile needs a valid email address.');
+   const recent=(await tx.execute(sql`SELECT id FROM activity_notifications WHERE user_id=${row.user_id}
+    AND event_key LIKE ${'partner-inbox-link:'+id+':%'} AND created_at>now()-interval '15 minutes' LIMIT 1`)).rows[0];
+   if(recent) throw new BadRequestException('A secure inbox link was requested recently. Check delivery before sending again.');
+   const notice=(await tx.execute<{id:string}>(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+    VALUES(${row.user_id},${'partner-inbox-link:'+id+':'+randomUUID()},'New partner inbox message',
+     'Sign in to your XTRA-CASH partner inbox to read the message and open any available provider action.',
+     ${'/lender/inbox?case='+key+'&message='+id},'Open partner inbox','Lender') RETURNING id`)).rows[0]!;
+   await this.audit.log(actor,'partner.secure_inbox_link_requested','partner_message',id,{notificationId:notice.id},tx);
+   return {queued:true};
+  });
  }
 
  async revokeForward(actor:AuthUser,key:string,id:string) {
@@ -507,7 +534,7 @@ export class PartnerCompliance {
  }
  // Read a single provider message on demand. The signed event and case membership
  // determine access; message bodies and attachments are never copied into the database.
- async readInbound(actor:AuthUser,key:string,id:string) {
+ async readInbound(actor:AuthUser,key:string,id:string):Promise<{held:boolean;subject:string;body:string;privateMessage?:boolean;links:string[];linkLabels?:string[]}> {
   if(!z.string().uuid().safeParse(id).success || !partnerTransportReady()) throw new NotFoundException();
   const org=await this.access(actor,key);
   if(!org.id) throw new NotFoundException();
@@ -546,18 +573,10 @@ export class PartnerCompliance {
        (SELECT 1 FROM partner_inbox_members m WHERE m.case_id=c.id AND m.user_id=${actor.id}))`)).rows.length>0;
    if(!authorized) return {held:true,subject:'Private verification message',body:'',links:[]};
    const hosts=new Set(['veriflowportal.co.za',...(process.env.VERIFLOW_PORTAL_HOSTS??'').split(',').map(h=>h.trim().toLowerCase()).filter(Boolean)]);
-   const links:string[]=[];
-   const candidates=(data.text+' '+(data.html??'')).match(/https:\/\/[^\s<>"']+/gi)??[];
-   for(const candidate of candidates) {
-    try {
-     const url=new URL(candidate.replace(/&amp;/g,'&').replace(/[),.;]+$/,''));
-     if(!url.username&&!url.password && hosts.has(url.hostname.toLowerCase()) && !links.includes(url.toString()))
-      links.push(url.toString());
-    } catch { /* Ignore malformed links. */ }
-   }
-   return {held:false,privateMessage:true,subject,body:body.replace(/https?:\/\/[^\s<>"']+/gi,'[link]'),links};
+   const formatted=formatPartnerEmail(data.text,data.html,hosts);
+   return {held:false,privateMessage:true,subject,...formatted};
   }
-  return {held:false,subject,body:body||'This message has no plain-text content.'};
+  return {held:false,subject,...formatPartnerEmail(data.text,data.html,new Set())};
  }
  async previewInbound(actor:AuthUser,key:string,id:string) {
   this.office(actor);
@@ -743,6 +762,8 @@ export class PartnerComplianceController {
  forwarding(@CurrentUser() a:AuthUser,@Param('key') k:string){return this.service.forwardingRules(a,k);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/forward') @Throttle({default:{limit:10,ttl:60000}})
  forward(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.authorizeForward(a,k,id,b);}
+ @Roles('ADMIN','SUPER_ADMIN') @Post(':key/messages/:id/send-inbox-link') @Throttle({default:{limit:10,ttl:60000}})
+ sendInboxLink(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string,@Body() b:unknown){return this.service.sendInboxLink(a,k,id,b);}
  @Roles('ADMIN','SUPER_ADMIN') @Post(':key/forwarding/:id/revoke')
  revokeForward(@CurrentUser() a:AuthUser,@Param('key') k:string,@Param('id') id:string){return this.service.revokeForward(a,k,id);}
  @Roles('LENDER','CONSUMER','AFFILIATE','SALES_REP') @Post(':key/messages/:id/reply') @Throttle({default:{limit:10,ttl:60000}})

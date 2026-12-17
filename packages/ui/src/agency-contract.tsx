@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Field, Input, Modal, Textarea } from './components';
 import { useAction, useApi, useAuth, useClient } from './api';
 import { SignatureInput } from './signature-input';
@@ -12,6 +12,7 @@ type ContractView = {
   side?: 'LENDER' | 'PLATFORM'; canSign?: boolean;
   snapshot?: { version:string; terms:string; lenderName:string; lenderCompany:string; ncrNumber:string;
     lenderRepresentative:string; platformRepresentative:string; lenderAuthorityRef:string; platformAuthorityRef:string; legalApprovalRef:string; sourceSha256?:string };
+  pendingAuthorization?: {side:'LENDER'|'PLATFORM';expiresAt:string}|null;
   signatures?: {side:'LENDER'|'PLATFORM';signedAt:string}[];
 };
 export function AgencyContract({ lenderId }: {lenderId?:string}) {
@@ -20,6 +21,12 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
   const readOnly=!!lenderId&&!me?.roles.includes('SUPER_ADMIN');
   const url=lenderId ? '/admin/lenders/'+lenderId+'/agency-contract' : '/lender/agency-contract';
   const view=useApi(c=>c.request<ContractView>('GET',url),[url]);
+  useEffect(()=>{
+    const refresh=()=>{if(document.visibilityState==='visible') void view.reload();};
+    const timer=window.setInterval(refresh,20000);
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refresh);};
+  },[view.reload]);
   const [downloadError,setDownloadError]=useState('');
   const [forwardOpen,setForwardOpen]=useState(false);
   const [email,setEmail]=useState('');
@@ -74,6 +81,7 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
     {s && <>
       <p className="text-sm"><strong>{s.lenderName}</strong> · {s.lenderCompany} · {s.ncrNumber}</p>
       <p className="text-sm">Version {s.version} · {signed === 2 ? 'Both parties signed' : signed === 1 ? 'Waiting for XTRA-CASH to sign' : 'Waiting for lender to sign'}</p>
+      {d.pendingAuthorization&&<Alert tone="amber">{d.pendingAuthorization.side==='LENDER'?'Lender':'XTRA-CASH'} signature authorised, awaiting application. This agreement is not signed yet.</Alert>}
       <dl className="text-sm leading-relaxed">
         <dt className="font-semibold">Lender signatory</dt><dd>{s.lenderRepresentative} · {s.lenderAuthorityRef}</dd>
         <dt className="mt-2 font-semibold">XTRA-CASH signatory</dt><dd>{s.platformRepresentative} · {s.platformAuthorityRef}</dd>
