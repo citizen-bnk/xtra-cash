@@ -82,6 +82,10 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
   return (
     <div className="space-y-6">
       <Link href="/lenders" className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft className="h-4 w-4" /> Lenders</Link>
+      {(l.agencyOnboarding || l.accreditationStatus === 'ACCREDITED') && me?.roles.includes('SUPER_ADMIN') &&
+        <a href="#agency-agreement" className="inline-flex items-center gap-2 rounded-xl border border-line px-3 py-2 text-sm font-semibold text-brand-purple">
+          <FileText size={16}/> Lender agency agreement
+        </a>}
       {invitation.data && <Card className="flex flex-wrap items-center gap-2 text-sm">
         <strong>Registration invitation</strong>
         <span>{invitation.data.claimed_at ? 'Accepted by lender' :

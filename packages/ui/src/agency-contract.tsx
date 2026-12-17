@@ -45,7 +45,16 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
   return <Card className="space-y-4" id="agency-agreement">
     <h2 className="font-bold">Lender agency agreement</h2>
     <Alert tone="amber">This lender uses a separate payment provider. Signing does not open a wallet or activate lending, payouts or collections.</Alert>
-    {!s && <p className="text-sm">Waiting for your XTRA-CASH signatory to verify authority and issue the approved agreement.</p>}
+    {!s && !!lenderId && <div className="space-y-2">
+      <p className="text-sm font-semibold">{d.enabled ? 'Ready to prepare' : 'Electronic signing is disabled'}</p>
+      <p className="text-sm text-muted">{d.enabled
+        ? 'Prepare the agreement below. Select the XTRA-CASH signatory, review the document and confirm both parties’ authority and legal review. The lender signs first.'
+        : 'An authorised platform operator must enable electronic signing before an agreement can be issued.'}</p>
+    </div>}
+    {!s && !lenderId && <div className="space-y-2">
+      <p className="text-sm">Your XTRA-CASH signatory will prepare and issue this agreement. You will then be able to review and sign it here.</p>
+      <Button variant="secondary" onClick={()=>view.reload()} loading={view.loading}>Check signing status</Button>
+    </div>}
     {!s && d.preview && <details className="rounded-xl border p-3">
       <summary className="cursor-pointer font-semibold">Preview your agreement draft</summary>
       <p className="my-2 text-sm">{d.preview.lenderName} · {d.preview.lenderCompany} · {d.preview.ncrNumber} · template {d.preview.version}</p>
