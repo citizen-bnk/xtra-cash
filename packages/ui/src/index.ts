@@ -34,3 +34,4 @@ export * from './mailbox-page';
 export * from './workspace-dashboard';
 
 export * from './agreement-pdf-viewer';
+export * from './document-view';
