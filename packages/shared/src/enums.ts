@@ -73,6 +73,8 @@ export const DocumentType = {
   BANK_CONFIRMATION: 'BANK_CONFIRMATION',
   DIRECTOR_ID: 'DIRECTOR_ID',
   FICA_PROOF_OF_ADDRESS: 'FICA_PROOF_OF_ADDRESS',
+  PROVIDER_INTAKE: 'PROVIDER_INTAKE',
+  FUNDS_FLOW_REVIEW: 'FUNDS_FLOW_REVIEW',
 } as const;
 export type DocumentType = (typeof DocumentType)[keyof typeof DocumentType];
 
@@ -84,6 +86,8 @@ export const DOCUMENT_LABELS: Record<DocumentType, string> = {
   BANK_CONFIRMATION: 'Bank account confirmation letter',
   DIRECTOR_ID: 'Director ID document',
   FICA_PROOF_OF_ADDRESS: 'FICA proof of address',
+  PROVIDER_INTAKE: 'Provider onboarding intake',
+  FUNDS_FLOW_REVIEW: 'Funds flow review',
 };
 
 export const REQUIRED_DOCUMENTS: DocumentType[] = [
