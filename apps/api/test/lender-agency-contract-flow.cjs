@@ -122,7 +122,7 @@ async function main() {
     await http().delete('/me/signature/authorizations/'+auths[0].id).set(lender).expect(check(200));
     await http().post(lenderPath+'/preauthorize').set(lender).send(approval(second,'Test Lender',true)).expect(check(201));
     const {body:applied}=await http().post(lenderPath+'/apply-authorized').set(lender)
-      .send({contractId:second.id,digest:second.digest,accept:true}).expect(check(201));
+      .send({contractId:second.id,digest:second.digest,accept:true,initials:'TL'}).expect(check(201));
     assert.equal(applied.signed,true);
     await http().post(lenderPath+'/apply-authorized').set(lender)
       .send({contractId:second.id,digest:second.digest,accept:true}).expect(check(409));
@@ -167,6 +167,9 @@ async function main() {
     assert.ok(word.body.includes(Buffer.from('Editable reference copy')));
     const rows=(await pg.query('SELECT side,mark FROM lender_agency_signatures WHERE contract_id=$1',[second.id])).rows;
     assert.equal(rows.length,2);
+    const initials=(await pg.query('SELECT signer_initials FROM lender_agency_signatures WHERE contract_id=$1 AND side=$2',[second.id,'LENDER'])).rows;
+    assert.equal(initials[0].signer_initials,'TL');
+
     const encrypted=(await pg.query('SELECT image_encrypted FROM lender_agency_signatures WHERE contract_id=$1',[second.id])).rows;
     assert.ok(encrypted.every(row=>row.image_encrypted && !row.image_encrypted.includes(signature)));
     const signedPdf=await PDFDocument.load(pdf.body);

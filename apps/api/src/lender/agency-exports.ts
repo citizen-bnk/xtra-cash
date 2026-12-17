@@ -15,7 +15,7 @@ export async function validateContractText(values: string[]) {
 }
 
 type Brand = { name:string; logo?:Buffer };
-type SignedImage = { label:string; png:Buffer };
+type SignedImage = { label:string; png:Buffer; initials?:string|null };
 export async function makeAgencyPdf(lines: string[], brand?:Brand, signatures:SignedImage[] = []) {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -50,7 +50,8 @@ export async function makeAgencyPdf(lines: string[], brand?:Brand, signatures:Si
     signedPage.drawText('Recorded electronic signatures',{font,size:14,x:49,y:770});
     for (const [index,signature] of signatures.entries()) {
       const y=715-index*160, image=await pdf.embedPng(signature.png);
-      signedPage.drawText(signature.label,{font,size:10,x:49,y});
+      signedPage.drawText(signature.label.slice(0,75),{font,size:10,x:49,y});
+      if(signature.initials) signedPage.drawText('Electronic initials: '+signature.initials,{font,size:10,x:49,y:y-15});
       const scale=Math.min(220/image.width,85/image.height);
       signedPage.drawImage(image,{x:49,y:y-100,width:image.width*scale,height:image.height*scale});
     }

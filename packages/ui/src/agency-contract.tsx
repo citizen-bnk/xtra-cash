@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Field, Input, Modal, Textarea } from './components';
 import { useAction, useApi, useAuth, useClient } from './api';
 import { SignatureInput } from './signature-input';
+import { AgreementPdfViewer } from './agreement-pdf-viewer';
 
 type ContractView = {
   planned: boolean; enabled: boolean; id?: string; digest?: string;
@@ -92,6 +93,8 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
         <p className="mt-2 break-all text-xs text-muted">Agreement ID: {d.id}<br/>SHA-256: {d.digest}</p>
       </details>
       <div className="flex flex-wrap items-center gap-2">
+        <AgreementPdfViewer previewPath={url+'/'+d.id+'/preview'} downloadPath={url+'/'+d.id+'/export/pdf'}
+          filename={'xtra-cash-agreement-'+s.version+'.pdf'} label={signed?'View signed PDF':'View PDF'}/>
         <Button variant="secondary" onClick={()=>save('pdf')}>Download PDF</Button>
         {!s.sourceSha256 && <Button variant="secondary" onClick={()=>save('docx')}>Download Word copy</Button>}
         {!lenderId && signed===2 && <Button variant="secondary" onClick={()=>{setForwarded(false);setForwardOpen(true);}}>Forward by email</Button>}
@@ -147,6 +150,7 @@ function SignWizard({url,id,digest,name,hasAuthorization,onChange,onClose}:{
   const [accept,setAccept]=useState(false);
   const [signature,setSignature]=useState('');
   const [saveProfile,setSaveProfile]=useState(false);
+  const [initials,setInitials]=useState('');
   const [useAuthorization,setUseAuthorization]=useState(hasAuthorization);
   const [preview,setPreview]=useState('');
   const [previewError,setPreviewError]=useState('');
@@ -160,7 +164,7 @@ function SignWizard({url,id,digest,name,hasAuthorization,onChange,onClose}:{
   }
   const action=useAction(async()=>{
     await client.request('POST',url+(useAuthorization?'/apply-authorized':'/sign'),
-      useAuthorization?{contractId:id,digest,accept}:{contractId:id,digest,accept,signature,saveProfile});
+      useAuthorization?{contractId:id,digest,accept,initials:initials||undefined}:{contractId:id,digest,accept,signature,saveProfile,initials:initials||undefined});
     await onChange();onClose();
   });
   return <Modal open title={preview?'Agreement preview':'Sign agreement'} onClose={()=>{if(!action.loading)onClose();}}>
@@ -180,9 +184,13 @@ function SignWizard({url,id,digest,name,hasAuthorization,onChange,onClose}:{
         <SignatureInput onChange={setSignature}/>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={saveProfile} onChange={e=>setSaveProfile(e.target.checked)}/> Save signature to my profile</label>
       </>}
+      <Field label="Initials (optional)">
+        <Input value={initials} maxLength={8} pattern="[A-Za-z]{1,8}" placeholder="Your initials"
+          onChange={e=>setInitials(e.target.value.replace(/[^a-z]/gi,'').toUpperCase())}/>
+      </Field>
       <label className="flex items-start gap-2 text-sm">
         <input className="mt-1" type="checkbox" checked={accept} onChange={e=>setAccept(e.target.checked)}/>
-        I am authorised to sign and consent to applying my signature to this agreement version.
+        I am authorised to sign and consent to applying my signature and any initials to this agreement version.
       </label>
       {action.error&&<Alert tone="red">{action.error}</Alert>}
       {action.error?.toLowerCase().includes('sign in again')&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();void reauthenticate.run();}}>

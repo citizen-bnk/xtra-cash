@@ -43,7 +43,7 @@ function configuredTemplate() {
 }
 const consent = z.object({
   contractId: z.string().uuid(), digest: z.string().regex(/^[0-9a-f]{64}$/),
-  accept: z.literal(true), signature: z.string().max(180000), saveProfile: z.boolean().default(false),
+  accept: z.literal(true), signature: z.string().max(180000), saveProfile: z.boolean().default(false), initials:z.string().trim().regex(/^[A-Za-z]{1,8}$/).optional(),
 }).strict();
 const id = (input: string) => parse(z.string().uuid(), input);
 const enabled = () => process.env.LENDER_AGENCY_ESIGN_ENABLED === 'true';
@@ -268,8 +268,8 @@ export class LenderAgencyContracts {
       const marks = await this.signatures(tx,contract.id);
       if (marks.some(m=>m.side===side)) return { signed:true, fullySigned:marks.length===2 };
       if (side === 'PLATFORM' && !marks.some(m=>m.side==='LENDER')) throw new ConflictException('The lender must sign first.');
-      await tx.execute(sql`INSERT INTO lender_agency_signatures(contract_id,side,user_id,mark,authentication_at,consent_version,image_encrypted)
-        VALUES(${contract.id},${side},${actor.id},${name},${authenticatedAt},'agency-image-consent-v2',${image})`);
+      await tx.execute(sql`INSERT INTO lender_agency_signatures(contract_id,side,user_id,mark,authentication_at,consent_version,image_encrypted,signer_initials)
+        VALUES(${contract.id},${side},${actor.id},${name},${authenticatedAt},'agency-image-consent-v2',${image},${input.initials?.toUpperCase()??null})`);
       if(authorizationId) await tx.execute(sql`UPDATE agreement_sign_authorizations SET consumed_at=now() WHERE id=${authorizationId}`);
       if (input.saveProfile) await tx.execute(sql`INSERT INTO user_signatures(user_id,image_encrypted) VALUES(${actor.id},${image})
         ON CONFLICT(user_id) DO UPDATE SET image_encrypted=excluded.image_encrypted,updated_at=now()`);
@@ -279,7 +279,7 @@ export class LenderAgencyContracts {
     });
   }
 
-  async applyAuthorized(actor:AuthUser,lenderId:string|undefined,input:{contractId:string;digest:string;accept:true}) {
+  async applyAuthorized(actor:AuthUser,lenderId:string|undefined,input:{contractId:string;digest:string;accept:true;initials?:string}) {
     freshSession(actor);
     const side:Side=lenderId?'PLATFORM':'LENDER';
     const auth=(await this.db.execute<{id:string;image_encrypted:string}>(sql`
@@ -442,8 +442,8 @@ export class LenderAgencyContracts {
       WHERE id=${s.logoVersionId} AND lender_id=${org.id}`)).rows[0]?.png : undefined;
     if (s.logoVersionId && !logo) throw new ConflictException('The issued logo version is unavailable.');
     const brand = Object.hasOwn(s,'logoVersionId') ? {name:s.lenderName,logo:logo ? Buffer.from(logo) : undefined} : undefined;
-    const imageRows=(await this.db.execute<{side:Side;mark:string;image_encrypted:string|null}>(sql`SELECT side,mark,image_encrypted FROM lender_agency_signatures WHERE contract_id=${c.id} ORDER BY signed_at,side`)).rows;
-    const images=imageRows.filter(m=>m.image_encrypted).map(m=>({label:m.side+': '+m.mark,png:Buffer.from(decryptIdentity(m.image_encrypted!).split(',')[1],'base64')}));
+    const imageRows=(await this.db.execute<{side:Side;mark:string;image_encrypted:string|null;signer_initials:string|null}>(sql`SELECT side,mark,image_encrypted,signer_initials FROM lender_agency_signatures WHERE contract_id=${c.id} ORDER BY signed_at,side`)).rows;
+    const images=imageRows.filter(m=>m.image_encrypted).map(m=>({label:m.side+': '+m.mark,initials:m.signer_initials,png:Buffer.from(decryptIdentity(m.image_encrypted!).split(',')[1],'base64')}));
     if (s.sourcePdfBase64 && format !== 'pdf')
       throw new BadRequestException('Download the original-preserving PDF for this agreement.');
     let bytes: Uint8Array;
@@ -524,7 +524,7 @@ export class LenderAgencyContractController {
   }
   @Post('apply-authorized') @Throttle({default:{limit:5,ttl:60000}})
   applyAuthorized(@CurrentUser() actor:AuthUser,@Body() input:unknown) {
-    const data=parse(z.object({contractId:z.string().uuid(),digest:z.string().regex(/^[0-9a-f]{64}$/),accept:z.literal(true)}).strict(),input);
+    const data=parse(z.object({contractId:z.string().uuid(),digest:z.string().regex(/^[0-9a-f]{64}$/),accept:z.literal(true),initials:z.string().trim().regex(/^[A-Za-z]{1,8}$/).optional()}).strict(),input);
     return this.agency.applyAuthorized(actor,undefined,data);
   }
   @Post('sign') @Throttle({default:{limit:5,ttl:60000}})
@@ -559,7 +559,7 @@ export class OfficeAgencyContractController {
   }
   @Roles('SUPER_ADMIN') @Post('apply-authorized') @Throttle({default:{limit:5,ttl:60000}})
   applyAuthorized(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown) {
-    const data=parse(z.object({contractId:z.string().uuid(),digest:z.string().regex(/^[0-9a-f]{64}$/),accept:z.literal(true)}).strict(),input);
+    const data=parse(z.object({contractId:z.string().uuid(),digest:z.string().regex(/^[0-9a-f]{64}$/),accept:z.literal(true),initials:z.string().trim().regex(/^[A-Za-z]{1,8}$/).optional()}).strict(),input);
     return this.agency.applyAuthorized(actor,id(lenderId),data);
   }
   @Roles('SUPER_ADMIN') @Post('sign') @Throttle({default:{limit:5,ttl:60000}})

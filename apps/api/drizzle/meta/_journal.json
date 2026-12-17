@@ -547,6 +547,13 @@
       "when": 1797950007000,
       "tag": "0077_agreement_workflow_events",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1797950008000,
+      "tag": "0078_agreement_initials",
+      "breakpoints": true
     }
   ]
 }
