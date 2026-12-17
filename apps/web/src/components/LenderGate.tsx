@@ -9,7 +9,7 @@ export function LenderGate({ nav, children, footer }: { nav:NavItem[]; children:
   if (org.loading && !org.data) return <Loading/>;
   if (org.error) return <Alert tone="red">{org.error} <Button variant="secondary" onClick={()=>void org.reload()}>Retry</Button></Alert>;
   const accredited=org.data?.accreditationStatus==='ACCREDITED';
-  const allowed=(href:string)=>accredited || href==='/lender' || href==='/lender/accreditation' || href==='/lender/inbox' || href==='/lender/mailbox';
+  const allowed=(href:string)=>accredited || href==='/lender' || href==='/lender/accreditation' || href==='/lender/inbox';
   return <PortalShell nav={nav.filter(n=>allowed(n.href))} section="Credit Mall · Lender" footer={footer}>
     {!allowed(path) ? <Alert tone="amber" title="Accreditation required">
       {org.data?.accreditationStatus==='SUSPENDED'?'Your account is suspended. Review your accreditation status.':

@@ -1,3 +1,2 @@
-'use client';
-import { MailboxPage } from '@xtra/ui';
-export default function Page(){return <MailboxPage scope="lender"/>;}
+import { redirect } from 'next/navigation';
+export default function Page(){redirect('/lender/inbox');}

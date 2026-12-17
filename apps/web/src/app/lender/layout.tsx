@@ -9,7 +9,6 @@ const NAV: NavItem[] = [
   { href: '/lender', label: 'Investments', icon: LayoutDashboard, exact: true },
   { href: '/lender/accreditation', label: 'Accreditation', short: 'Accredit', icon: BadgeCheck },
   { href: '/lender/inbox', label: 'Partner inbox', short: 'Inbox', icon: Inbox },
-  { href: '/lender/mailbox', label: 'My email inbox', icon: Inbox },
   { href: '/lender/funds', label: 'Funds', icon: Banknote, feature: 'personalLoans' },
   { href: '/lender/offers', label: 'Offers & criteria', short: 'Offers', icon: Tags, feature: 'personalLoans' },
   { href: '/lender/campaigns', label: 'Nearby campaigns', short: 'Campaigns', icon: Tags, feature: 'nearbyStores' },

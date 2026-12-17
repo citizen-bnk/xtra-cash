@@ -4,7 +4,7 @@ import { Alert, Button, Card, Field, Input, Modal, PageHeader } from './componen
 import { useAction, useApi, useAuth } from './api';
 
 type Message={uid:string;from:string;subject:string;date:string};
-export function MailboxPage({scope='lender'}:{scope?:'lender'|'office'}) {
+export function MailboxPage() {
  const {client}=useAuth();
  const status=useApi(c=>c.request<{connected:boolean;address:string|null}>('GET','/mailbox'));
  const [address,setAddress]=useState(''),[password,setPassword]=useState('');
@@ -27,7 +27,7 @@ export function MailboxPage({scope='lender'}:{scope?:'lender'|'office'}) {
    <h2 className="font-semibold">XTRA-CASH partner mail</h2>
    <p className="text-sm text-muted">Read correspondence linked to your partner account.</p>
    <a className="inline-flex rounded-xl bg-violet-700 px-4 py-2 text-sm font-semibold text-white"
-    href={scope==='office'?'/partner-inboxes':'/lender/inbox'}>Open partner inbox ›</a>
+    href="/partner-inboxes">Open partner inbox ›</a>
   </Card>
   {!status.data?.connected&&<details className="rounded-xl border border-line p-3">
    <summary className="cursor-pointer font-semibold">Connect a personal Zoho mailbox</summary>

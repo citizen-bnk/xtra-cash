@@ -13,7 +13,7 @@ import { ZohoInbox, headers, plainBody } from './zoho-inbox';
 export class UserMailbox {
   constructor(@InjectDb() private db:Db,private audit:AuditService){}
   private check(a:AuthUser) {
-    if(a.supportSessionId || !a.roles.some(r=>['ADMIN','SUPER_ADMIN','LENDER'].includes(r)))
+    if(a.supportSessionId || !a.roles.some(r=>['ADMIN','SUPER_ADMIN'].includes(r)))
       throw new ForbiddenException();
   }
   async status(a:AuthUser) {
@@ -79,7 +79,7 @@ export class UserMailbox {
 }
 
 @Controller('mailbox')
-@Roles('ADMIN','SUPER_ADMIN','LENDER')
+@Roles('ADMIN','SUPER_ADMIN')
 export class UserMailboxController {
   constructor(private mail:UserMailbox){}
   @Get() @Header('Cache-Control','private, no-store') status(@CurrentUser() a:AuthUser){return this.mail.status(a);}
