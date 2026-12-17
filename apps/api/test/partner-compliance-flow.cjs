@@ -43,6 +43,11 @@ async function main(){
  const textAction=formatPartnerEmail('[Activate account](https://veriflowportal.co.za/activate?token=test)', '<p>Activate your account</p><a href="https://veriflowportal.co.za/banner.png"><img src="banner.png"></a>',new Set(['veriflowportal.co.za']));
  assert.deepEqual(textAction.links,['https://veriflowportal.co.za/activate?token=test']);
  assert.deepEqual(textAction.linkLabels,['Activate account']);
+ const veriflow=formatPartnerEmail(null,'<a href="https://internalapi.veriflowportal.co.za/auth/remoteauth/authorize?token=synthetic">Complete Onboarding Form</a>',new Set(['veriflowportal.co.za','internalapi.veriflowportal.co.za']));
+ assert.deepEqual(veriflow.linkLabels,['Complete Onboarding Form']);
+ assert.equal(veriflow.links.length,1);
+ const invalidPath=formatPartnerEmail(null,'<a href="https://internalapi.veriflowportal.co.za/other?token=synthetic">Other</a>',new Set(['internalapi.veriflowportal.co.za']));
+ assert.equal(invalidPath.links.length,0);
  const untrusted=formatPartnerEmail('https://evil.invalid/activate', '<a href="https://veriflowportal.co.za.evil.invalid/activate">Activate</a>',new Set(['veriflowportal.co.za']));
  assert.equal(untrusted.links.length,0);
 
@@ -131,6 +136,13 @@ async function main(){
   assert.ok(!JSON.stringify(secureEmail).includes('Your verification code is private.'));
   await http().post(base+'/messages/'+mid+'/send-inbox-link').set(staff).send({confirmed:true}).expect(check(400));
 
+  received={...received,html:'<p><a href="https://internalapi.veriflowportal.co.za/auth/remoteauth/authorize?token=synthetic">Complete Onboarding Form</a></p>'};
+  await http().post(base+'/messages/'+mid+'/forward').set(lender).send({confirmed:true,future:false,original:true}).expect(check(403));
+  await http().post(base+'/messages/'+mid+'/forward').set(staff).send({confirmed:true,future:true,original:true}).expect(check(400));
+  await http().post(base+'/messages/'+mid+'/forward').set(staff).send({confirmed:true,future:false,original:true}).expect(check(201));
+  const originalForward=emails.find(m=>m.subject==='Fwd: Company review');
+  assert.deepEqual(originalForward?.to,['lender@test.invalid']);
+  assert.ok(originalForward.html.includes('Complete Onboarding Form'));
   received={...received,to:['other@partners.xtra-cash.com']};
   await http().get(base+'/messages/'+mid+'/read').set(lender).expect(check(403));
   received={from:'provider@example.invalid',to:['test-lender@partners.xtra-cash.com'],subject:'Company review',text:'The company review has started.'};

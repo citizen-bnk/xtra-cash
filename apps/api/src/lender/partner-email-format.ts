@@ -18,7 +18,9 @@ export function formatPartnerEmail(text: string | null | undefined, html: string
     try {
       const url = new URL(raw.replace(/&amp;/gi, '&'));
       if (url.protocol !== 'https:' || url.username || url.password || url.port ||
-          !hosts.has(url.hostname.toLowerCase()) || imageUrl.test(url.pathname) || links.includes(url.toString())) return;
+          !hosts.has(url.hostname.toLowerCase()) ||
+          (url.hostname.toLowerCase()==='internalapi.veriflowportal.co.za' &&
+            (url.pathname!=='/auth/remoteauth/authorize' || !url.searchParams.get('token'))) || imageUrl.test(url.pathname) || links.includes(url.toString())) return;
       links.push(url.toString()); linkLabels.push(caption.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Open provider form');
     } catch { /* Ignore invalid or untrusted links. */ }
   };

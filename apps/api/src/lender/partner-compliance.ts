@@ -89,7 +89,7 @@ export class PartnerCompliance {
 
  async authorizeForward(actor:AuthUser,key:string,id:string,input:unknown) {
   this.office(actor);
-  const d=parse(z.object({confirmed:z.literal(true),future:z.boolean()}).strict(),input);
+  const d=parse(z.object({confirmed:z.literal(true),future:z.boolean(),original:z.boolean().default(false)}).strict(),input);
   await this.access(actor,key);
   if(!z.string().uuid().safeParse(id).success)throw new NotFoundException();
   const row=(await this.db.execute<{id:string;case_id:string;thread_ref:string|null}>(sql`SELECT m.id,m.case_id,m.thread_ref
@@ -97,8 +97,13 @@ export class PartnerCompliance {
    WHERE m.id=${id} AND c.entity_key=${key} AND c.inbox_enabled=true AND m.direction='INBOUND'`)).rows[0];
   if(!row)throw new NotFoundException();
   if(d.future && !row.thread_ref)throw new BadRequestException('This message has no thread identifier. Forward it once only.');
+  if(d.original) {
+   if(d.future)throw new BadRequestException('Original messages can only be forwarded individually.');
+   const original=await this.originalForLinkedLender(key,id);
+   return this.forwardContent(actor,key,id,{subject:original.subject,body:original.text??'',held:false},null,original.html??undefined);
+  }
   const content=await this.readInbound(actor,key,id);
-  if(content.held || content.privateMessage)throw new BadRequestException('Private verification messages cannot be forwarded.');
+  if(content.held || content.privateMessage)throw new BadRequestException('Use Forward original to send this message to the linked lender only.');
   let ruleId:string|null=null;
   if(d.future) {
    const rule=(await this.db.execute<{id:string}>(sql`INSERT INTO partner_email_forward_rules(id,case_id,message_id,root_message_id,authorized_by)
@@ -148,7 +153,30 @@ export class PartnerCompliance {
   return {revoked:true};
  }
 
- private async forwardContent(actor:AuthUser,key:string,id:string,content:{subject:string;body:string;held:boolean;privateMessage?:boolean},ruleId:string|null) {
+ // Raw content stays server-side and is sent only to the linked lender's account.
+ private async originalForLinkedLender(key:string,id:string) {
+  if(!partnerTransportReady())throw new ServiceUnavailableException('Partner mail is unavailable.');
+  const row=(await this.db.execute<{provider_event_id:string;sender:string;inbox_address:string}>(sql`
+   SELECT m.provider_event_id,m.sender,c.inbox_address FROM partner_correspondence m
+   JOIN partner_compliance_cases c ON c.id=m.case_id
+   WHERE m.id=${id} AND c.entity_key=${key} AND c.inbox_enabled=true AND m.direction='INBOUND'`)).rows[0];
+  if(!row || !z.string().uuid().safeParse(row.provider_event_id).success)throw new NotFoundException();
+  const allowed=(process.env.PARTNER_PROVIDER_RECIPIENTS??'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+  if(row.sender!=='noreply@veriflowportal.co.za' && !allowed.includes(row.sender))throw new BadRequestException('Sender is not an approved provider.');
+  const response=await fetch('https://api.resend.com/emails/receiving/'+row.provider_event_id+'?html_format=cid',{
+   headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_RECEIVING_KEY},redirect:'error',signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw new ServiceUnavailableException('Original email is unavailable.');
+  const parsed=z.object({from:z.string(),to:z.array(z.string()),subject:z.string().optional(),
+   text:z.string().nullable().optional(),html:z.string().nullable().optional()}).safeParse(await response.json());
+  if(!parsed.success)throw new ServiceUnavailableException('Original email is unavailable.');
+  const address=(v:string)=>v.match(/(?:^|<)([^<>\s]+@[^<>\s]+)(?:>|$)/)?.[1]?.toLowerCase();
+  if(address(parsed.data.from)!==row.sender || !parsed.data.to.some(v=>address(v)===row.inbox_address))
+   throw new ForbiddenException();
+  if(!parsed.data.html && !parsed.data.text)throw new BadRequestException('The original message has no readable body.');
+  return {...parsed.data,subject:(parsed.data.subject??'Provider email').replace(/[\r\n]/g,' ').slice(0,150)};
+ }
+
+ private async forwardContent(actor:AuthUser,key:string,id:string,content:{subject:string;body:string;held:boolean;privateMessage?:boolean},ruleId:string|null,originalHtml?:string) {
   if(content.held || content.privateMessage || !partnerTransportReady())throw new BadRequestException('Private messages cannot be forwarded.');
   const row=(await this.db.execute<{email:string;inbox_address:string}>(sql`SELECT u.email,c.inbox_address
    FROM partner_correspondence m JOIN partner_compliance_cases c ON c.id=m.case_id
@@ -163,7 +191,7 @@ export class PartnerCompliance {
    const res=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
     headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'partner-forward-'+id},
     body:JSON.stringify({from:'XTRA-CASH Partner Inbox <'+row.inbox_address+'>',to:[row.email],
-     subject:'Fwd: '+content.subject.replace(/[\r\n]/g,' ').slice(0,150),text:'Forwarded from your XTRA-CASH partner inbox.\n\n'+content.body})});
+     subject:'Fwd: '+content.subject.replace(/[\r\n]/g,' ').slice(0,150),text:originalHtml?content.body:'Forwarded from your XTRA-CASH partner inbox.\n\n'+content.body,...(originalHtml?{html:originalHtml}:{})})});
    accepted=res.ok;
   } catch { /* An uncertain delivery must be reviewed before retrying. */ }
   await this.db.execute(sql`UPDATE partner_email_forwards SET status=${accepted?'ACCEPTED_BY_PROVIDER':'DELIVERY_UNCONFIRMED'},updated_at=now() WHERE message_id=${id}`);
@@ -572,7 +600,7 @@ export class PartnerCompliance {
      WHERE c.entity_key=${key} AND (l.owner_user_id=${actor.id} OR EXISTS
        (SELECT 1 FROM partner_inbox_members m WHERE m.case_id=c.id AND m.user_id=${actor.id}))`)).rows.length>0;
    if(!authorized) return {held:true,subject:'Private verification message',body:'',links:[]};
-   const hosts=new Set(['veriflowportal.co.za',...(process.env.VERIFLOW_PORTAL_HOSTS??'').split(',').map(h=>h.trim().toLowerCase()).filter(Boolean)]);
+   const hosts=new Set(['veriflowportal.co.za','internalapi.veriflowportal.co.za',...(process.env.VERIFLOW_PORTAL_HOSTS??'').split(',').map(h=>h.trim().toLowerCase()).filter(Boolean)]);
    const formatted=formatPartnerEmail(data.text,data.html,hosts);
    return {held:false,privateMessage:true,subject,...formatted};
   }

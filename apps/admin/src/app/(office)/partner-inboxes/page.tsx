@@ -40,7 +40,7 @@ function InboxView({inbox}:{inbox:Inbox}) {
  },[data.data]);
  const forward=useAction(async()=>{
   if(!forwardId)return;
-  const response=await client.request<{accepted:boolean}>('POST',path+'/messages/'+forwardId+'/forward',{confirmed:true,future});
+  const response=await client.request<{accepted:boolean}>('POST',path+'/messages/'+forwardId+'/forward',{confirmed:true,future,original:!future});
   setResult(response.accepted?'Forward accepted by the email provider.':'Delivery unconfirmed. Review the audit record.');
   setForwardId(null);await forwarding.reload();
  });
@@ -73,14 +73,14 @@ function InboxView({inbox}:{inbox:Inbox}) {
   </Modal>
   <Modal open={!!forwardId} title="Forward to lender" onClose={()=>setForwardId(null)}>
    <div className="space-y-3"><p className="text-sm">Send an email to {forwarding.data?.email??'the linked profile'}.</p>
-    <p className="text-xs text-muted">Private verification messages and attachments are excluded.</p>
-    <label className="flex gap-2 text-sm"><input type="checkbox" checked={future} onChange={e=>setFuture(e.target.checked)}/>Forward future replies from the same approved provider</label>
+    <p className="text-xs text-muted">Original email formatting is sent only to the linked lender. Attachments are excluded.</p>
+    <label className="flex gap-2 text-sm"><input type="checkbox" checked={future} onChange={e=>setFuture(e.target.checked)}/>Forward future replies as text only</label>
     <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Authorize email to the linked lender</label>
     <div className="flex flex-wrap gap-2">
      <Button disabled={!confirmed||!forwarding.data?.email} loading={link.loading} onClick={()=>void link.run()}>Send secure inbox link</Button>
-     <Button variant="secondary" disabled={!confirmed||!forwarding.data?.email} loading={forward.loading} onClick={()=>void forward.run()}>Forward text</Button>
+     <Button variant="secondary" disabled={!confirmed||!forwarding.data?.email} loading={forward.loading} onClick={()=>void forward.run()}>{future?'Forward text and future replies':'Forward original email'}</Button>
     </div>
-    <p className="text-xs text-muted">The secure link opens the message after sign-in. Private content and attachments stay in the inbox.</p>
+    <p className="text-xs text-muted">The secure link opens the message after sign-in. Use the secure link if you prefer to keep private content in XTRA-CASH.</p>
     {link.error&&<Alert tone="red">{link.error}</Alert>}
     {forward.error&&<Alert tone="red">{forward.error}</Alert>}
    </div>
