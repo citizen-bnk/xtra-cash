@@ -5,7 +5,7 @@ const { readMigrationFiles } = require('drizzle-orm/migrator');
 const { drizzle } = require('drizzle-orm/pglite');
 const { Test } = require('@nestjs/testing');
 const request = require('supertest');
-const { PDFDocument } = require('pdf-lib');
+const { PDFDocument, PDFName } = require('pdf-lib');
 const jwtValidate = require('node:crypto');
 
 process.env.NODE_ENV = 'test';
@@ -121,8 +121,17 @@ async function main() {
     assert.equal(auths.length,1);
     await http().delete('/me/signature/authorizations/'+auths[0].id).set(lender).expect(check(200));
     await http().post(lenderPath+'/preauthorize').set(lender).send(approval(second,'Test Lender',true)).expect(check(201));
-    const {body:automatic}=await http().post('/admin/agency-contracts/'+second.id+'/request-signature').set(staff).send({}).expect(check(201));
-    assert.equal(automatic.signed,true);
+    const {body:applied}=await http().post(lenderPath+'/apply-authorized').set(lender)
+      .send({contractId:second.id,digest:second.digest,accept:true}).expect(check(201));
+    assert.equal(applied.signed,true);
+    await http().post(lenderPath+'/apply-authorized').set(lender)
+      .send({contractId:second.id,digest:second.digest,accept:true}).expect(check(409));
+    const preview=await http().get(lenderPath+'/'+second.id+'/preview').set(lender).buffer(true)
+      .parse((res,cb)=>{const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>cb(null,Buffer.concat(chunks)));}).expect(check(200));
+    assert.ok((await PDFDocument.load(preview.body)).getPageCount()>0);
+    const {body:signedView}=await http().get(lenderPath).set(lender).expect(check(200));
+    assert.equal(signedView.canSign,false);
+    assert.equal(signedView.signatures.length,1);
 
     await http().post('/admin/agency-contracts/'+second.id+'/request-signature').set(staff).send({}).expect(check(201));
     assert.ok(emails.some(mail=>mail.to.includes('admin@test.invalid')&&mail.text.includes('/lenders/'+invite.id+'#agency-agreement')));
@@ -158,6 +167,13 @@ async function main() {
     assert.ok(word.body.includes(Buffer.from('Editable reference copy')));
     const rows=(await pg.query('SELECT side,mark FROM lender_agency_signatures WHERE contract_id=$1',[second.id])).rows;
     assert.equal(rows.length,2);
+    const encrypted=(await pg.query('SELECT image_encrypted FROM lender_agency_signatures WHERE contract_id=$1',[second.id])).rows;
+    assert.ok(encrypted.every(row=>row.image_encrypted && !row.image_encrypted.includes(signature)));
+    const signedPdf=await PDFDocument.load(pdf.body);
+    assert.ok(signedPdf.getPages().some(page=>page.node.Resources()?.has(PDFName.of('XObject'))));
+    const stored=(await pg.query('SELECT image_encrypted FROM user_signatures WHERE user_id=$1',[lu.id])).rows;
+    assert.ok(stored[0]?.image_encrypted && !stored[0].image_encrypted.includes(signature));
+
     await http().post('/admin/agency-contracts/'+second.id+'/withdraw').set(staff).send({reason:'Synthetic withdrawal test',confirmed:true}).expect(check(201));
     const {body:register}=await http().get('/admin/agency-contracts').set(staff).expect(check(200));
     assert.equal(register.agencyContracts.find(x=>x.id===second.id).withdrawal_reason,'Synthetic withdrawal test');

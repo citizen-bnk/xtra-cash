@@ -81,15 +81,16 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
     {s && <>
       <p className="text-sm"><strong>{s.lenderName}</strong> · {s.lenderCompany} · {s.ncrNumber}</p>
       <p className="text-sm">Version {s.version} · {signed === 2 ? 'Both parties signed' : signed === 1 ? 'Waiting for XTRA-CASH to sign' : 'Waiting for lender to sign'}</p>
-      {d.pendingAuthorization&&<Alert tone="amber">{d.pendingAuthorization.side==='LENDER'?'Lender':'XTRA-CASH'} signature authorised, awaiting application. This agreement is not signed yet.</Alert>}
+      {d.pendingAuthorization&&<Alert tone="amber">{d.pendingAuthorization.side==='LENDER'?'Lender':'XTRA-CASH'} signature authorised, awaiting application. This signature has not yet been applied.</Alert>}
       <dl className="text-sm leading-relaxed">
         <dt className="font-semibold">Lender signatory</dt><dd>{s.lenderRepresentative} · {s.lenderAuthorityRef}</dd>
         <dt className="mt-2 font-semibold">XTRA-CASH signatory</dt><dd>{s.platformRepresentative} · {s.platformAuthorityRef}</dd>
         <dt className="mt-2 font-semibold">Legal approval</dt><dd>{s.legalApprovalRef}</dd>
       </dl>
-      {s.sourceSha256 ? <p className="break-all text-xs text-muted">Original PDF SHA-256: {s.sourceSha256}. Download the PDF to review the original pages before signing.</p> :
-      <div className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl border p-4 text-sm" tabIndex={0} aria-label="Exact agreement terms">{s.terms}</div>}
-      <p className="break-all text-xs text-muted">Agreement ID: {d.id}<br/>SHA-256: {d.digest}</p>
+      <details className="text-sm">
+        <summary className="cursor-pointer text-muted">Agreement details</summary>
+        <p className="mt-2 break-all text-xs text-muted">Agreement ID: {d.id}<br/>SHA-256: {d.digest}</p>
+      </details>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" onClick={()=>save('pdf')}>Download PDF</Button>
         {!s.sourceSha256 && <Button variant="secondary" onClick={()=>save('docx')}>Download Word copy</Button>}
@@ -113,58 +114,87 @@ export function AgencyContract({ lenderId }: {lenderId?:string}) {
       {request.error && <Alert tone="red">{request.error}</Alert>}
       {downloadError && <Alert tone="red">{downloadError}</Alert>}
       {!readOnly && d.canSign && d.id && d.digest && <Sign key={d.id} url={url} id={d.id} digest={d.digest}
-        name={d.side==='PLATFORM'?s.platformRepresentative:s.lenderRepresentative} onReview={()=>save('pdf')} onChange={refreshRecords}/>}
+        name={d.side==='PLATFORM'?s.platformRepresentative:s.lenderRepresentative} hasAuthorization={!!d.pendingAuthorization&&d.pendingAuthorization.side===d.side} onChange={()=>{
+          view.setData({...d,canSign:false,pendingAuthorization:null,signatures:[...(d.signatures??[]),{side:d.side!,signedAt:new Date().toISOString()}]});
+          void refreshRecords();
+        }}/>}
     </>}
     {!!lenderId && !readOnly && d.enabled && signed<2 && <Issue key={d.id??'new'} url={url} previous={s} template={d.template} digest={d.digest} onChange={refreshRecords}/>}
   </Card>;
 }
 
-function Sign(props:{url:string;id:string;digest:string;name:string;onReview:()=>Promise<void>;onChange:()=>unknown}) {
+function Sign(props:{url:string;id:string;digest:string;name:string;hasAuthorization:boolean;onChange:()=>unknown}) {
   const [open,setOpen]=useState(false);
   return <>
-    <Button onClick={()=>setOpen(true)}>Review & sign</Button>
+    <Button onClick={()=>setOpen(true)}>{props.hasAuthorization?'Apply my signature':'Sign agreement'}</Button>
     {open&&<SignWizard {...props} onClose={()=>setOpen(false)}/>}
   </>;
 }
 
-function SignWizard({url,id,digest,name,onReview,onChange,onClose}:{
-  url:string;id:string;digest:string;name:string;onReview:()=>Promise<void>;onChange:()=>unknown;onClose:()=>void;
+function SignWizard({url,id,digest,name,hasAuthorization,onChange,onClose}:{
+  url:string;id:string;digest:string;name:string;hasAuthorization:boolean;onChange:()=>unknown;onClose:()=>void;
 }) {
   const client=useClient();
-  const [step,setStep]=useState(0);
+  const {me,refreshMe}=useAuth();
+  const [password,setPassword]=useState('');
+  const reauthenticate=useAction(async()=>{
+    if(!me?.email)throw new Error('Sign in with your account again to continue.');
+    await client.auth.login(me.email,password);
+    const current=await refreshMe();
+    if(!current||current.id!==me.id)throw new Error('Use the same account to sign this agreement.');
+    setPassword('');action.setError(null);
+  });
   const [accept,setAccept]=useState(false);
   const [signature,setSignature]=useState('');
   const [saveProfile,setSaveProfile]=useState(false);
-  const [mode,setMode]=useState<'now'|'request'>('now');
+  const [useAuthorization,setUseAuthorization]=useState(hasAuthorization);
+  const [preview,setPreview]=useState('');
+  const [previewError,setPreviewError]=useState('');
+  const [previewLoading,setPreviewLoading]=useState(false);
+  useEffect(()=>()=>{if(preview) URL.revokeObjectURL(preview);},[preview]);
+  async function showPreview() {
+    setPreviewLoading(true);setPreviewError('');
+    try {setPreview(URL.createObjectURL(await client.blob(url+'/'+id+'/preview')));}
+    catch(e){setPreviewError(e instanceof Error?e.message:'Unable to open the agreement.');}
+    finally{setPreviewLoading(false);}
+  }
   const action=useAction(async()=>{
-    await client.request('POST',url+(mode==='request'?'/preauthorize':'/sign'),{contractId:id,digest,accept,signature,saveProfile});
+    await client.request('POST',url+(useAuthorization?'/apply-authorized':'/sign'),
+      useAuthorization?{contractId:id,digest,accept}:{contractId:id,digest,accept,signature,saveProfile});
     await onChange();onClose();
   });
-  return <Modal open title="Review & sign" onClose={()=>{if(!action.loading)onClose();}}>
-    <div className="space-y-4">
-      <p className="text-xs text-muted">Step {step+1} of 3 · {name}</p>
-      {step===0&&<><h3 className="text-lg font-semibold">Review the agreement</h3>
-        <p className="text-sm">Download and review the exact agreement before signing.</p>
-        <Button variant="secondary" onClick={()=>void onReview()}>Download agreement</Button></>}
-      {step===1&&<><h3 className="text-lg font-semibold">Add your signature</h3>
-        <SignatureInput onChange={setSignature}/>
-        <label className="flex gap-2 text-sm"><input type="checkbox" checked={saveProfile} onChange={e=>setSaveProfile(e.target.checked)}/> Save this signature to my profile</label></>}
-      {step===2&&<><h3 className="text-lg font-semibold">Confirm signing</h3>
-        <label className="flex gap-2 text-sm"><input type="checkbox" checked={mode==='request'} onChange={e=>setMode(e.target.checked?'request':'now')}/>Apply this signature when requested (within 24 hours)</label>
-        <label className="flex gap-2 text-sm"><input type="checkbox" checked={accept} onChange={e=>setAccept(e.target.checked)}/>
-          I am authorised to sign for my company, have reviewed this exact agreement, and consent to applying this signature to this version.</label>
-        <p className="text-xs text-muted">Sign in again if more than five minutes have passed since you last authenticated.</p></>}
-      {action.error&&<Alert tone="red">{action.error}</Alert>}
-      <div className="flex justify-between gap-2">
-        <Button variant="secondary" disabled={action.loading} onClick={()=>{
-          if(step===0){onClose();return;}
-          if(step===2){setSignature('');setAccept(false);}
-          setStep(step-1);
-        }}>{step===0?'Cancel':'Back'}</Button>
-        {step<2?<Button disabled={step===1&&!signature} onClick={()=>setStep(step+1)}>Continue</Button>:
-          <Button loading={action.loading} disabled={!accept||!signature} onClick={()=>void action.run()}>{mode==='request'?'Authorise signing':'Agree & sign'}</Button>}
+  return <Modal open title={preview?'Agreement preview':'Sign agreement'} onClose={()=>{if(!action.loading)onClose();}}>
+    {preview?<div className="space-y-3">
+      <iframe title="Agreement PDF preview" src={preview} className="h-[60dvh] w-full rounded-lg border"/>
+      <Button variant="secondary" onClick={()=>setPreview('')}>Back to signing</Button>
+    </div>:<div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-semibold">{name}</p>
+        <Button variant="ghost" size="sm" loading={previewLoading} onClick={()=>void showPreview()}>View agreement</Button>
       </div>
-    </div>
+      {previewError&&<Alert tone="red">{previewError}</Alert>}
+      {useAuthorization?<div className="space-y-2">
+        <Alert tone="amber">A signature was authorised earlier but has not been applied.</Alert>
+        <Button variant="secondary" size="sm" onClick={()=>{setUseAuthorization(false);setAccept(false);}}>Use a different signature</Button>
+      </div>:<>
+        <SignatureInput onChange={setSignature}/>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={saveProfile} onChange={e=>setSaveProfile(e.target.checked)}/> Save signature to my profile</label>
+      </>}
+      <label className="flex items-start gap-2 text-sm">
+        <input className="mt-1" type="checkbox" checked={accept} onChange={e=>setAccept(e.target.checked)}/>
+        I am authorised to sign and consent to applying my signature to this agreement version.
+      </label>
+      {action.error&&<Alert tone="red">{action.error}</Alert>}
+      {action.error?.toLowerCase().includes('sign in again')&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();void reauthenticate.run();}}>
+        <Field label="Account password"><Input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></Field>
+        {reauthenticate.error&&<Alert tone="red">{reauthenticate.error}</Alert>}
+        <Button type="submit" variant="secondary" loading={reauthenticate.loading} disabled={!password}>Sign in again</Button>
+      </form>}
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" disabled={action.loading} onClick={onClose}>Cancel</Button>
+        <Button loading={action.loading} disabled={!accept||(!useAuthorization&&!signature)} onClick={()=>void action.run()}>Sign agreement</Button>
+      </div>
+    </div>}
   </Modal>;
 }
 

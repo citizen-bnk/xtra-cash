@@ -269,14 +269,26 @@ export class LenderAgencyContracts {
       if (marks.some(m=>m.side===side)) return { signed:true, fullySigned:marks.length===2 };
       if (side === 'PLATFORM' && !marks.some(m=>m.side==='LENDER')) throw new ConflictException('The lender must sign first.');
       await tx.execute(sql`INSERT INTO lender_agency_signatures(contract_id,side,user_id,mark,authentication_at,consent_version,image_encrypted)
-        VALUES(${contract.id},${side},${actor.id},${name},${authenticatedAt},'agency-image-consent-v1',${image})`);
+        VALUES(${contract.id},${side},${actor.id},${name},${authenticatedAt},'agency-image-consent-v2',${image})`);
       if(authorizationId) await tx.execute(sql`UPDATE agreement_sign_authorizations SET consumed_at=now() WHERE id=${authorizationId}`);
       if (input.saveProfile) await tx.execute(sql`INSERT INTO user_signatures(user_id,image_encrypted) VALUES(${actor.id},${image})
         ON CONFLICT(user_id) DO UPDATE SET image_encrypted=excluded.image_encrypted,updated_at=now()`);
       await this.audit.log(actor,'lender.agency_contract_signed','lender',org.id,
-        {contractId:contract.id,digest:contract.digest,side,consentVersion:'agency-image-consent-v1'},tx);
+        {contractId:contract.id,digest:contract.digest,side,consentVersion:'agency-image-consent-v2'},tx);
       return { signed:true, fullySigned:side === 'PLATFORM' };
     });
+  }
+
+  async applyAuthorized(actor:AuthUser,lenderId:string|undefined,input:{contractId:string;digest:string;accept:true}) {
+    freshSession(actor);
+    const side:Side=lenderId?'PLATFORM':'LENDER';
+    const auth=(await this.db.execute<{id:string;image_encrypted:string}>(sql`
+      SELECT id,image_encrypted FROM agreement_sign_authorizations
+      WHERE contract_id=${input.contractId} AND user_id=${actor.id} AND side=${side}
+      AND digest=${input.digest} AND revoked_at IS NULL AND consumed_at IS NULL AND expires_at>now()
+      ORDER BY created_at DESC LIMIT 1`)).rows[0];
+    if(!auth) throw new ConflictException('Your signing authorization expired. Add your signature again.');
+    return this.sign(actor,lenderId,{...input,signature:decryptIdentity(auth.image_encrypted),saveProfile:false},auth.id);
   }
 
   async authorize(actor:AuthUser,lenderId:string|undefined,input:z.infer<typeof consent>) {
@@ -422,7 +434,7 @@ export class LenderAgencyContracts {
       'Legal approval reference: '+s.legalApprovalRef, '',
       ...s.terms.split('\n'), '', 'Electronic signing record',
       ...marks.map(m=>m.side+': '+m.mark+' | '+new Date(m.signed_at).toISOString()+' UTC | explicit consent on the snapshot above'),
-      'Consent: each named signatory authenticated recently, reviewed this exact agreement snapshot, and selected the explicit checkbox to sign electronically for their company.',
+      'Consent: each named signatory authenticated recently, consented to this exact agreement snapshot and selected the explicit checkbox to sign electronically for their company.',
       'This generated shareable copy includes the platform-recorded electronic signatures and download audit record. It is not a certificate-based PDF signature.',
       ...(format === 'docx' ? ['Editable reference copy; edits do not change the executed record.'] : []),
     ];
@@ -504,6 +516,17 @@ export class LenderAgencyContractController {
   @Get() @Header('Cache-Control','private, no-store') read(@CurrentUser() actor:AuthUser) { return this.agency.read(actor); }
   @Post('preauthorize') @Throttle({default:{limit:5,ttl:60000}})
   authorize(@CurrentUser() actor:AuthUser,@Body() input:unknown){return this.agency.authorize(actor,undefined,parse(consent,input));}
+  @Get(':contractId/preview') @Header('Cache-Control','private, no-store')
+  async preview(@CurrentUser() actor:AuthUser,@Param('contractId') contractId:string,@Res() res:Response) {
+    const bytes=await this.agency.download(actor,undefined,id(contractId),'pdf',false);
+    res.type('application/pdf');res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Content-Disposition','inline; filename="agreement.pdf"');res.send(Buffer.from(bytes));
+  }
+  @Post('apply-authorized') @Throttle({default:{limit:5,ttl:60000}})
+  applyAuthorized(@CurrentUser() actor:AuthUser,@Body() input:unknown) {
+    const data=parse(z.object({contractId:z.string().uuid(),digest:z.string().regex(/^[0-9a-f]{64}$/),accept:z.literal(true)}).strict(),input);
+    return this.agency.applyAuthorized(actor,undefined,data);
+  }
   @Post('sign') @Throttle({default:{limit:5,ttl:60000}})
   sign(@CurrentUser() actor:AuthUser,@Body() input:unknown) { return this.agency.sign(actor,undefined,parse(consent,input)); }
   @Post(':contractId/forward') @Throttle({default:{limit:5,ttl:60000}})
@@ -528,6 +551,17 @@ export class OfficeAgencyContractController {
   issue(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown) { return this.agency.issue(actor,id(lenderId),parse(issueInput,input)); }
   @Roles('SUPER_ADMIN') @Post('preauthorize') @Throttle({default:{limit:5,ttl:60000}})
   authorize(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown){return this.agency.authorize(actor,id(lenderId),parse(consent,input));}
+  @Get(':contractId/preview') @Header('Cache-Control','private, no-store')
+  async preview(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Param('contractId') contractId:string,@Res() res:Response) {
+    const bytes=await this.agency.download(actor,id(lenderId),id(contractId),'pdf',false);
+    res.type('application/pdf');res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Content-Disposition','inline; filename="agreement.pdf"');res.send(Buffer.from(bytes));
+  }
+  @Roles('SUPER_ADMIN') @Post('apply-authorized') @Throttle({default:{limit:5,ttl:60000}})
+  applyAuthorized(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown) {
+    const data=parse(z.object({contractId:z.string().uuid(),digest:z.string().regex(/^[0-9a-f]{64}$/),accept:z.literal(true)}).strict(),input);
+    return this.agency.applyAuthorized(actor,id(lenderId),data);
+  }
   @Roles('SUPER_ADMIN') @Post('sign') @Throttle({default:{limit:5,ttl:60000}})
   sign(@CurrentUser() actor:AuthUser,@Param('lenderId') lenderId:string,@Body() input:unknown) { return this.agency.sign(actor,id(lenderId),parse(consent,input)); }
   @Get(':contractId/export/:format')
