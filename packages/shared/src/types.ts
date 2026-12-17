@@ -258,6 +258,7 @@ export interface Loan {
 
 export interface LenderDocument {
   id: string;
+  version?: number;
   type: DocumentType;
   fileName: string;
   url: string;

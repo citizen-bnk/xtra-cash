@@ -498,6 +498,13 @@
       "when": 1797950000000,
       "tag": "0070_agreement_register_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797950001000,
+      "tag": "0071_lender_document_versions",
+      "breakpoints": true
     }
   ]
 }

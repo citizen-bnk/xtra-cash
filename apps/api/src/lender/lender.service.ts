@@ -2,10 +2,10 @@ import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundEx
 import { randomBytes } from 'crypto';
 import { prerequisite } from '../common/actionable-errors';
 import { and, count, desc, eq, gte, inArray, isNull, lte, lt, or, sql, SQL } from 'drizzle-orm';
-import { DocumentType, REQUIRED_DOCUMENTS, type PlatformSettings } from '@xtra/shared';
+import { DocumentType, DOCUMENT_LABELS, REQUIRED_DOCUMENTS, type PlatformSettings } from '@xtra/shared';
 import { InjectDb } from '../common/db.module';
 import { Db, DbOrTx } from '../db/client';
-import { accreditationDocuments, affiliateProfiles, kycProfiles, lenderFunding, lenderOrgs, loanOffers, loans, personalLoanApplications, personalVerifications, users } from '../db/schema';
+import { accreditationDocuments, affiliateProfiles, kycProfiles, lenderFunding, lenderOrgs, loanOffers, loans, personalLoanApplications, personalVerifications, storedFiles, users } from '../db/schema';
 import { calculatePerformance } from './performance';
 import { SettingsService } from '../common/settings.service';
 import { AuditService } from '../common/audit.service';
@@ -45,7 +45,7 @@ export class LenderService {
       this.db.query.personalVerifications.findFirst({ where: eq(personalVerifications.userId, userId) }),
       this.db.query.affiliateProfiles.findFirst({ where: eq(affiliateProfiles.userId, userId) }),
     ]);
-    const latestDocs = org.documents.map(presentDoc);
+    const latestDocs = org.documents.map(d=>presentDoc(d,org.name));
     const personalChecks = [!!account?.firstName && !!account?.lastName, !!account?.email, !!account?.phone, !!account?.identityHash, !!kyc?.dateOfBirth || account?.identityType === 'ID', !!(account?.address || verification?.address)];
     const requiredDocTypes = REQUIRED_DOCUMENTS;
     const businessChecks = [!!org.name, !!org.registrationNumber, !!org.ncrNumber, ...requiredDocTypes.map(type => latestDocs.some(doc => doc.type === type && doc.status !== 'REJECTED'))];
@@ -93,24 +93,31 @@ export class LenderService {
     if (!lender) throw new NotFoundException('Lender unavailable.');
     if (lender.ownerUserId !== user.id && !user.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN')) throw new ForbiddenException();
     const key = await this.storage.put(file.buffer, file.originalname);
-    const [doc] = await this.db
-      .insert(accreditationDocuments)
-      .values({ lenderId, type: type as DocumentType, fileName: file.originalname.slice(0, 200), storageKey: key })
-      .returning();
+    const doc = await this.db.transaction(async tx=>{
+      await tx.select().from(lenderOrgs).where(eq(lenderOrgs.id,lenderId)).for('update');
+      const [last]=await tx.select({version:accreditationDocuments.version}).from(accreditationDocuments)
+        .where(and(eq(accreditationDocuments.lenderId,lenderId),eq(accreditationDocuments.type,type as DocumentType)))
+        .orderBy(desc(accreditationDocuments.version)).limit(1);
+      const version=(last?.version??0)+1;
+      const extension=file.mimetype==='application/pdf'?'pdf':file.mimetype==='image/png'?'png':'jpg';
+      const fileName=documentName(lender.name,type,version,extension);
+      const [created]=await tx.insert(accreditationDocuments).values({lenderId,type:type as DocumentType,fileName,version,storageKey:key}).returning();
+      return created!;
+    });
     await this.audit.log(user, 'lender.document_uploaded', 'lender', lenderId, { documentId:doc.id, type });
-    return presentDoc(doc);
+    return presentDoc(doc,lender.name);
   }
 
-  async processPendingDocumentAnalyses(limit = 3) {
+  async processPendingDocumentAnalyses(limit = 3, documentId?:string) {
     const credential = await cloudVisionCredential();
     if (!credential) return { processed: 0, configured: false, waiting: true };
     let processed = 0;
     for (let index = 0; index < Math.max(1, Math.min(10, limit)); index++) {
       const claimed = await this.db.transaction(async tx => {
-        const [doc] = await tx.select().from(accreditationDocuments).where(or(
+        const [doc] = await tx.select().from(accreditationDocuments).where(and(documentId?eq(accreditationDocuments.id,documentId):undefined,or(
           and(inArray(accreditationDocuments.analysisStatus, ['AWAITING_PROVIDER','FAILED']), lt(accreditationDocuments.analysisAttempts, 3)),
           and(eq(accreditationDocuments.analysisStatus, 'PROCESSING'), lt(accreditationDocuments.analysisStartedAt, new Date(Date.now() - 5 * 60_000)), lt(accreditationDocuments.analysisAttempts, 3)),
-        )).orderBy(accreditationDocuments.createdAt).limit(1).for('update', { skipLocked: true });
+        ))).orderBy(accreditationDocuments.createdAt).limit(1).for('update', { skipLocked: true });
         if (!doc) return null;
         await tx.update(accreditationDocuments).set({ analysisStatus: 'PROCESSING', analysisAttempts: doc.analysisAttempts + 1, analysisStartedAt: new Date(), analysisNote: 'Reading this document securely.' }).where(eq(accreditationDocuments.id, doc.id));
         return doc;
@@ -138,6 +145,39 @@ export class LenderService {
     });
     if (!doc) throw new NotFoundException();
     return { doc, buffer: await this.storage.get(doc.storageKey) };
+  }
+
+  private async authorisedDocument(actor:AuthUser,lenderId:string,docId:string) {
+    const lender=await this.db.query.lenderOrgs.findFirst({where:eq(lenderOrgs.id,lenderId)});
+    if(!lender || (lender.ownerUserId!==actor.id && !actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN'))) throw new ForbiddenException();
+    const doc=await this.db.query.accreditationDocuments.findFirst({where:and(eq(accreditationDocuments.id,docId),eq(accreditationDocuments.lenderId,lenderId))});
+    if(!doc)throw new NotFoundException();
+    return {lender,doc};
+  }
+
+  async analyseDocument(actor:AuthUser,lenderId:string,docId:string) {
+    const {lender}=await this.authorisedDocument(actor,lenderId,docId);
+    if(!await cloudVisionCredential())throw new BadRequestException('Document processing is not configured. Contact your administrator.');
+    await this.db.update(accreditationDocuments).set({analysisStatus:'AWAITING_PROVIDER',analysisAttempts:0})
+      .where(and(eq(accreditationDocuments.id,docId),inArray(accreditationDocuments.analysisStatus,['FAILED','AWAITING_PROVIDER'])));
+    await this.processPendingDocumentAnalyses(1,docId);
+    const {doc}=await this.authorisedDocument(actor,lenderId,docId);
+    await this.audit.log(actor,'lender.document_analysis_requested','document',docId,{lenderId});
+    return presentDoc(doc,lender.name);
+  }
+
+  async deleteDocument(actor:AuthUser,lenderId:string,docId:string) {
+    await this.authorisedDocument(actor,lenderId,docId);
+    await this.db.transaction(async tx=>{
+      const [doc]=await tx.select().from(accreditationDocuments).where(and(eq(accreditationDocuments.id,docId),eq(accreditationDocuments.lenderId,lenderId))).for('update');
+      if(!doc)throw new NotFoundException();
+      const linked=await tx.execute(sql`SELECT id FROM lender_provider_case_documents WHERE accreditation_document_id=${docId} LIMIT 1`);
+      if(linked.rows.length)throw new BadRequestException('This file is linked to a provider case. Remove the case link before deleting it.');
+      await tx.delete(accreditationDocuments).where(eq(accreditationDocuments.id,docId));
+      await tx.delete(storedFiles).where(eq(storedFiles.key,doc.storageKey));
+      await this.audit.log(actor,'lender.document_deleted','document',docId,{lenderId,type:doc.type,version:doc.version},tx);
+    });
+    return {deleted:true};
   }
 
   async applyDocumentExtraction(user: AuthUser, documentId: string) {
@@ -611,12 +651,25 @@ export class LenderService {
   }
 }
 
-export function presentDoc(d: typeof accreditationDocuments.$inferSelect) {
+function documentName(lenderName:string,type:string,version:number,extension:string) {
+  const slug=(value:string)=>value.normalize('NFKD').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,70)||'Document';
+  const label=DOCUMENT_LABELS[type as DocumentType]??type;
+  return `${slug(lenderName)}-${slug(label)}-v${version}.${extension}`;
+}
+
+export function documentMime(buffer:Buffer) {
+  return buffer.subarray(0,5).toString()==='%PDF-'?'application/pdf':
+    buffer.subarray(0,8).toString('hex')==='89504e470d0a1a0a'?'image/png':'image/jpeg';
+}
+
+export function presentDoc(d: typeof accreditationDocuments.$inferSelect,lenderName?:string) {
   const { storageKey: _k, ...rest } = d;
   let extracted: unknown = null;
   if (d.extracted) try {
     const value = d.extracted;
     extracted = value.encrypted === true && typeof value.ciphertext === 'string' ? JSON.parse(decryptIdentity(value.ciphertext)) : value;
   } catch { extracted = null; }
-  return { ...rest, extracted, url: `/lender/documents/${d.id}/file` };
+  const ext=d.fileName.split('.').pop()?.toLowerCase();
+  const fileName=lenderName?documentName(lenderName,d.type,d.version,['pdf','png','jpg','jpeg'].includes(ext??'')?ext!:'pdf'):d.fileName;
+  return { ...rest, fileName, extracted, url: `/lender/documents/${d.id}/file` };
 }

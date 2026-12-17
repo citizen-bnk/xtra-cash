@@ -1,9 +1,9 @@
-import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, Param, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
 import { LoansService } from '../consumer/loans.service';
-import { LenderService } from './lender.service';
+import { documentMime, LenderService } from './lender.service';
 import { LenderCapacityDto } from './lender.dto';
 import { SettingsService } from '../common/settings.service';
 import { CriteriaDto, DocumentDto, FeeCommitmentForecastDto, FundingDto, LenderOrgDto, OfferDto, SubmitAccreditationDto, UpdateOfferDto } from './lender.dto';
@@ -87,10 +87,23 @@ export class LenderController {
   @Post('documents/:id/apply-extracted')
   applyDocumentExtraction(@CurrentUser() u: AuthUser, @Param('id') id: string) { return this.lender.applyDocumentExtraction(u, id); }
 
+  @Post('documents/:id/process') @Throttle({default:{limit:5,ttl:60000}})
+  async processDocument(@CurrentUser() u:AuthUser,@Param('id') id:string) {
+    const org=await this.lender.orgFor(u.id);
+    return this.lender.analyseDocument(u,org.id,id);
+  }
+  @Delete('documents/:id')
+  async deleteDocument(@CurrentUser() u:AuthUser,@Param('id') id:string) {
+    const org=await this.lender.orgFor(u.id);
+    return this.lender.deleteDocument(u,org.id,id);
+  }
+
   @Get('documents/:id/file')
   async file(@CurrentUser() u: AuthUser, @Param('id') id: string, @Res() res: Response) {
     const org = await this.lender.orgFor(u.id);
     const { doc, buffer } = await this.lender.documentFile(org.id, id);
+    res.setHeader('Content-Type',documentMime(buffer));
+    res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(doc.fileName)}"`);
     res.send(buffer);
   }

@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { Alert, Button, Card, Field, Input, Modal, Textarea } from './components';
-import { useAction, useApi, useClient } from './api';
+import { useAction, useApi, useAuth, useClient } from './api';
 import { SignatureInput } from './signature-input';
 
 type ContractView = {
@@ -151,6 +151,16 @@ function IssueWizard({url,digest,previous,template,onChange,onClose}:{
   url:string;digest?:string;previous?:ContractView['snapshot'];template?:ContractView['template'];onChange:()=>unknown;onClose:()=>void;
 }) {
   const client=useClient();
+  const {me,refreshMe}=useAuth();
+  const [password,setPassword]=useState('');
+  const [confirmedSession,setConfirmedSession]=useState(false);
+  const reauthenticate=useAction(async()=>{
+    if(!me?.email)throw new Error('Your account email is unavailable. Close this window and sign in again.');
+    await client.auth.login(me.email,password);
+    const current=await refreshMe();
+    if(!current || current.id!==me.id)throw new Error('Please sign in with the same administrator account.');
+    setPassword('');setConfirmedSession(true);
+  });
   const choices=useApi(c=>c.request<{lender:{id:string;name:string;email:string|null}|null;platform:{id:string;name:string;email:string|null}[];defaultPlatformId:string;documentTitle:string;sourceCandidate?:ContractView['sourceCandidate']}>('GET',url+'/signatories'),[url]);
   const [step,setStep]=useState(0);
   const [platformId,setPlatformId]=useState('');
@@ -190,11 +200,14 @@ function IssueWizard({url,digest,previous,template,onChange,onClose}:{
     } catch(e) {setFileError(e instanceof Error?e.message:'The file could not be read.');}
   }
   const issue=useAction(async()=>{
-    if(!choices.data?.lender||!platform||!lenderAuthority||!platformAuthority||!legal) return false;
-    await client.request('POST',url+'/issue',{
+    if(!confirmedSession||!choices.data?.lender||!platform||!lenderAuthority||!platformAuthority||!legal) return false;
+    try { await client.request('POST',url+'/issue',{
       version:currentVersion,terms:candidate?'The complete agreement and schedules are contained in the attached original PDF identified by its SHA-256 fingerprint. Both named representatives must review the original before signing.':currentTerms,
       approved:true,platformUserId:selectedId,...(source?{sourcePdfBase64:source}:{}),...(digest?{replaceDigest:digest}:{})
-    });
+    }); } catch(error) {
+      if(error instanceof Error && /sign in again|authenticated|session/i.test(error.message)) setConfirmedSession(false);
+      throw error;
+    }
     await onChange();onClose();return true;
   });
   const canNext=step===0?!!choices.data:
@@ -245,12 +258,21 @@ function IssueWizard({url,digest,previous,template,onChange,onClose}:{
         <p className="text-sm">XTRA-CASH · {platform?.name}</p>
         <p className="text-sm text-muted">The lender signs first. The named XTRA-CASH representative countersigns afterward. Reference IDs are generated on issue.</p>
         {candidate&&<a className="text-sm font-semibold underline" href={candidate.url} target="_blank" rel="noreferrer">Review original PDF</a>}
+        {confirmedSession?<div className="flex items-center justify-between gap-2"><p className="text-sm font-semibold text-emerald-700">Signed in again. You can issue this agreement.</p>
+          <Button variant="secondary" size="sm" onClick={()=>setConfirmedSession(false)}>Sign in again</Button></div>:
+          <form className="space-y-2 rounded-xl border border-line p-3" onSubmit={e=>{e.preventDefault();void reauthenticate.run();}}>
+            <p className="text-sm">Sign in again to confirm this action. Your prepared agreement stays open.</p>
+            <p className="text-xs text-muted">{me?.email}</p>
+            <Field label="Password"><Input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></Field>
+            {reauthenticate.error&&<Alert tone="red">{reauthenticate.error}</Alert>}
+            <Button type="submit" loading={reauthenticate.loading} disabled={!password}>Sign in again</Button>
+          </form>}
       </div>}
       {issue.error&&<Alert tone="red">{issue.error}</Alert>}
       <div className="flex justify-between gap-2 pt-2">
         <Button variant="secondary" disabled={issue.loading} onClick={()=>step===0?onClose():setStep(step-1)}>{step===0?'Cancel':'Back'}</Button>
         {step<total-1?<Button disabled={!canNext} onClick={()=>setStep(step+1)}>Continue</Button>:
-          <Button loading={issue.loading} disabled={!lenderAuthority||!platformAuthority||!legal||!platform} onClick={()=>void issue.run()}>Issue for lender signature</Button>}
+          <Button loading={issue.loading} disabled={!confirmedSession||!lenderAuthority||!platformAuthority||!legal||!platform} onClick={()=>void issue.run()}>Issue for lender signature</Button>}
       </div>
     </div>
   </Modal>;

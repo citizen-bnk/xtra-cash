@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Circle, FileUp } from 'lucide-react';
 import { DOCUMENT_LABELS, DocumentType, formatZAR, REQUIRED_DOCUMENTS, type LenderOrg } from '@xtra/shared';
-import { PartnerChecklist, LogoEditor, AgencyContract, Alert, Button, Card, Field, Input, Loading, PageHeader, StatusBadge, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { LenderDocumentRecord, PartnerChecklist, LogoEditor, AgencyContract, Alert, Button, Card, Field, Input, Loading, PageHeader, StatusBadge, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 import { openBlob } from '@/components/PortalShell';
 
 import { AccreditationGuide } from './AccreditationGuide';
@@ -192,40 +192,21 @@ function Documents({ org, onChange }: { org: LenderOrg; onChange: () => void }) 
           const d = docs.find((x) => x.type === t);
           const fields = d?.extracted?.fields ?? {};
           const canApplyExtracted = !!d?.extracted && editable && ((d.type === 'CIPC_REGISTRATION' && ((!org.registrationNumber && typeof fields.registrationNumber === 'string') || (!org.name.trim() && typeof fields.legalName === 'string'))) || (d.type === 'NCR_CERTIFICATE' && ((!org.ncrNumber && typeof fields.ncrNumber === 'string') || (!org.name.trim() && typeof fields.registeredName === 'string'))));
-          return (
-            <div key={t} className="flex items-center justify-between gap-3 py-2.5">
-              <div className="min-w-0">
-                <div className="text-sm font-medium">
-                  {DOCUMENT_LABELS[t]} {REQUIRED_DOCUMENTS.includes(t) && <span className="text-red-600">*</span>}
-                </div>
-                {d && (
-                  <div className="min-w-0">
-                    <button className="block max-w-full truncate text-xs text-muted underline" onClick={() => client.blob(d.url).then(openBlob)}>
-                      {d.fileName}
-                    </button>
-                    {d.reviewComment && <p className="mt-1 max-w-72 text-xs text-rose-700">Review: {d.reviewComment}</p>}
-                    {d.extracted ? <div className="mt-2 max-w-xl rounded-lg bg-violet-50 p-2 text-xs"><p className="leading-relaxed">{d.extracted.summary}</p><p className="mt-1 font-semibold text-amber-800">OCR · {Math.round(d.extracted.confidenceBps / 100)}% of key fields found · confirm against original</p><details className="mt-2"><summary className="cursor-pointer font-semibold text-brand-purple">Extracted fields</summary><dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1">{Object.entries(d.extracted.fields).filter(([, value]) => value !== null && value !== '').map(([key, value]) => <div key={key} className="min-w-0"><dt className="text-muted">{key.replace(/[A-Z]/g, letter => ' ' + letter).trim()}</dt><dd className="break-words font-medium">{Array.isArray(value) ? value.join(', ') : String(value)}</dd></div>)}</dl></details>{canApplyExtracted && <Button size="sm" variant="secondary" className="mt-2" loading={applyingDocument === d.id} onClick={() => void applyExtracted(d.id)}>Fill missing business details</Button>}</div> : d.analysisNote && <p className="mt-1 max-w-xl text-xs text-muted">{d.analysisNote}</p>}
-                  </div>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {d && <StatusBadge status={d.status} />}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  loading={upload.loading && type === t}
-                  onClick={() => {
-                    setType(t);
-                    fileRef.current?.click();
-                  }}
-                >
-                  <FileUp className="h-3.5 w-3.5" /> {d ? 'Replace' : 'Upload'}
-                </Button>
-              </div>
-            </div>
-          );
+          const replace=()=>{setType(t);fileRef.current?.click();};
+          if(d) return <LenderDocumentRecord key={d.id} doc={d} endpoint={'/lender/documents/'+d.id}
+            onChange={onChange} onReplace={replace}
+            reviewActions={canApplyExtracted?[{label:'Review and fill missing details',onSelect:()=>void applyExtracted(d.id)}]:[]}/>;
+          return <div key={t} className="flex items-center justify-between gap-3 py-3">
+            <span className="text-sm font-medium">{DOCUMENT_LABELS[t]} {REQUIRED_DOCUMENTS.includes(t)&&<span className="text-red-600">*</span>}</span>
+            <Button size="sm" variant="secondary" onClick={replace}><FileUp size={15}/> Upload</Button>
+          </div>;
         })}
       </div>
+      {docs.some(d=>docs.find(x=>x.type===d.type)?.id!==d.id)&&
+        <details className="mt-3"><summary className="cursor-pointer text-sm font-semibold">Earlier versions</summary>
+          {docs.filter(d=>docs.find(x=>x.type===d.type)?.id!==d.id).map(d=>
+            <LenderDocumentRecord key={d.id} doc={d} endpoint={'/lender/documents/'+d.id} onChange={onChange}/>)}
+        </details>}
       {upload.error && <div className="mt-3"><Alert tone="red">{upload.error}</Alert></div>}
     </Card>
   );

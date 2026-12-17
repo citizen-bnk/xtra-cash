@@ -229,7 +229,7 @@ export class AdminService {
       with: { documents: true, offers: true, funding: { orderBy: desc(lenderFunding.createdAt), limit: 50 }, owner: userCols },
     });
     if (!l) throw new NotFoundException();
-    return { ...l, documents: l.documents.map((d) => ({ ...presentDoc(d), url: `/admin/lenders/${id}/documents/${d.id}/file` })), stats: await this.lenders.stats(id) };
+    return { ...l, documents: l.documents.map((d) => ({ ...presentDoc(d,l.name), url: `/admin/lenders/${id}/documents/${d.id}/file` })), stats: await this.lenders.stats(id) };
   }
 
   async correctLenderCompanyDetails(actor: AuthUser, id: string, input: { name: string; registrationNumber: string }) {

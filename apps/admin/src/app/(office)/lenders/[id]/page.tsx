@@ -3,15 +3,23 @@ import Link from 'next/link';
 import { FeeCommitment } from './FeeCommitment';
 import { ProviderAgreements } from './ProviderAgreements';
 import { LenderCapacity } from '@xtra/ui';
-import { use, useState } from 'react';
+import { use, useRef, useState } from 'react';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { bpsToPercent, DOCUMENT_LABELS, type DocumentType, formatZAR } from '@xtra/shared';
-import { LogoEditor, PartnerChecklist, AgencyContract, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { LenderDocumentRecord, LogoEditor, PartnerChecklist, AgencyContract, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 export default function LenderDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { client, me } = useAuth();
   const toast = useToast();
+  const replacement=useRef<HTMLInputElement>(null);
+  const replacementType=useRef<DocumentType|null>(null);
+  const replaceDocument=useAction(async(file:File)=>{
+    if(!replacementType.current)return;
+    const data=new FormData();data.set('type',replacementType.current);data.set('file',file);
+    await client.request('POST',`/lender-onboarding/organisations/${id}/documents`,data);
+    toast('Replacement uploaded as a new version');await lender.reload();
+  });
   const lender = useApi((c) => c.admin.lender(id), [id]);
   const invitation = useApi(c => c.request<{ status: string | null; error_code: string | null; claimed_at: string | null } | null>(
     'GET', '/lender-onboarding/organisations/' + id + '/invitation-delivery'), [id]);
@@ -156,6 +164,9 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <h2 className="mb-3 font-bold">Accreditation documents</h2>
+          <input ref={replacement} type="file" className="hidden" accept="application/pdf,image/jpeg,image/png"
+            onChange={e=>{const file=e.target.files?.[0];if(file)void replaceDocument.run(file);e.currentTarget.value='';}}/>
+          {replaceDocument.error&&<Alert tone="red">{replaceDocument.error}</Alert>}
           <form className="space-y-2 rounded-xl border border-line p-3" onSubmit={e=>{e.preventDefault();upload.run(e.currentTarget);}}>
             <Field label="Document type"><select name="type" required className="w-full rounded-xl border border-line p-2">
               {Object.entries(DOCUMENT_LABELS).map(([key,label])=><option value={key as DocumentType} key={key}>{label}</option>)}
@@ -166,24 +177,13 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
           </form>
           {(l.documents ?? []).length === 0 && <p className="text-sm text-muted">No documents uploaded.</p>}
           <div className="divide-y divide-line">
-            {(l.documents ?? []).map((d) => (
-              <div key={d.id} className="flex min-w-0 items-center justify-between gap-2 py-2.5 text-sm">
-                <button
-                  className="flex min-w-0 items-center gap-2 text-left hover:underline"
-                  onClick={() => client.blob(d.url).then((b) => { const u = URL.createObjectURL(b); window.open(u, '_blank', 'noopener'); })}
-                >
-                  <FileText className="h-4 w-4 shrink-0 text-muted" />
-                  <span className="truncate">{DOCUMENT_LABELS[d.type]}</span>
-                </button>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <StatusBadge status={d.status} />
-                  <RecordActions label={`Actions for ${DOCUMENT_LABELS[d.type]}`} actions={[
-                    ...(d.status !== 'ACCEPTED' ? [{ label: 'Accept document', onSelect: () => { setDocumentComment(''); setDocumentDecision({ id: d.id, status: 'ACCEPTED', name: DOCUMENT_LABELS[d.type] }); } }] : []),
-                    ...(d.status !== 'REJECTED' ? [{ label: 'Reject with comment', onSelect: () => { setDocumentComment(''); setDocumentDecision({ id: d.id, status: 'REJECTED', name: DOCUMENT_LABELS[d.type] }); } }] : []),
-                  ]} />
-                </div>
-              </div>
-            ))}
+            {(l.documents ?? []).map(d=><LenderDocumentRecord key={d.id} doc={d}
+              endpoint={'/admin/lenders/'+id+'/documents/'+d.id} onChange={lender.reload}
+              onReplace={()=>{replacementType.current=d.type;replacement.current?.click();}}
+              reviewActions={[
+                ...(d.status!=='ACCEPTED'?[{label:'Accept document',onSelect:()=>{setDocumentComment('');setDocumentDecision({id:d.id,status:'ACCEPTED',name:DOCUMENT_LABELS[d.type]});}}]:[]),
+                ...(d.status!=='REJECTED'?[{label:'Reject with comment',onSelect:()=>{setDocumentComment('');setDocumentDecision({id:d.id,status:'REJECTED',name:DOCUMENT_LABELS[d.type]});}}]:[])
+              ]}/>)}
           </div>
         </Card>
         <Card>

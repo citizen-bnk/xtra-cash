@@ -188,6 +188,7 @@ export const accreditationDocuments = pgTable('accreditation_documents', {
   lenderId: text('lender_id').notNull().references(() => lenderOrgs.id, { onDelete: 'cascade' }),
   type: documentTypeEnum('type').notNull(),
   fileName: text('file_name').notNull(),
+  version: integer('version').notNull().default(1),
   storageKey: text('storage_key').notNull(),
   status: documentStatusEnum('status').notNull().default('UPLOADED'),
   reviewComment: text('review_comment'),

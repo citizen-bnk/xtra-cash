@@ -1,6 +1,7 @@
-import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, Param, Post, Put, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
+import { Throttle } from '@nestjs/throttler';
 import { ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Role } from '@xtra/shared';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
@@ -8,7 +9,7 @@ import { SettingsService } from '../common/settings.service';
 import { AuditService } from '../common/audit.service';
 import { KycService } from '../consumer/kyc.service';
 import { LoansService } from '../consumer/loans.service';
-import { LenderService } from '../lender/lender.service';
+import { documentMime, LenderService } from '../lender/lender.service';
 import { FeeCommitmentDto, FeeCommitmentPaymentDto, LenderCapacityDto } from '../lender/lender.dto';
 import { AffiliateService } from '../affiliate/affiliate.service';
 import { AdminService } from './admin.service';
@@ -157,8 +158,18 @@ export class AdminController {
   @Get('lenders/:id/documents/:docId/file')
   async docFile(@Param('id') id: string, @Param('docId') docId: string, @Res() res: Response) {
     const { doc, buffer } = await this.lenders.documentFile(id, docId);
+    res.setHeader('Content-Type', documentMime(buffer));
+    res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(doc.fileName)}"`);
     res.send(buffer);
+  }
+  @Post('lenders/:id/documents/:docId/process') @Throttle({default:{limit:5,ttl:60000}})
+  processDoc(@CurrentUser() actor:AuthUser,@Param('id') id:string,@Param('docId') docId:string) {
+    return this.lenders.analyseDocument(actor,id,docId);
+  }
+  @Delete('lenders/:id/documents/:docId')
+  deleteDoc(@CurrentUser() actor:AuthUser,@Param('id') id:string,@Param('docId') docId:string) {
+    return this.lenders.deleteDocument(actor,id,docId);
   }
   @Get('funding') funding(@Query('status') status?: string) {
     return this.admin.funding(status);
