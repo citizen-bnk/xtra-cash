@@ -110,6 +110,15 @@ describe('payment partner correspondence acceptance',()=>{
   await service.send(admin,lender,draft.id,input);
   expect(transport.send).toHaveBeenCalledTimes(1);
  });
+ it('categorises files under the correct lender, partner and process without changing onboarding status',async()=>{
+  const before=await statuses();
+  await service.assignDocuments(admin,lender,{caseId:flexi,process:'AGENCY',refs:[{kind:'ACCREDITATION',id:doc1}]});
+  const file=(await service.catalog(admin,lender)).find(d=>d.id===doc1) as any;
+  expect(file.processes).toEqual([expect.objectContaining({case_id:flexi,process_key:'AGENCY',partner_name:'FlexiFusions'})]);
+  await expect(service.assignDocuments(admin,lender,{caseId:flexi,process:'KYC',refs:[{kind:'ACCREDITATION',id:foreign}]})).rejects.toThrow('belonging');
+  await expect(service.assignDocuments(admin,lender,{caseId:otherCase,process:'KYC',refs:[{kind:'ACCREDITATION',id:doc1}]})).rejects.toThrow('belong');
+  expect(await statuses()).toBe(before);expect(transport.send).not.toHaveBeenCalled();
+ });
  it('invalidates review when a recipient or file changes; records bounce status without resending',async()=>{
   const draft=await service.save(admin,lender,request());
   const review=await service.review(admin,lender,draft.id,1);

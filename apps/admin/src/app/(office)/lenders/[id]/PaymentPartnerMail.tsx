@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Alert,Badge,Button,Card,Field,Input,Loading,Modal,Textarea,useAction,useApi,useAuth,useToast} from '@xtra/ui';
 
 export type MailRef={kind:'ACCREDITATION'|'AGREEMENT'|'LEGAL_ACCEPTANCE'|'AGENCY';id:string};
-type Doc=MailRef&{name:string;version:string;type:string;status:string;restricted?:string};
+type Doc=MailRef&{name:string;version:string;type:string;status:string;restricted?:string;processes?:{case_id:string;process_key:string;partner_name:string}[]};
 type Case={id:string;partner_name:string;reference:string;lender_email:string;sender:string;sender_name:string;inbox_enabled:boolean;suggested_name:string;suggested_email:string;contacts:{id:string;name:string;email:string}[]};
 type Message={id:string;case_id:string;purpose:string;subject:string;body:string;contact_id:string;cc_contact_ids:string[];document_refs:MailRef[];revision:number;reply_to_id:string|null;thread_id:string;status:string;direction:string;partner_name:string;case_reference:string;process_key:string;review_snapshot:any;provider_email_id:string|null;internet_message_id:string|null;created_at:string;sent_at:string|null};
 type Edit={process:string;id?:string;caseId:string;purpose:string;subject:string;body:string;contactId:string;ccIds:string[];refs:MailRef[];replyToId?:string;revision?:number};
@@ -17,6 +17,9 @@ export function PaymentPartnerMail({lenderId,lenderName,selected=[],openSignal=0
  const [edit,setEdit]=useState<Edit|null>(null),[review,setReview]=useState<any>(null),[view,setView]=useState<Message|null>(null);
  const [verify,setVerify]=useState(false),[contactName,setContactName]=useState(''),[email,setEmail]=useState(''),[verified,setVerified]=useState(false);
  const [tab,setTab]=useState<'ALL'|'DRAFT'|'SENT'|'RECEIVED'>('ALL');
+ const [organise,setOrganise]=useState(false),[docCase,setDocCase]=useState(caseFilter||''),[docProcess,setDocProcess]=useState('ONBOARDING_INTAKE'),[docRefs,setDocRefs]=useState<MailRef[]>([]);
+ const [processFilter,setProcessFilter]=useState('');
+ const categorise=useAction(async()=>{await client.request('POST',base+'/documents/categorise',{caseId:docCase,process:docProcess,refs:docRefs});await files.reload();setOrganise(false);setDocRefs([]);toast('Documents linked to the partner and process.');});
  const busy=useRef(false),signal=useRef(0);
  const ctx=cases.data?.find(c=>c.id===edit?.caseId);
  const contact=ctx?.contacts.find(c=>c.id===edit?.contactId);
@@ -90,6 +93,11 @@ export function PaymentPartnerMail({lenderId,lenderName,selected=[],openSignal=0
   {(cases.error||files.error||history.error||sync.error)&&<Alert tone="red">{cases.error||files.error||history.error||sync.error}</Alert>}
   <div className="flex flex-wrap gap-2" role="tablist">{(['ALL','DRAFT','SENT','RECEIVED'] as const).map(v=><button key={v} role="tab" aria-selected={tab===v} className={'min-h-10 rounded-full px-4 text-sm '+(v===tab?'bg-violet-700 text-white':'bg-violet-50 text-violet-900')} onClick={()=>setTab(v)}>{v==='ALL'?'All':v==='DRAFT'?'Drafts':v==='SENT'?'Sent':'Replies'}</button>)}</div>
   <Input aria-label="Search correspondence" placeholder="Search messages or partners" value={filter} onChange={e=>setFilter(e.target.value)}/>
+  <details className="rounded-xl border border-line p-3"><summary className="cursor-pointer text-sm font-semibold">Documents by partner and process</summary>
+   <div className="space-y-3 pt-3"><div className="flex flex-wrap items-center gap-2"><select aria-label="Filter document process" className="min-h-10 rounded-lg border border-line p-2 text-sm" value={processFilter} onChange={e=>setProcessFilter(e.target.value)}><option value="">All processes</option>{['ONBOARDING_INTAKE','AGENCY','PROVIDER_AGREEMENTS','KYC','SANDBOX','OPERATIONS','OTHER'].map(p=><option key={p} value={p}>{p.replaceAll('_',' ')}</option>)}</select><Button size="sm" variant="secondary" onClick={()=>{setDocCase(caseFilter||cases.data?.[0]?.id||'');setOrganise(true);}}>Categorise files</Button></div>
+    {files.data?.filter(d=>d.processes?.some(p=>(!caseFilter||p.case_id===caseFilter)&&(!processFilter||p.process_key===processFilter))).map(d=><div key={refKey(d)} className="min-w-0 rounded-lg bg-violet-50 p-3"><p className="truncate text-sm font-semibold">{d.name}</p><p className="text-xs text-muted">v{d.version} · {d.processes?.filter(p=>(!caseFilter||p.case_id===caseFilter)&&(!processFilter||p.process_key===processFilter)).map(p=>p.partner_name+' · '+p.process_key.replaceAll('_',' ')).join(' / ')}</p></div>)}
+   </div>
+  </details>
   {history.loading&&!history.data?<Loading/>:!list.length?<p className="text-sm text-muted">No correspondence in this view.</p>:<div className="divide-y divide-line">{list.map(m=><div key={m.id} className="flex items-center gap-3 py-3">
    <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{m.subject}</p><p className="truncate text-xs text-muted">{m.partner_name} · {m.process_key.replaceAll('_',' ')} · {new Date(m.created_at).toLocaleDateString('en-ZA')} · {m.status.replaceAll('_',' ')}</p></div>
    <Button size="sm" variant="secondary" onClick={()=>m.status==='DRAFT'?resume(m):setView(m)}>{m.status==='DRAFT'?'Resume':'View'}</Button>
@@ -134,6 +142,12 @@ export function PaymentPartnerMail({lenderId,lenderName,selected=[],openSignal=0
     <div className="flex justify-end gap-2"><Button variant="secondary" disabled={send.loading} onClick={()=>setReview(null)}>Edit draft</Button><Button loading={send.loading} onClick={()=>void send.run()}>Send email</Button></div>
    </div>}
   </Modal>
+  <Modal open={organise} title="Categorise lender documents" onClose={()=>setOrganise(false)}><div className="space-y-4">
+   <Field label="Partner case"><select className="w-full rounded-xl border border-line p-3" disabled={!!caseFilter} value={docCase} onChange={e=>setDocCase(e.target.value)}><option value="">Choose partner…</option>{cases.data?.map(c=><option key={c.id} value={c.id}>{c.partner_name} · {c.reference}</option>)}</select></Field>
+   <Field label="Process"><select className="w-full rounded-xl border border-line p-3" value={docProcess} onChange={e=>setDocProcess(e.target.value)}>{['ONBOARDING_INTAKE','AGENCY','PROVIDER_AGREEMENTS','KYC','SANDBOX','OPERATIONS','OTHER'].map(p=><option key={p} value={p}>{p.replaceAll('_',' ')}</option>)}</select></Field>
+   <div className="max-h-72 space-y-3 overflow-auto">{files.data?.map(d=><label key={refKey(d)} className="flex items-start gap-3 rounded-lg bg-violet-50 p-3 text-sm"><input type="checkbox" className="mt-1 h-5 w-5 shrink-0" checked={docRefs.some(r=>refKey(r)===refKey(d))} onChange={e=>setDocRefs(e.target.checked?[...docRefs,{kind:d.kind,id:d.id}]:docRefs.filter(r=>refKey(r)!==refKey(d)))}/><span className="min-w-0 break-words">{d.name}<span className="block text-xs text-muted">v{d.version} · {d.status}</span></span></label>)}</div>
+   {categorise.error&&<Alert tone="red">{categorise.error}</Alert>}<Button disabled={!docCase||!docRefs.length} loading={categorise.loading} onClick={()=>void categorise.run()}>Save categories</Button>
+  </div></Modal>
   <Modal open={verify} title="Verify partner contact" onClose={()=>setVerify(false)}>
    <div className="space-y-4"><Field label="Name"><Input value={contactName} onChange={e=>setContactName(e.target.value)}/></Field><Field label="Email"><Input type="email" value={email} onChange={e=>setEmail(e.target.value)}/></Field>
     <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-1 h-5 w-5" checked={verified} onChange={e=>setVerified(e.target.checked)}/>I verified this address as an authorised lender or partner contact for this case.</label>

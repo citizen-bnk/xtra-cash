@@ -12,6 +12,13 @@ CREATE TABLE payment_partner_document_rules (
  PRIMARY KEY(lender_id,source_kind,document_id)
 );
 --> statement-breakpoint
+CREATE TABLE payment_partner_document_processes (
+ lender_id text NOT NULL REFERENCES lender_orgs(id), case_id text NOT NULL REFERENCES lender_provider_cases(id),
+ source_kind text NOT NULL, document_id text NOT NULL, process_key text NOT NULL,
+ assigned_by text NOT NULL REFERENCES users(id), assigned_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(lender_id,case_id,source_kind,document_id,process_key)
+);
+--> statement-breakpoint
 CREATE TABLE payment_partner_threads (
  id text PRIMARY KEY, lender_id text NOT NULL REFERENCES lender_orgs(id),
  case_id text NOT NULL REFERENCES lender_provider_cases(id), created_at timestamptz NOT NULL DEFAULT now()

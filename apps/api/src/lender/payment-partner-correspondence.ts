@@ -20,7 +20,8 @@ export const refSchema=z.object({kind:z.enum(['ACCREDITATION','AGREEMENT','LEGAL
 type Ref=z.infer<typeof refSchema>;
 type FileRecord=Ref & {name:string;version:string;type:string;key?:string;status:string;restricted?:string};
 type Envelope={from:string;to:string;cc:string[];subject:string;body:string;replyMessageId:string|null;references:string|null;files:{kind:string;id:string;name:string;version:string;sha256:string;size:number;mime:string}[]};
-export const draftSchema=z.object({process:z.enum(['ONBOARDING_INTAKE','AGENCY','PROVIDER_AGREEMENTS','KYC','SANDBOX','OPERATIONS','OTHER']).default('OTHER'),caseId:z.string().uuid(),purpose:z.string().trim().min(1).max(500),
+export const processSchema=z.enum(['ONBOARDING_INTAKE','AGENCY','PROVIDER_AGREEMENTS','KYC','SANDBOX','OPERATIONS','OTHER']);
+export const draftSchema=z.object({process:processSchema.default('OTHER'),caseId:z.string().uuid(),purpose:z.string().trim().min(1).max(500),
   contactId:z.string().uuid(),ccIds:z.array(z.string().uuid()).max(10).default([]),refs:z.array(refSchema).max(12).default([]),
   subject:z.string().trim().min(1).max(200).regex(/^[^\r\n\0]+$/),
   body:z.string().trim().min(1).max(12000),replyToId:z.string().uuid().optional(),revision:z.number().int().positive().optional()}).strict();
@@ -58,13 +59,20 @@ export async function attachmentMime(bytes:Buffer):Promise<string>{
 }
 @Injectable()
 export class PartnerMailTransport {
+ private nextRequestAt=0;
  private async request(path:string,init:RequestInit={},receiving=false):Promise<any>{
   const token=receiving?process.env.PARTNER_RESEND_RECEIVING_KEY:init.method==='POST'?process.env.PARTNER_RESEND_API_KEY:(process.env.PARTNER_RESEND_READ_KEY||process.env.PARTNER_RESEND_RECEIVING_KEY||process.env.PARTNER_RESEND_API_KEY);
   if(!token)throw new ServiceUnavailableException('Partner mail is not configured.');
-  const r=await fetch('https://api.resend.com/'+path,{...init,redirect:'error',signal:AbortSignal.timeout(15000),
-   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...init.headers}});
-  if(!r.ok)throw new ServiceUnavailableException('Mail service unavailable. Check the message status before retrying.');
-  return r.json();
+  for(let attempt=0;attempt<3;attempt++){
+   const start=Math.max(Date.now(),this.nextRequestAt);this.nextRequestAt=start+600;
+   if(start>Date.now())await new Promise(r=>setTimeout(r,start-Date.now()));
+   const r=await fetch('https://api.resend.com/'+path,{...init,redirect:'error',signal:AbortSignal.timeout(15000),
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...init.headers}});
+   if(r.status===429&&attempt<2){await r.arrayBuffer();await new Promise(r=>setTimeout(r,1500));continue;}
+   if(!r.ok)throw new ServiceUnavailableException('Mail service unavailable. Check the message status before retrying.');
+   return r.json();
+  }
+  throw new ServiceUnavailableException('Mail service is busy. Refresh correspondence shortly.');
  }
  async send(id:string,e:Envelope,files:{filename:string;content:string;content_type:string}[]){
   return this.request('emails',{method:'POST',headers:{'Idempotency-Key':'payment-partner/'+id},body:JSON.stringify({
@@ -126,12 +134,26 @@ export class PaymentPartnerCorrespondence {
       CASE WHEN c.superseded_at IS NOT NULL THEN 'SUPERSEDED' WHEN (SELECT count(*) FROM lender_agency_signatures s WHERE s.contract_id=c.id)=2 THEN 'EXECUTED' ELSE 'PARTIALLY_SIGNED' END
       FROM lender_agency_contracts c WHERE c.lender_id=$1`,[lenderId]);
   const rules=await this.pool.query('SELECT source_kind,document_id,reason FROM payment_partner_document_rules WHERE lender_id=$1 AND secure_upload_only',[lenderId]);
+  const links=(await this.pool.query(`SELECT d.source_kind,d.document_id,d.case_id,d.process_key,p.display_name AS partner_name
+   FROM payment_partner_document_processes d JOIN lender_provider_cases c ON c.id=d.case_id
+   JOIN service_providers p ON p.id=c.provider_id WHERE d.lender_id=$1`,[lenderId])).rows;
   return rows.map(r=>{
    const rule=rules.rows.find(x=>x.source_kind===r.kind&&x.document_id===r.id);
    const record={...r,restricted:rule?.reason};
    const restricted=documentRestriction(record);
-   return {...record,restricted,...(!internal?{key:undefined}:{})};
+   return {...record,restricted,processes:links.filter(x=>x.source_kind===r.kind&&x.document_id===r.id),...(!internal?{key:undefined}:{})};
   });
+ }
+ async assignDocuments(a:AuthUser,lenderId:string,input:{caseId:string;process:z.infer<typeof processSchema>;refs:Ref[]}){
+  await this.context(a,lenderId,input.caseId);
+  const docs=await this.catalog(a,lenderId);
+  if(input.refs.some(r=>!docs.some(d=>key(d)===key(r))))throw new NotFoundException('Choose documents belonging to this lender.');
+  await this.pool.query(`INSERT INTO payment_partner_document_processes(lender_id,case_id,source_kind,document_id,process_key,assigned_by)
+   SELECT $1,$2,r.kind,r.id,$3,$4 FROM jsonb_to_recordset($5::jsonb) AS r(kind text,id text)
+   ON CONFLICT(lender_id,case_id,source_kind,document_id,process_key) DO UPDATE SET assigned_by=excluded.assigned_by,assigned_at=now()`,
+   [lenderId,input.caseId,input.process,a.id,JSON.stringify(input.refs)]);
+  await this.audit.log(a,'payment_partner.documents_categorised','lender_provider_case',input.caseId,{lenderId,process:input.process,refs:input.refs});
+  return {ok:true};
  }
  async restrict(a:AuthUser,lenderId:string,input:Ref & {reason:string}){
   office(a);
@@ -287,15 +309,16 @@ export class PaymentPartnerCorrespondence {
   return {status:next};
  }
  async deliveryEvent(input:unknown){
-  const p=z.object({type:z.string(),created_at:z.string().optional(),data:z.object({email_id:z.string().uuid()})}).safeParse(input);
+  const p=z.object({type:z.string(),created_at:z.string().optional(),data:z.object({email_id:z.string().uuid(),message_id:z.string().optional()})}).safeParse(input);
   if(!p.success)return;
-  const states:Record<string,string>={'email.delivered':'DELIVERED','email.bounced':'BOUNCED','email.complained':'COMPLAINED','email.failed':'FAILED'};
+  const states:Record<string,string>={'email.sent':'ACCEPTED','email.delivered':'DELIVERED','email.bounced':'BOUNCED','email.complained':'COMPLAINED','email.failed':'FAILED'};
   const next=states[p.data.type];if(!next)return;
   const at=p.data.created_at?new Date(p.data.created_at):new Date();
   if(!Number.isFinite(at.getTime()))return;
-  const updated=await this.pool.query(`UPDATE payment_partner_messages SET status=$1,provider_event_at=$2,updated_at=now()
+  const updated=await this.pool.query(`UPDATE payment_partner_messages SET status=$1,provider_event_at=$2,internet_message_id=COALESCE($4,internet_message_id),updated_at=now()
    WHERE provider_email_id=$3 AND (provider_event_at IS NULL OR provider_event_at<$2)
-   AND NOT(status IN ('BOUNCED','COMPLAINED') AND $1='DELIVERED') RETURNING id`,[next,at,p.data.data.email_id]);
+   AND NOT(status IN ('BOUNCED','COMPLAINED') AND $1 IN ('DELIVERED','ACCEPTED'))
+   AND NOT(status='DELIVERED' AND $1='ACCEPTED') RETURNING id`,[next,at,p.data.data.email_id,messageIdentifier(p.data.data.message_id)]);
   for(const row of updated.rows)await this.audit.log(null,'payment_partner.delivery_event','payment_partner_message',row.id,{status:next,providerEmailId:p.data.data.email_id});
  }
  async process(){
@@ -368,6 +391,10 @@ export class PaymentPartnerCorrespondenceController {
  @Post('documents/restrict')
  restrict(@CurrentUser() a:AuthUser,@Param('lenderId') l:string,@Body() b:unknown){
   return this.service.restrict(a,l,parse(refSchema.extend({reason:z.string().trim().min(3).max(300)}),b));
+ }
+ @Post('documents/categorise')
+ categorise(@CurrentUser() a:AuthUser,@Param('lenderId') l:string,@Body() b:unknown){
+  return this.service.assignDocuments(a,l,parse(z.object({caseId:z.string().uuid(),process:processSchema,refs:z.array(refSchema).min(1).max(100)}).strict(),b));
  }
  @Post('drafts') create(@CurrentUser() a:AuthUser,@Param('lenderId') l:string,@Body() b:unknown){return this.service.save(a,l,parse(draftSchema,b));}
  @Put('drafts/:id') save(@CurrentUser() a:AuthUser,@Param('lenderId') l:string,@Param('id') id:string,@Body() b:unknown){return this.service.save(a,l,parse(draftSchema,b),id);}
