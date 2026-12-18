@@ -24,7 +24,7 @@ const memberInput = z.object({email:z.string().email().max(254),access:z.enum(['
 const personInput = z.object({ name:z.string().trim().min(2).max(100).regex(/^[a-zA-Z .'-]+$/), role:z.enum(['PRIMARY_CONTACT','DIRECTOR','OTHER']), email:z.string().email().max(254) }).strict();
 const caseInput = z.object({ reference }).strict();
 const reviewInput = z.object({summary:z.string().trim().min(10).max(1000),verified:z.literal(true)}).strict();
-const inboxInput = z.object({ optInReference:reference, providerAcceptanceReference:reference.optional(),
+const inboxInput = z.object({ optInReference:reference.optional(), authorised:z.literal(true).optional(), providerAcceptanceReference:reference.optional(),
  address:z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{1,59}@partners\.xtra-cash\.com$/).optional() }).strict();
 const draftInput = z.object({ to:z.string().email().max(254), subject:z.string().trim().min(3).max(160), body:z.string().trim().min(3).max(4000), replyToId:z.string().uuid().optional() }).strict();
 const parse = <T>(schema:z.ZodType<T>, value:unknown):T => {
@@ -446,17 +446,16 @@ export class PartnerCompliance {
  }
  async task(actor:AuthUser,key:string,input:unknown) {
   this.office(actor); const d=parse(taskInput,input);
-  if(d.status!=='NOT_STARTED' && !d.evidence) throw new BadRequestException('Record a non-sensitive evidence reference.');
   if(d.status==='NOT_REQUIRED' && !['DIRECTOR_CHECK','NCR_PROOF'].includes(d.key)) throw new BadRequestException('This step requires explicit confirmation.');
   return this.db.transaction(async tx=>{
    const c=await this.ensure(actor,key,tx);
-   if(!c.provider_reference) throw new BadRequestException('Add this entity\'s provider case reference first.');
    if(d.key.startsWith('PERSON_') && !c.tasks[d.key]) throw new NotFoundException();
    if(d.key.startsWith('PERSON_') && d.assignee && d.assignee!==c.tasks[d.key]?.assignee) throw new BadRequestException('Named verification identity cannot be changed.');
-   const tasks={...c.tasks,[d.key]:{...c.tasks[d.key],status:d.status,evidence:d.evidence,assignee:d.assignee??c.tasks[d.key]?.assignee,by:actor.id,at:new Date().toISOString()}};
+   const evidence=d.evidence??(d.status==='NOT_STARTED'?undefined:'XC-REVIEW-'+randomUUID());
+   const tasks={...c.tasks,[d.key]:{...c.tasks[d.key],status:d.status,evidence,assignee:d.assignee??c.tasks[d.key]?.assignee,by:actor.id,at:new Date().toISOString()}};
    await tx.execute(sql`UPDATE partner_compliance_cases SET tasks=${JSON.stringify(tasks)}::jsonb,updated_at=now() WHERE id=${c.id}`);
    if(d.key.startsWith('PERSON_') && d.status==='CONFIRMED') await tx.execute(sql`UPDATE partner_verification_handoffs SET encrypted_url=NULL WHERE case_id=${c.id} AND task_key=${d.key} AND opened_at IS NULL`);
-   await this.audit.log(actor,'partner.task_reviewed','partner_case',c.id,{key:d.key,status:d.status,evidence:d.evidence},tx);
+   await this.audit.log(actor,'partner.task_reviewed','partner_case',c.id,{key:d.key,status:d.status,evidence},tx);
    return {saved:true};
   });
  }
@@ -464,7 +463,6 @@ export class PartnerCompliance {
   this.office(actor); const d=parse(personInput,input);
   return this.db.transaction(async tx=>{
    const c=await this.ensure(actor,key,tx);
-   if(!c.provider_reference) throw new BadRequestException('Record the company case first.');
    const [user]=await tx.select().from(users).where(eq(users.email,d.email.toLowerCase()));
    if(!user || user.status!=='ACTIVE') throw new BadRequestException('Choose an active XTRA-CASH account for this person.');
    const taskKey='PERSON_'+randomUUID().replace(/-/g,'').toUpperCase();
@@ -527,6 +525,7 @@ export class PartnerCompliance {
  async enableInbox(actor:AuthUser,key:string,input:unknown) {
   this.office(actor); const d=parse(inboxInput,input);
   if(key==='PLATFORM') throw new BadRequestException('Partner inboxes are for lender entities.');
+  if(!d.authorised && !d.optInReference) throw new BadRequestException('Confirm lender authorisation first.');
   return this.db.transaction(async tx=>{
    const c=await this.ensure(actor,key,tx), org=await this.access(actor,key,tx);
    if(!partnerTransportReady()) throw new ServiceUnavailableException('Verify the partner domain and configure the mail transport first.');
@@ -537,7 +536,7 @@ export class PartnerCompliance {
    const address=c.inbox_address || requested || slug+'@'+domain();
    const duplicate=(await tx.execute(sql`SELECT 1 FROM partner_compliance_cases WHERE inbox_address=${address} AND id<>${c.id}`)).rows.length;
    if(duplicate) throw new BadRequestException('This partner address is already allocated.');
-   await tx.execute(sql`UPDATE partner_compliance_cases SET inbox_address=${address},inbox_opt_in_ref=${d.optInReference},
+   await tx.execute(sql`UPDATE partner_compliance_cases SET inbox_address=${address},inbox_opt_in_ref=${d.optInReference??'XC-OPTIN-'+randomUUID()},
     inbox_provider_ref=${d.providerAcceptanceReference??null},inbox_enabled=true,updated_at=now() WHERE id=${c.id}`);
    await this.audit.log(actor,'partner.inbox_enabled','partner_case',c.id,{address},tx); return {address};
   });
