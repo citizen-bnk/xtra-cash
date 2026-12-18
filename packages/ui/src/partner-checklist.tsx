@@ -6,7 +6,7 @@ import { useAction, useApi, useAuth, useToast } from './api';
 
 type Task = {status:string;evidence?:string;assignee?:string};
 type Message = {id:string;direction:string;sender:string|null;recipient:string|null;subject:string;body:string;status:string;created_at:string};
-type View = {entity:string;key:string;case:{provider_reference:string|null;tasks:Record<string,Task>;inbox_address:string|null;inbox_enabled:boolean;office_copy_email?:string|null}|null;
+type View = {entity:string;key:string;case:{id?:string;provider_reference:string|null;tasks:Record<string,Task>;inbox_address:string|null;inbox_enabled:boolean;office_copy_email?:string|null}|null;
  inboxOnly:boolean;canManageMembers:boolean;canDraft:boolean;members:{email:string;access:string}[];agencySigned:boolean;keys:string[];states:string[];messages:Message[];portals:{veriflow:string|null;click2pay:string|null};transportReady:boolean;reviewReady:boolean;livePayments:boolean};
 const title=(s:string)=>s.toLowerCase().replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 
@@ -48,7 +48,8 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
   const result=await client.request<{held:boolean;preview:string}>('GET',path+'/messages/'+id+'/preview');
   setReviewId(id);setPreview(result.preview);setSummary('');setVerified(false);
  });
- const [opt,setOpt]=useState(''),[accept,setAccept]=useState('');
+ const [optIn,setOptIn]=useState(false);
+ const [providerRef,setProviderRef]=useState(v.case?.provider_reference??'');
  const [officeCopy,setOfficeCopy]=useState(v.case?.office_copy_email??'');
  const [to,setTo]=useState(''),[subject,setSubject]=useState(''),[body,setBody]=useState(''),[reply,setReply]=useState<string|undefined>();
  const action=useAction(async(method:'POST'|'PUT',suffix:string,payload:unknown)=>{
@@ -75,6 +76,11 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
    {!v.inboxOnly&&<span className="rounded-full bg-amber-100 px-3 py-1 text-xs text-amber-950">{v.reviewReady?'Ready for live review':'In progress'} · Live payments off</span>}</div>
   {!v.inboxOnly&&<>
    <ComplianceOverview view={v} office={office} onEdit={key=>setEditor({key})}/>
+   {office&&<details className="rounded-xl border border-line p-3">
+    <summary className="cursor-pointer text-sm font-semibold">Provider case ID, if issued</summary>
+    <div className="mt-3 space-y-2"><Field label="External provider case ID" hint="Only enter an ID supplied by the provider. XTRA-CASH review references are automatic."><Input value={providerRef} maxLength={150} onChange={e=>setProviderRef(e.target.value)}/></Field>
+     <Button size="sm" variant="secondary" disabled={!/^[a-zA-Z0-9 ._:/-]{3,150}$/.test(providerRef.trim())} onClick={()=>run('PUT','/reference',{reference:providerRef.trim()})}>Save provider ID</Button></div>
+   </details>}
    <Modal open={!!editor} title="Update compliance" onClose={()=>setEditor(null)}>
     {editor&&<ComplianceEditor key={editor.key??'choose'} view={v} initialKey={editor.key}
       onSave={async(method,suffix,payload)=>{const result=await run(method,suffix,payload);if(result&&suffix==='/task'){toast('Check updated.');setEditor(null);}return !!result;}}
@@ -99,7 +105,7 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
       <Field label="Registered account email"><Input type="email" value={personEmail} onChange={e=>setPersonEmail(e.target.value)}/></Field>
       <Field label="Role"><select className="w-full rounded-lg border p-2" value={personRole} onChange={e=>setPersonRole(e.target.value)}>
        {['PRIMARY_CONTACT','DIRECTOR','OTHER'].map(r=><option key={r} value={r}>{title(r)}</option>)}</select></Field>
-      <Button size="sm" disabled={!v.case?.provider_reference||!personName||!personEmail} onClick={()=>run('POST','/people',{name:personName,email:personEmail,role:personRole})}>Assign and notify</Button>
+      <Button size="sm" disabled={!personName||!personEmail} onClick={()=>run('POST','/people',{name:personName,email:personEmail,role:personRole})}>Assign and notify</Button>
      </div></details>
     <details className="rounded-lg border p-2"><summary className="cursor-pointer font-semibold">Send private verification link</summary>
      <div className="mt-2 space-y-2">
@@ -115,10 +121,9 @@ function Checklist({view:v,path,office,reload}:{view:View;path:string;office:boo
     <p className="text-sm">{v.case?.inbox_address || 'Address assigned when enabled'} · {v.case?.inbox_enabled?'Active':'Not enabled'}</p>
     {office&&v.key!=='PLATFORM'&&<><Field label="XTRA-CASH copy email"><Input type="email" value={officeCopy} onChange={e=>setOfficeCopy(e.target.value)}/></Field><Button size="sm" variant="secondary" disabled={!officeCopy} onClick={()=>run('POST','/office-copy',{email:officeCopy})}>Save copy address</Button><p className="text-xs text-muted">Copies contain approved outgoing messages and reviewed summaries.</p></>}
     <p className="text-xs text-muted">XTRA-CASH can review correspondence in the back office. Private verification codes and personal documents stay in the provider’s secure process.</p>
-    {office&&v.key!=='PLATFORM'&&(!v.case?.inbox_enabled?<><p className="text-xs text-muted">{v.transportReady?'Record lender opt-in. Provider acceptance can be recorded when confirmed.':'Mail transport and domain verification are required.'}</p>
-     <Field label="Lender opt-in reference"><Input value={opt} onChange={e=>setOpt(e.target.value)}/></Field>
-     <Field label="Provider acceptance reference (optional)"><Input value={accept} onChange={e=>setAccept(e.target.value)}/></Field>
-     <Button size="sm" disabled={!v.transportReady||opt.length<3} onClick={()=>run('POST','/inbox/enable',{optInReference:opt,...(accept?{providerAcceptanceReference:accept}:{})})}>Enable inbox</Button></>:
+    {office&&v.key!=='PLATFORM'&&(!v.case?.inbox_enabled?<><p className="text-xs text-muted">{v.transportReady?'Confirm lender authorisation to enable the inbox.':'Mail transport and domain verification are required.'}</p>
+     <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={optIn} onChange={e=>setOptIn(e.target.checked)}/>The lender has authorised this inbox.</label>
+     <Button size="sm" disabled={!v.transportReady||!optIn} onClick={()=>run('POST','/inbox/enable',{authorised:true})}>Enable inbox</Button></>:
      <Button size="sm" variant="secondary" onClick={()=>run('POST','/inbox/disable',{})}>Disable inbox</Button>)}
     {v.messages.map(m=><div key={m.id} className="rounded-lg bg-surface p-2 text-sm"><b>{m.subject}</b><p>{title(m.status)} · {m.sender??m.recipient}</p>
      {m.body&&<p className="whitespace-pre-wrap">{m.body}</p>}
@@ -207,7 +212,7 @@ function ComplianceOverview({view:v,office,onEdit}:{view:View;office:boolean;onE
  return <div className="space-y-3">
   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface p-3">
    <div><p className="text-xs text-muted">Checks completed</p><p className="text-lg font-bold">{done} / {v.keys.length}</p></div>
-   <div className="text-right"><p className="text-xs text-muted">Company case</p><p className="text-sm font-semibold">{v.case?.provider_reference??'Not assigned'}</p></div>
+   <div className="text-right"><p className="text-xs text-muted">Company case</p><p className="text-sm font-semibold">{v.case?.provider_reference??(v.case?.id?'XC-'+v.case.id.slice(0,8).toUpperCase():'Assigned on first update')}</p></div>
    <div className="h-1.5 w-full overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-brand-purple" style={{width:(v.keys.length?done/v.keys.length*100:0)+'%'}}/></div>
   </div>
   {v.key!=='PLATFORM'&&<p className="text-xs text-muted">Agency agreement · {v.agencySigned?'Signed by both parties':'Awaiting signatures'}</p>}
@@ -215,7 +220,7 @@ function ComplianceOverview({view:v,office,onEdit}:{view:View;office:boolean;onE
    <div><p className="text-xs text-muted">Next outstanding check</p><p className="font-semibold">{checkName(next,v)}</p></div>
    {office&&<Button size="sm" onClick={()=>onEdit(next)}>Update</Button>}
   </div>}
-  {office&&<Button variant="secondary" size="sm" onClick={()=>onEdit()}><ClipboardList size={16}/> {v.case?.provider_reference?'Update a check':'Set up company case'}</Button>}
+  {office&&<Button variant="secondary" size="sm" onClick={()=>onEdit()}><ClipboardList size={16}/> Update a check</Button>}
   <details className="rounded-xl border border-line p-3">
    <summary className="cursor-pointer text-sm font-semibold">View all checks</summary>
    <div className="mt-2 divide-y divide-line">{v.keys.map(k=>{
@@ -233,31 +238,20 @@ function ComplianceEditor({view:v,initialKey,onSave,onCancel,error,loading}:{
  view:View;initialKey?:string;onSave:(method:'POST'|'PUT',suffix:string,payload:unknown)=>Promise<boolean>;
  onCancel:()=>void;error:string|null;loading:boolean;
 }) {
- const [caseRef,setCaseRef]=useState(v.case?.provider_reference??'');
- const [step,setStep]=useState<'case'|'check'|'status'|'evidence'|'review'>(!v.case?.provider_reference?'case':initialKey?'status':'check');
+ const [step,setStep]=useState<'check'|'status'|'review'>(initialKey?'status':'check');
  const [key,setKey]=useState(initialKey??'');
  const [status,setStatus]=useState(initialKey?v.case?.tasks[initialKey]?.status??'REQUESTED':'REQUESTED');
- const [evidence,setEvidence]=useState(initialKey?v.case?.tasks[initialKey]?.evidence??'':'');
- const needsEvidence=status!=='NOT_STARTED';
- function choose(k:string){setKey(k);setStatus(v.case?.tasks[k]?.status??'REQUESTED');setEvidence(v.case?.tasks[k]?.evidence??'');}
+ function choose(k:string){setKey(k);setStatus(v.case?.tasks[k]?.status??'REQUESTED');}
  const available=v.states.filter(s=>s!=='NOT_REQUIRED'||['DIRECTOR_CHECK','NCR_PROOF'].includes(key));
- const steps=['case','check','status','evidence','review'];
- const back=()=>{if(step==='review')setStep(needsEvidence?'evidence':'status');
-  else if(step==='evidence')setStep('status');else if(step==='status')setStep('check');
-  else if(step==='check'&&!v.case?.provider_reference)setStep('case');else onCancel();};
+ const back=()=>{if(step==='review')setStep('status');else if(step==='status'&&!initialKey)setStep('check');else onCancel();};
  async function next(){
-  if(step==='case'){
-   if(await onSave('PUT','/reference',{reference:caseRef.trim()}))setStep('check');
-  } else if(step==='check')setStep('status');
-  else if(step==='status')setStep(needsEvidence?'evidence':'review');
-  else if(step==='evidence')setStep('review');
-  else if(step==='review')await onSave('PUT','/task',{key,status,...(needsEvidence?{evidence:evidence.trim()}:{})});
+  if(step==='check')setStep('status');
+  else if(step==='status')setStep('review');
+  else await onSave('PUT','/task',{key,status});
  }
- const validRef=(value:string)=>/^[a-zA-Z0-9 ._:/-]{3,150}$/.test(value.trim());
- const valid=step==='case'?validRef(caseRef):step==='check'?!!key:step==='evidence'?validRef(evidence):true;
+ const valid=step==='check'?!!key:true;
  return <div className="space-y-4">
-  <p className="text-xs text-muted">{v.entity} · {step==='case'?'Company case':step==='review'?'Review': 'Step '+(steps.indexOf(step)+(v.case?.provider_reference?0:1))}</p>
-  {step==='case'&&<Field label="What is the provider case reference?" hint="Use the non-sensitive reference for this company."><Input value={caseRef} onChange={e=>setCaseRef(e.target.value)} placeholder="Case reference"/></Field>}
+  <p className="text-xs text-muted">{v.entity} · {step==='review'?'Review':step==='check'?'Choose check':'Update status'}</p>
   {step==='check'&&<Field label="Which check would you like to update?">
    <select className="w-full rounded-xl border border-line bg-white p-3" value={key} onChange={e=>choose(e.target.value)}>
     <option value="">Select a check</option>{v.keys.map(k=><option key={k} value={k}>{checkName(k,v)}</option>)}
@@ -265,12 +259,11 @@ function ComplianceEditor({view:v,initialKey,onSave,onCancel,error,loading}:{
   {step==='status'&&<><p className="text-sm text-muted">{checkName(key,v)}</p><p className="font-semibold">What is its status?</p>
    <div className="space-y-2">{available.map(s=><label key={s} className="flex cursor-pointer items-center gap-3 rounded-xl border border-line p-3 text-sm">
     <input type="radio" name="check-status" checked={status===s} onChange={()=>setStatus(s)}/>{statusNames[s]??title(s)}</label>)}</div></>}
-  {step==='evidence'&&<Field label="What is the evidence reference?" hint="Use a non-sensitive confirmation reference."><Input value={evidence} onChange={e=>setEvidence(e.target.value)} placeholder="Evidence reference"/></Field>}
   {step==='review'&&<div className="rounded-xl bg-surface p-3"><p className="mb-2 font-semibold">Review update</p>
    <p className="text-sm">{checkName(key,v)} · {statusNames[status]??title(status)}</p>
-   {needsEvidence&&<p className="mt-1 break-words text-sm text-muted">Reference · {evidence}</p>}</div>}
+   <p className="mt-1 text-xs text-muted">A review reference is recorded automatically.</p></div>}
   {error&&<Alert tone="red">{error}</Alert>}
-  <div className="flex justify-between gap-2"><Button variant="secondary" onClick={back}>{step==='case'?'Cancel':'Back'}</Button>
+  <div className="flex justify-between gap-2"><Button variant="secondary" onClick={back}>{step==='check'||(step==='status'&&initialKey)?'Cancel':'Back'}</Button>
    <Button disabled={!valid} loading={loading} onClick={()=>void next()}>{step==='review'?'Save update':'Next'}</Button></div>
  </div>;
 }
