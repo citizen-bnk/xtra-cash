@@ -3,15 +3,16 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Field, Input, Modal, PageHeader } from './components';
 import { useAction, useApi, useAuth } from './api';
 
+type Draft={mode:'compose'|'reply'|'forward';sender:string;to:string;subject:string;body:string;uid?:string};
 type Message={uid:string;from:string;subject:string;date:string};
 export function MailboxPage() {
  const {client,me,loading}=useAuth();
- const status=useApi(c=>c.request<{connected:boolean;address:string|null;oauthReady:boolean}>('GET','/mailbox'));
+ const status=useApi(c=>c.request<{canSend:boolean;connected:boolean;address:string|null;oauthReady:boolean}>('GET','/mailbox'));
  const [address,setAddress]=useState(''),[password,setPassword]=useState('');
  const [oauthNotice,setOauthNotice]=useState('');
  const callbackHandled=useRef(false);
- const startOAuth=useAction(async()=>{
-   const result=await client.request<{url:string;state:string}>('POST','/mailbox/oauth/start',{address});
+ const startOAuth=useAction(async(send=false)=>{
+   const result=await client.request<{url:string;state:string}>('POST','/mailbox/oauth/start',{address:send?status.data?.address:address,send});
    sessionStorage.setItem('xtra-zoho-oauth-state',result.state);
    window.location.assign(result.url);
  });
@@ -47,6 +48,31 @@ export function MailboxPage() {
    const content=await client.request<Message & {body:string;possiblyTruncated:boolean}>('GET','/mailbox/messages/'+m.uid);
    setSelected(content);
  });
+ const [draft,setDraft]=useState<Draft|null>(null);
+ const sending=useRef(false);
+ const send=useAction(async(message:Draft)=>{
+   if(sending.current)return;
+   sending.current=true;
+   try {
+     await client.request('POST','/mailbox/send',message);
+     setDraft(null);setOauthNotice('Message sent.');
+   } finally {sending.current=false;}
+ });
+ function compose(mode:Draft['mode']){
+   const source=mode==='compose'?null:selected;
+   const reply=mode==='reply';
+   const prefix=reply?'Re: ':'Fwd: ';
+   const subject=source?prefix+source.subject.replace(reply?/^re:\s*/i:/^fwd?:\s*/i,''):'';
+   setDraft({mode,sender:status.data!.address!,uid:source?.uid,
+     to:reply&&source?source.from.match(/<([^<>]+)>/)?.[1]??source.from:'',
+     subject:subject.replace(/[\r\n]/g,' ').slice(0,300),
+     body:source&&!reply?['','','---------- Forwarded message ----------','From: '+source.from,
+       'Date: '+source.date,'Subject: '+source.subject,'',source.body].join('\n'):''});
+   setSelected(null);send.setError(null);setOauthNotice('');
+ }
+ function closeDraft(){
+   if(!sending.current&&(!draft?.body.trim()||window.confirm('Discard this message?')))setDraft(null);
+ }
  return <div className="mx-auto max-w-3xl space-y-4 p-4">
   <PageHeader title="Email inbox"/>
   {oauthNotice&&<Alert tone="blue">{oauthNotice}</Alert>}
@@ -79,8 +105,12 @@ export function MailboxPage() {
   </Card></div></details>}
   {status.data?.connected&&<Card className="space-y-3">
    <div className="flex flex-wrap items-center justify-between gap-2"><strong>{status.data.address}</strong>
-    <div className="flex gap-2"><Button size="sm" variant="secondary" onClick={()=>void list.reload()}>Refresh</Button>
+    <div className="flex flex-wrap gap-2">
+    {status.data.canSend?<Button size="sm" onClick={()=>compose('compose')}>Compose</Button>
+     :status.data.oauthReady&&<Button size="sm" loading={startOAuth.loading} onClick={()=>void startOAuth.run(true)}>Enable sending</Button>}
+    <Button size="sm" variant="secondary" onClick={()=>void list.reload()}>Refresh</Button>
     <Button size="sm" variant="secondary" loading={disconnect.loading} onClick={()=>{if(window.confirm('Disconnect this mailbox?'))void disconnect.run();}}>Disconnect</Button></div></div>
+   {startOAuth.error&&<Alert tone="red">{startOAuth.error}</Alert>}
    {(list.error||read.error||disconnect.error)&&<Alert tone="red">{list.error||read.error||disconnect.error}</Alert>}
    {!list.loading&&!list.data?.messages.length&&<p className="text-sm text-muted">No messages in your inbox.</p>}
    {list.data?.messages.map(m=><button key={m.uid} className="flex w-full items-center gap-3 border-b border-line py-3 text-left" onClick={()=>void read.run(m)}>
@@ -89,8 +119,26 @@ export function MailboxPage() {
   </Card>}
   <Modal open={!!selected} title={selected?.subject??'Email'} onClose={()=>setSelected(null)}>
    {selected&&<div className="space-y-3"><p className="text-xs text-muted">{selected.from} · {selected.date}</p>
+    {status.data?.canSend&&<div className="flex gap-2">
+     <Button size="sm" onClick={()=>compose('reply')}>Reply</Button>
+     <Button size="sm" variant="secondary" onClick={()=>compose('forward')}>Forward</Button>
+    </div>}
     <p className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-sm">{selected.body}</p>
     {selected.possiblyTruncated&&<p className="text-xs text-muted">Open the original in Zoho for the complete message and attachments.</p>}</div>}
+  </Modal>
+  <Modal open={!!draft} title={draft?.mode==='reply'?'Reply':draft?.mode==='forward'?'Forward':'New message'} onClose={closeDraft}>
+   {draft&&<form className="space-y-3" onSubmit={e=>{e.preventDefault();void send.run(draft);}}>
+    <p className="text-sm text-muted">From {draft.sender}</p>
+    <Field label="To"><Input type="email" required maxLength={254} value={draft.to} onChange={e=>setDraft({...draft,to:e.target.value})}/></Field>
+    <Field label="Subject"><Input required maxLength={300} value={draft.subject} onChange={e=>setDraft({...draft,subject:e.target.value})}/></Field>
+    {draft.mode==='forward'&&<p className="text-xs text-muted">Only the text shown below will be forwarded. Attachments are excluded.</p>}
+    <Field label="Message"><textarea className="w-full rounded-xl border border-line p-3 text-base" required rows={8} maxLength={50000} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/></Field>
+    {send.error&&<Alert tone="red">{send.error}</Alert>}
+    <div className="flex justify-end gap-2">
+     <Button type="button" variant="secondary" disabled={send.loading} onClick={closeDraft}>Cancel</Button>
+     <Button type="submit" loading={send.loading} disabled={!draft.body.trim()||!draft.subject.trim()||!draft.to.trim()}>Send</Button>
+    </div>
+   </form>}
   </Modal>
  </div>;
 }

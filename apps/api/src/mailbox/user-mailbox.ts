@@ -9,9 +9,9 @@ import { AuditService } from '../common/audit.service';
 import { encryptIdentity, decryptIdentity } from '../auth/identity-crypto';
 import { ZohoInbox, headers, plainBody } from './zoho-inbox';
 import { convert } from 'html-to-text';
-import { exchangeZohoCode, refreshZohoToken, verifyZohoState, zohoAuthorize, zohoGet, zohoOAuthReady } from './zoho-oauth';
+import { exchangeZohoCode, refreshZohoToken, readZohoState, zohoSend, zohoAuthorize, zohoGet, zohoOAuthReady } from './zoho-oauth';
 
-type OAuthConnection = { type: 'zoho_oauth'; refreshToken: string; accountId: string };
+type OAuthConnection = { type: 'zoho_oauth'; refreshToken: string; accountId: string; send?: boolean };
 type ZohoAccount = { accountId: string; type?: string; primaryEmailAddress?: string; mailboxAddress?: string;
   incomingUserName?: string; emailAddress?: { mailId?: string; isConfirmed?: boolean }[] };
 const isOAuth = (value: string): OAuthConnection | null => {
@@ -35,20 +35,20 @@ export class UserMailbox {
   }
   async status(a:AuthUser) {
     this.check(a);
-    const row=(await this.db.execute<{address:string;updated_at:Date}>(sql`SELECT address,updated_at FROM user_mail_connections WHERE user_id=${a.id}`)).rows[0];
-    return {connected:!!row,address:row?.address??null,updatedAt:row?.updated_at??null,oauthReady:zohoOAuthReady()};
+    const row=(await this.db.execute<{address:string;updated_at:Date;password_encrypted:string}>(sql`SELECT address,updated_at,password_encrypted FROM user_mail_connections WHERE user_id=${a.id}`)).rows[0];
+    return {canSend:!!row && isOAuth(decryptIdentity(row.password_encrypted))?.send===true,connected:!!row,address:row?.address??null,updatedAt:row?.updated_at??null,oauthReady:zohoOAuthReady()};
   }
   async authorize(a:AuthUser,input:unknown) {
     this.check(a);
-    const p=z.object({address:z.string().trim().email().max(254)}).strict().safeParse(input);
+    const p=z.object({address:z.string().trim().email().max(254),send:z.boolean().optional()}).strict().safeParse(input);
     if(!p.success)throw new BadRequestException('Enter your Zoho mailbox address.');
-    return zohoAuthorize(a.id,p.data.address.toLowerCase());
+    return zohoAuthorize(a.id,p.data.address.toLowerCase(),p.data.send);
   }
   async complete(a:AuthUser,input:unknown) {
     this.check(a);
     const p=z.object({code:z.string().min(8).max(2048),state:z.string().max(2048)}).strict().safeParse(input);
     if(!p.success)throw new BadRequestException('Start Zoho sign-in again.');
-    const address=verifyZohoState(p.data.state,a.id);
+    const {address,send}=readZohoState(p.data.state,a.id);
     const tokens=await exchangeZohoCode(p.data.code);
     if(!tokens.refresh_token)throw new BadRequestException('Zoho did not provide offline access. Connect again and approve access.');
     const accounts=await zohoGet<ZohoAccount[]>('/api/accounts',tokens.access_token!);
@@ -56,10 +56,12 @@ export class UserMailbox {
       [x.primaryEmailAddress,x.mailboxAddress,x.incomingUserName,...(x.emailAddress??[]).filter(e=>e.isConfirmed).map(e=>e.mailId)]
         .some(email=>email?.toLowerCase()===address));
     if(!match)throw new BadRequestException('The signed-in Zoho mailbox does not match the address entered.');
-    const secret=encryptIdentity(JSON.stringify({type:'zoho_oauth',refreshToken:tokens.refresh_token,accountId:match.accountId} satisfies OAuthConnection));
+    if(send && tokens.scope && !tokens.scope.split(/[, ]+/).includes('ZohoMail.messages.CREATE'))
+      throw new BadRequestException('Zoho did not grant sending access. Please reconnect.');
+    const secret=encryptIdentity(JSON.stringify({send,type:'zoho_oauth',refreshToken:tokens.refresh_token,accountId:match.accountId} satisfies OAuthConnection));
     await this.db.execute(sql`INSERT INTO user_mail_connections(user_id,address,password_encrypted) VALUES(${a.id},${address},${secret})
       ON CONFLICT(user_id) DO UPDATE SET address=excluded.address,password_encrypted=excluded.password_encrypted,updated_at=now()`);
-    await this.audit.log(a,'mailbox.connected','user_mailbox',a.id,{address,method:'zoho_oauth'});
+    await this.audit.log(a,'mailbox.connected','user_mailbox',a.id,{address,send,method:'zoho_oauth'});
     return {connected:true};
   }
   async connect(a:AuthUser,input:unknown) {
@@ -94,16 +96,45 @@ export class UserMailbox {
   }
   private async oauthSession(a:AuthUser) {
     this.check(a);
-    const row=(await this.db.execute<{password_encrypted:string}>(sql`SELECT password_encrypted FROM user_mail_connections WHERE user_id=${a.id}`)).rows[0];
+    const row=(await this.db.execute<{address:string;password_encrypted:string}>(sql`SELECT address,password_encrypted FROM user_mail_connections WHERE user_id=${a.id}`)).rows[0];
     if(!row)throw new BadRequestException('Connect your Zoho mailbox first.');
     const connection=isOAuth(decryptIdentity(row.password_encrypted));
     if(!connection)return null;
     const token=await refreshZohoToken(connection.refreshToken);
     if(token.refresh_token && token.refresh_token!==connection.refreshToken) {
       const secret=encryptIdentity(JSON.stringify({...connection,refreshToken:token.refresh_token}));
-      await this.db.execute(sql`UPDATE user_mail_connections SET password_encrypted=${secret},updated_at=now() WHERE user_id=${a.id}`);
+      await this.db.execute(sql`UPDATE user_mail_connections SET password_encrypted=${secret},updated_at=now() WHERE user_id=${a.id} AND password_encrypted=${row.password_encrypted}`);
     }
-    return {accountId:connection.accountId,token:token.access_token!};
+    return {address:row.address,canSend:connection.send===true,accountId:connection.accountId,token:token.access_token!};
+  }
+  async send(a:AuthUser,input:unknown) {
+    this.check(a);
+    const parsed=z.object({
+      mode:z.enum(['compose','reply','forward']),
+      sender:z.string().email().max(254),
+      to:z.string().trim().email().max(254),
+      subject:z.string().trim().min(1).max(300).regex(/^[^\r\n\0]+$/),
+      body:z.string().trim().min(1).max(50000),
+      uid:z.string().regex(/^\d{1,24}\.\d{1,24}$/).optional(),
+    }).strict().safeParse(input);
+    if(!parsed.success || (parsed.data.mode==='compose')!==(!parsed.data.uid))
+      throw new BadRequestException('Check the recipient, subject and message.');
+    const {mode,sender,to,subject,body,uid}=parsed.data;
+    const oauth=await this.oauthSession(a);
+    if(!oauth?.canSend || oauth.address!==sender)
+      throw new ForbiddenException('Refresh your mailbox and enable sending with Zoho.');
+    const meta={mode,uid};
+    await this.audit.log(a,'mailbox.send_requested','user_mailbox',a.id,meta);
+    const messageId=await zohoSend(oauth.accountId,oauth.token,{
+      fromAddress:oauth.address,toAddress:to,subject,content:body
+    },mode==='reply'?uid!.split('.')[1]:undefined).catch(async error=>{
+      await this.audit.log(a,'mailbox.send_unconfirmed','user_mailbox',a.id,meta);
+      throw error;
+    });
+    // A logging failure after acceptance must never suggest resending.
+    await this.audit.log(a,'mailbox.sent','user_mailbox',a.id,{...meta,messageId})
+      .catch(()=>console.error('Mailbox send audit failed after Zoho acceptance'));
+    return {sent:true};
   }
   async list(a:AuthUser) {
     const oauth=await this.oauthSession(a);
@@ -163,6 +194,8 @@ export class UserMailboxController {
   authorize(@CurrentUser() a:AuthUser,@Body() b:unknown){return this.mail.authorize(a,b);}
   @Post('oauth/complete') @Throttle({default:{limit:5,ttl:60000}})
   complete(@CurrentUser() a:AuthUser,@Body() b:unknown){return this.mail.complete(a,b);}
+  @Post('send') @Throttle({default:{limit:10,ttl:60000}})
+  send(@CurrentUser() a:AuthUser,@Body() b:unknown){return this.mail.send(a,b);}
   @Post('connect') @Throttle({default:{limit:5,ttl:60000}})
   connect(@CurrentUser() a:AuthUser,@Body() b:unknown){return this.mail.connect(a,b);}
   @Post('disconnect') disconnect(@CurrentUser() a:AuthUser){return this.mail.disconnect(a);}

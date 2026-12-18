@@ -24,30 +24,33 @@ function required() {
   if (!c) throw new ServiceUnavailableException('Zoho sign-in has not been configured by the platform administrator.');
   return c;
 }
-export function zohoAuthorize(userId: string, address: string) {
+export function zohoAuthorize(userId: string, address: string, send = false) {
   const c = required();
-  const payload = Buffer.from(JSON.stringify({ userId, address, nonce: randomBytes(18).toString('hex'),
+  const payload = Buffer.from(JSON.stringify({ userId, address, send, nonce: randomBytes(18).toString('hex'),
     expires: Date.now() + 10 * 60_000 })).toString('base64url');
   const state = payload + '.' + secretHash(payload);
   const url = new URL(c.accounts + '/oauth/v2/auth');
   url.search = new URLSearchParams({ client_id: c.clientId, response_type: 'code',
-    redirect_uri: c.redirect, scope: 'ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ',
+    redirect_uri: c.redirect, scope: 'ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ' + (send ? ',ZohoMail.messages.CREATE' : ''),
     access_type: 'offline', prompt: 'consent', state }).toString();
   return { url: url.toString(), state };
 }
-export function verifyZohoState(state: string, userId: string) {
+export function readZohoState(state: string, userId: string) {
   const [payload, signature, extra] = state.split('.');
   if (!payload || !signature || extra || !/^[a-f0-9]{64}$/.test(signature) ||
       !timingSafeEqual(Buffer.from(signature), Buffer.from(secretHash(payload))))
     throw new BadRequestException('Zoho sign-in expired. Start again.');
-  let data: { userId: string; address: string; expires: number };
+  let data: { userId: string; address: string; send?: boolean; expires: number };
   try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); }
   catch { throw new BadRequestException('Invalid sign-in state.'); }
   if (data.userId !== userId || !Number.isFinite(data.expires) || data.expires < Date.now())
     throw new BadRequestException('Zoho sign-in expired. Start again.');
-  return data.address;
+  return {address:data.address, send:data.send===true};
 }
-type Tokens = { access_token?: string; refresh_token?: string; error?: string };
+export function verifyZohoState(state:string,userId:string) {
+  return readZohoState(state,userId).address;
+}
+type Tokens = { scope?: string; access_token?: string; refresh_token?: string; error?: string };
 async function tokenRequest(params: Record<string, string>): Promise<Tokens> {
   const c = required();
   const response = await fetch(c.accounts + '/oauth/v2/token', { method: 'POST',
@@ -69,4 +72,24 @@ export async function zohoGet<T>(path: string, token: string): Promise<T> {
   const body = await response.json() as { status?: { code?: number }; data: T };
   if (!response.ok || body.status?.code !== 200) throw new ServiceUnavailableException('Zoho Mail could not be reached. Reconnect or try again.');
   return body.data;
+}
+
+export async function zohoSend(accountId:string,token:string,
+  message:{fromAddress:string;toAddress:string;subject:string;content:string},replyId?:string) {
+  if(!/^\d+$/.test(accountId) || (replyId!==undefined&&!/^\d+$/.test(replyId)))
+    throw new BadRequestException('Invalid message.');
+  const endpoint=required().mail+'/api/accounts/'+accountId+'/messages'+(replyId?'/'+replyId:'');
+  const result=await fetch(endpoint,{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+    headers:{Authorization:'Zoho-oauthtoken '+token,'Content-Type':'application/json',Accept:'application/json'},
+    body:JSON.stringify({...message,mailFormat:'plaintext',...(replyId?{action:'reply'}:{})})
+  }).catch(()=>null);
+  const body=await result?.json().catch(()=>null) as {status?:{code?:number};data?:{messageId?:string}}|null;
+  if(result?.status===401||result?.status===403||body?.status?.code===401||body?.status?.code===403)
+    throw new BadRequestException('Reconnect Zoho and approve sending before trying again.');
+  if(result?.status===400||body?.status?.code===400)
+    throw new BadRequestException('Zoho declined this message. Check the recipient and sender address.');
+  if(!result?.ok||body?.status?.code!==200)
+    throw new ServiceUnavailableException('Delivery is uncertain. Check Sent in Zoho before retrying.');
+  return body.data?.messageId;
 }
