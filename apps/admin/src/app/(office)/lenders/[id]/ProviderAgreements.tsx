@@ -8,6 +8,7 @@ type Agreement={id:string;agreement_type:string;title:string;version:string;stat
 type LiveAgreement={id:string;version:string;issued_at:string;superseded_at:string|null;signatures:number;downloads:number;withdrawal_reason:string|null};
 type ProviderCase={id:string;provider_name:string;platform_name:string;status:string;provider_reference:string|null;next_action:string;referral_ready:boolean};
 const types=[
+  ['NDA_NON_CIRCUMVENTION','NDA and non-circumvention'],
   ['XTRACASH_AGENCY_SAAS','XTRA-CASH agency and SaaS agreement'],
   ['SERVICE_FEES_SLA','Service fees and SLA'],
   ['DATA_PROCESSING','Data processing and security'],

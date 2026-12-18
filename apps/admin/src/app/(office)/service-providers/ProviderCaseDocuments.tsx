@@ -1,7 +1,8 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, Badge, Button, Card, Field, Input, Loading, Modal, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 import { ArrowUpRight, FileText, Link2, RefreshCw } from 'lucide-react';
+import { ProviderAgreements } from '../lenders/[id]/ProviderAgreements';
 import { DOCUMENT_LABELS, type DocumentType } from '@xtra/shared';
 
 type AccreditationDoc = { id:string; type:DocumentType; fileName:string; status:'UPLOADED'|'ACCEPTED'|'REJECTED'; analysisStatus?:string; analysisNote?:string|null; url:string };
@@ -15,6 +16,18 @@ export function ProviderCaseDocuments({caseId,lenderId,lenderName,secureIntakeUr
   const lender=useApi(c=>c.admin.lender(lenderId),[lenderId]);
   const agreements=useApi(c=>c.request<Agreement[]>('GET',`/admin/lenders/${lenderId}/agreements`),[lenderId]);
   const signedAgreements=useApi(c=>c.request<LegalAcceptance[]>('GET',`/admin/legal-agreements/acceptances?lenderId=${encodeURIComponent(lenderId)}`),[lenderId]);
+  const mail=useApi(c=>c.request<{sender:string|null;recipient:string|null;enabled:boolean;copy:string|null}>('GET',`/admin/provider-onboarding/cases/${caseId}/email-settings`),[caseId]);
+  useEffect(()=>{if(mail.data?.recipient)setRecipient(mail.data.recipient);},[mail.data?.recipient]);
+  const cover=useAction(async()=>{
+    const blob=await client.blob('/partner-compliance/'+lenderId+'/cover/pdf');
+    const url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download=lenderName.replace(/[^a-zA-Z0-9-]/g,'-')+'-provider-cover.pdf';a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),10000);
+  });
+  const upload=useAction(async(form:HTMLFormElement)=>{
+    await client.request('POST',`/lender-onboarding/organisations/${lenderId}/documents`,new FormData(form));
+    form.reset();await lender.reload();toast('Supporting document uploaded. Review it on the lender profile, then link it to this pack.');
+  });
   const linked=useApi(c=>c.request<LinkedDoc[]>('GET',`/admin/provider-onboarding/cases/${caseId}/documents`),[caseId]);
   const [selected,setSelected]=useState(''); const [required,setRequired]=useState(true); const [references,setReferences]=useState<Record<string,string>>({});
   const [packageOpen,setPackageOpen]=useState(false); const [recipient,setRecipient]=useState(''); const [packageIds,setPackageIds]=useState<string[]>([]);
@@ -52,12 +65,30 @@ export function ProviderCaseDocuments({caseId,lenderId,lenderName,secureIntakeUr
   if(lender.loading&&!lender.data||linked.loading&&!linked.data)return <Card className="p-4"><Loading/></Card>;
   if(lender.error||linked.error)return <Alert tone="red">Could not load the lender vault or provider case documents. {lender.error||linked.error}</Alert>;
   return <Card className="space-y-3 p-4">
-    <div className="flex items-start gap-2"><FileText size={18} className="mt-0.5 text-violet-700"/><div className="min-w-0 flex-1"><h3 className="font-extrabold">{lenderName} · submission documents</h3><p className="text-xs text-muted">Select existing accreditation files or signed agreements. Files remain in the private lender vault.</p></div>{linked.data?.some(d=>d.status==='READY')&&<Button size="sm" variant="secondary" onClick={()=>{setPackageIds(linked.data!.filter(d=>d.status==='READY').map(d=>d.id));setPackageOpen(true);}}>Share ready files</Button>}<Button size="sm" variant="secondary" onClick={()=>{void Promise.all([lender.reload(),agreements.reload(),signedAgreements.reload(),linked.reload()]);}}><RefreshCw size={14}/></Button></div>
+    <div className="flex items-start gap-2"><FileText size={18} className="mt-0.5 text-violet-700"/><div className="min-w-0 flex-1"><h3 className="font-extrabold">{lenderName} · submission documents</h3><p className="text-xs text-muted">Select existing accreditation files or signed agreements. Files remain in the private lender vault.</p></div>{linked.data?.some(d=>d.status==='READY')&&<Button size="sm" variant="secondary" onClick={()=>{setPackageIds(linked.data!.filter(d=>d.status==='READY').map(d=>d.id));setRecipient(mail.data?.recipient??'');setPackageOpen(true);}}>Share ready files</Button>}<Button size="sm" variant="secondary" onClick={()=>{void Promise.all([lender.reload(),agreements.reload(),signedAgreements.reload(),linked.reload()]);}}><RefreshCw size={14}/></Button></div>
     <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto] sm:items-end">
       <Field label="Lender vault document"><select className="h-10 w-full rounded-xl border border-line bg-white px-3 text-sm" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Choose a document…</option>{available.map(d=><option key={d.value} value={d.value}>{d.label}</option>)}</select></Field>
       <label className="flex h-10 items-center gap-2 text-xs"><input type="checkbox" checked={required} onChange={e=>setRequired(e.target.checked)}/>Required by provider</label>
       <Button size="sm" disabled={!selected||attach.loading} loading={attach.loading} onClick={()=>attach.run()}><Link2 size={14} className="mr-1"/>Link file</Button>
     </div>
+    <details className="rounded-xl border border-line p-3">
+      <summary className="cursor-pointer text-sm font-semibold">Prepare or upload documents</summary>
+      <div className="mt-3 space-y-4">
+       <a href={`/lenders/${lenderId}`} className="text-sm font-semibold text-brand-purple underline">Open lender profile and accreditation review</a>
+       <Button size="sm" variant="secondary" loading={cover.loading} onClick={()=>void cover.run()}>Prepare cover sheet</Button>
+       {cover.error&&<Alert tone="red">{cover.error}</Alert>}
+       <form className="space-y-3" onSubmit={e=>{e.preventDefault();void upload.run(e.currentTarget);}}>
+        <Field label="Supporting document"><select name="type" className="w-full rounded-xl border border-line p-2">
+         <option value="PROVIDER_INTAKE">Provider application / intake</option>
+         <option value="FUNDS_FLOW_REVIEW">Funds flow / supporting report</option>
+        </select></Field>
+        <Field label="File"><Input name="file" type="file" accept="application/pdf,image/png,image/jpeg" required/></Field>
+        {upload.error&&<Alert tone="red">{upload.error}</Alert>}
+        <Button size="sm" type="submit" loading={upload.loading}>Upload for lender</Button>
+       </form>
+       <ProviderAgreements lenderId={lenderId}/>
+      </div>
+    </details>
     {attach.error&&<Alert tone="red">{attach.error}</Alert>}
     {!available.length&&<p className="text-xs text-muted">All eligible lender files are linked, or no lender documents have been uploaded yet. Only executed agreements can be attached.</p>}
     {linked.data?.length? <div className="divide-y divide-line rounded-xl border border-line">{linked.data.map(doc=><div key={doc.id} className="space-y-2 p-3">
@@ -76,7 +107,11 @@ export function ProviderCaseDocuments({caseId,lenderId,lenderName,secureIntakeUr
     {update.error&&<Alert tone="red">{update.error}</Alert>}
     <Alert tone="blue">An authorised admin can either upload these files in the secure provider portal and record its receipt, or email a selected package to an authorised recipient. Every email share is recorded in the case audit trail.</Alert>
     <Modal open={packageOpen} title="Email selected onboarding documents" onClose={()=>{if(!sendPackage.loading)setPackageOpen(false);}}>
-      <div className="space-y-3"><Alert tone="amber">This sends real lender documents as email attachments. Confirm the recipient is authorised to receive the selected files.</Alert><Field label="Recipient email"><Input type="email" value={recipient} onChange={e=>setRecipient(e.target.value)} required placeholder="provider or authorised recipient"/></Field><div className="space-y-1 rounded-xl border border-line p-2">{(linked.data??[]).filter(d=>d.status==='READY').map(doc=><label key={doc.id} className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-sm"><input type="checkbox" checked={packageIds.includes(doc.id)} onChange={e=>setPackageIds(ids=>e.target.checked?[...ids,doc.id]:ids.filter(id=>id!==doc.id))}/><span>{doc.source_kind==='AGREEMENT'?'Executed agreement':doc.source_kind==='LEGAL_ACCEPTANCE'?'Signed platform agreement':DOCUMENT_LABELS[doc.document_type as DocumentType]||doc.document_type} · {doc.file_name}</span></label>)}</div>{sendPackage.error&&<Alert tone="red">{sendPackage.error}</Alert>}<div className="flex justify-end gap-2"><Button variant="secondary" disabled={sendPackage.loading} onClick={()=>setPackageOpen(false)}>Cancel</Button><Button disabled={!recipient||!packageIds.length} loading={sendPackage.loading} onClick={()=>sendPackage.run()}>Send {packageIds.length} file(s)</Button></div></div>
+      <div className="space-y-3"><Alert tone="amber">This sends real lender documents as email attachments. Confirm the recipient is authorised to receive the selected files.</Alert><p className="break-all text-sm"><b>From</b> {mail.data?.sender??'Partner inbox not configured'}</p>
+       <Field label="Provider contact"><Input type="email" value={recipient} readOnly required/></Field>
+       {mail.data?.copy&&<p className="break-all text-xs text-muted">Copy · {mail.data.copy}</p>}
+       {!mail.data?.enabled&&<Alert tone="amber">Enable the lender’s partner inbox before sending.</Alert>}
+       {mail.error&&<Alert tone="red">{mail.error}</Alert>}<div className="space-y-1 rounded-xl border border-line p-2">{(linked.data??[]).filter(d=>d.status==='READY').map(doc=><label key={doc.id} className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-sm"><input type="checkbox" checked={packageIds.includes(doc.id)} onChange={e=>setPackageIds(ids=>e.target.checked?[...ids,doc.id]:ids.filter(id=>id!==doc.id))}/><span>{doc.source_kind==='AGREEMENT'?'Executed agreement':doc.source_kind==='LEGAL_ACCEPTANCE'?'Signed platform agreement':DOCUMENT_LABELS[doc.document_type as DocumentType]||doc.document_type} · {doc.file_name}</span></label>)}</div>{sendPackage.error&&<Alert tone="red">{sendPackage.error}</Alert>}<div className="flex justify-end gap-2"><Button variant="secondary" disabled={sendPackage.loading} onClick={()=>setPackageOpen(false)}>Cancel</Button><Button disabled={!recipient||!mail.data?.enabled||!packageIds.length} loading={sendPackage.loading} onClick={()=>sendPackage.run()}>Send {packageIds.length} file(s)</Button></div></div>
     </Modal>
   </Card>;
 }

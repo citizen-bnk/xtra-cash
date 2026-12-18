@@ -187,15 +187,30 @@ export class ProviderOnboardingService {
     });
   }
 
+  async packageEmailSettings(actor:AuthUser,caseId:string) {
+    assertAdmin(actor);
+    const {rows}=await this.pool.query(`SELECT p.contact_email AS recipient,pc.inbox_address AS sender,
+      pc.inbox_enabled AS enabled,pc.office_copy_email AS copy
+      FROM lender_provider_cases c JOIN service_providers p ON p.id=c.provider_id
+      LEFT JOIN partner_compliance_cases pc ON pc.lender_id=c.lender_id WHERE c.id=$1`,[caseId]);
+    if(!rows.length)throw new NotFoundException('Provider case not found.');
+    return rows[0];
+  }
+
   async sendDocumentPackage(actor:AuthUser,caseId:string,input:{recipient:string;documentIds:string[]}) {
     assertAdmin(actor);
-    if(!process.env.RESEND_API_KEY||!process.env.NOTIFICATION_FROM_EMAIL) throw new ServiceUnavailableException('Branded email sending is not configured. No files were sent.');
+    if(!partnerTransportReady()) throw new ServiceUnavailableException('Partner email sending is not configured. No files were sent.');
+    const settings=await this.packageEmailSettings(actor,caseId);
+    if(!settings.enabled || !/^[a-z0-9][a-z0-9-]{1,59}@partners\.xtra-cash\.com$/.test(settings.sender??''))
+      throw new BadRequestException('Enable this lender’s partner inbox before sending documents.');
+    if(!settings.recipient || settings.recipient.toLowerCase()!==input.recipient.trim().toLowerCase())
+      throw new BadRequestException('Use the recorded provider contact. Update the contact under Payment partners if needed.');
     const recipient=parse(z.email().max(254),input.recipient).toLowerCase();
     const ids=[...new Set(input.documentIds)];
     if(!ids.length||ids.length>12) throw new BadRequestException('Select between one and twelve reviewed files.');
     const result=await this.pool.query(`SELECT c.id,c.lender_id,l.name AS lender_name,p.display_name AS provider_name,
       d.id AS link_id,d.source_kind,d.accreditation_document_id,d.lender_agreement_id,d.status,
-      a.storage_key,a.file_name AS original_name,la.storage_key AS agreement_storage_key,
+      a.storage_key,a.status AS source_status,la.status AS agreement_status,a.file_name AS original_name,la.storage_key AS agreement_storage_key,
       d.legal_acceptance_id,pa.title AS legal_title,COALESCE(la.original_name,la.title) AS agreement_name
       FROM lender_provider_cases c JOIN lender_orgs l ON l.id=c.lender_id
       JOIN service_providers p ON p.id=c.provider_id JOIN lender_provider_case_documents d ON d.case_id=c.id
@@ -204,6 +219,8 @@ export class ProviderOnboardingService {
       LEFT JOIN platform_agreement_acceptances pa ON pa.id=d.legal_acceptance_id
       WHERE c.id=$1 AND d.id=ANY($2::text[])`,[caseId,ids]);
     if(result.rows.length!==ids.length||result.rows.some(row=>row.status!=='READY')) throw new BadRequestException('Every selected file must be linked to this case and marked ready after internal review.');
+    if(result.rows.some(r=>r.source_kind==='ACCREDITATION'?r.source_status!=='ACCEPTED':r.source_kind==='AGREEMENT'&&r.agreement_status!=='EXECUTED'))
+      throw new BadRequestException('A source document changed. Review the lender files before sending.');
     let totalBytes=0;
     const attachments=await Promise.all(result.rows.map(async row=>{
       const key=row.source_kind==='AGREEMENT'?row.agreement_storage_key:row.storage_key;
@@ -224,7 +241,7 @@ export class ProviderOnboardingService {
       commId,recipient,subject,actor.id,JSON.stringify(attachments.map(a=>({fileName:a.filename,caseDocumentId:a.linkId}))),caseId]);
     const body=`${lenderName} onboarding documents are attached for the recorded provider case ${caseId}. These files were selected and reviewed by an authorised XTRA-CASH administrator. Please reply with your provider case reference and any outstanding requirements.`;
     try {
-      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-provider-documents/'+commId},body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[recipient],reply_to:process.env.NOTIFICATION_REPLY_TO_EMAIL||undefined,subject,text:body,html:`<div style="font-family:Arial,sans-serif;color:#1b1030;line-height:1.55"><h2 style="color:#a617d3">${html(subject)}</h2><p>${html(body)}</p><p>Reply with the provider case reference and any outstanding requirements.</p><p>XTRA-CASH Partner Onboarding</p></div>`,attachments:attachments.map(({filename,content})=>({filename,content}))}),signal:AbortSignal.timeout(12000)});
+      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-provider-documents/'+commId},body:JSON.stringify({from:settings.sender,to:[recipient],reply_to:settings.sender,...(settings.copy&&settings.copy!==recipient?{cc:[settings.copy]}:{}),subject,text:body,html:`<div style="font-family:Arial,sans-serif;color:#1b1030;line-height:1.55"><h2 style="color:#a617d3">${html(subject)}</h2><p>${html(body)}</p><p>Reply with the provider case reference and any outstanding requirements.</p><p>XTRA-CASH Partner Onboarding</p></div>`,attachments:attachments.map(({filename,content})=>({filename,content}))}),signal:AbortSignal.timeout(12000)});
       if(!response.ok) throw new Error('EMAIL_HTTP_'+response.status);
       const sent=await response.json() as {id?:string};
       if(!sent.id) throw new Error('EMAIL_RESPONSE');
@@ -237,7 +254,7 @@ export class ProviderOnboardingService {
     } catch(cause) {
       const code=cause instanceof Error&&/^EMAIL_/.test(cause.message)?cause.message:'PROVIDER_UNAVAILABLE';
       await this.pool.query("UPDATE provider_communications SET status='FAILED',error_code=$1 WHERE id=$2",[code,commId]);
-      throw new ServiceUnavailableException('The document email could not be delivered. No file status was changed; retry after checking the recipient and email service.');
+      throw new ServiceUnavailableException('Delivery is unconfirmed. Check the case email log and the receiving inbox before sending this pack again.');
     }
   }
 
@@ -452,6 +469,8 @@ export class ProviderOnboardingController {
     const input=parse(z.object({status:z.enum(['READY','SUBMITTED_TO_PROVIDER','ACCEPTED_BY_PROVIDER','REJECTED_BY_PROVIDER','NOT_REQUIRED']),providerReference:z.string().trim().max(150).optional(),note:z.string().trim().max(1500).default('')}).strict(),body);
     return this.service.updateCaseDocument(actor,id,documentId,input);
   }
+  @Get('provider-onboarding/cases/:caseId/email-settings')
+  packageEmailSettings(@CurrentUser() actor:AuthUser,@Param('caseId') id:string){return this.service.packageEmailSettings(actor,id);}
   @Post('provider-onboarding/cases/:caseId/documents/send') sendDocuments(@CurrentUser() actor:AuthUser,@Param('caseId') id:string,@Body() body:unknown) {
     const input=parse(z.object({recipient:z.email().max(254),documentIds:z.array(z.string().uuid()).min(1).max(12)}).strict(),body);
     return this.service.sendDocumentPackage(actor,id,input);
