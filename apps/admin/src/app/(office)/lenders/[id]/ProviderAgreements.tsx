@@ -26,12 +26,12 @@ export function ProviderAgreements({lenderId}:{lenderId:string}){
   const live=useApi(c=>c.request<LiveAgreement[]>('GET',`/admin/agency-contracts/lenders/${lenderId}`),[lenderId]);
   const reloadLive=live.reload;
   useEffect(()=>{
-    const refresh=()=>{ void reloadLive(); };
+    const refresh=()=>{ void reloadLive(); void items.reload(); };
     window.addEventListener('xtra-agreement-updated',refresh);
     window.addEventListener('focus',refresh);
     const timer=window.setInterval(()=>{if(document.visibilityState==='visible') refresh();},30000);
     return ()=>{window.clearInterval(timer);window.removeEventListener('xtra-agreement-updated',refresh);window.removeEventListener('focus',refresh);};
-  },[reloadLive]);
+  },[reloadLive,items.reload]);
   async function downloadLive(id:string){
     try {
       const blob=await client.blob(`/admin/lenders/${lenderId}/agency-contract/${id}/export/pdf`);

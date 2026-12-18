@@ -11,6 +11,7 @@ import { FILE_STORAGE } from '../integrations/integrations.module';
 import type { FileStorage } from '../integrations/storage';
 import { parse } from '../payday/payday.dto';
 import { PlatformAgreementsService } from './platform-agreements';
+import { LenderAgencyContracts } from './agency-contract';
 import { correspondenceCopy, partnerTransportReady } from './partner-compliance';
 
 const status = z.enum(['DRAFT','AWAITING_LENDER','SUBMITTED_TO_PROVIDER','UNDER_REVIEW','PROVIDER_APPROVED','SANDBOX','PRODUCTION_REVIEW','PRODUCTION_APPROVED','DECLINED','PAUSED','CLOSED']);
@@ -32,6 +33,7 @@ export class ProviderOnboardingService {
     @Inject(FILE_STORAGE) private files: FileStorage,
     private audit: AuditService,
     private platformAgreements:PlatformAgreementsService,
+    private agency:LenderAgencyContracts,
   ) {}
 
   async providers(actor: AuthUser) {
@@ -190,11 +192,24 @@ export class ProviderOnboardingService {
   async packageEmailSettings(actor:AuthUser,caseId:string) {
     assertAdmin(actor);
     const {rows}=await this.pool.query(`SELECT p.contact_email AS recipient,pc.inbox_address AS sender,
-      pc.inbox_enabled AS enabled,pc.office_copy_email AS copy
+      pc.inbox_enabled AS enabled,pc.office_copy_email AS copy,concat_ws(' ',u.first_name,u.last_name) AS contact_name,l.id AS lender_id,l.name AS lender_name,p.display_name AS provider_name
       FROM lender_provider_cases c JOIN service_providers p ON p.id=c.provider_id
+      JOIN lender_orgs l ON l.id=c.lender_id JOIN users u ON u.id=l.owner_user_id
       LEFT JOIN partner_compliance_cases pc ON pc.lender_id=c.lender_id WHERE c.id=$1`,[caseId]);
     if(!rows.length)throw new NotFoundException('Provider case not found.');
     return rows[0];
+  }
+
+  async shareSelectedDocuments(actor:AuthUser,caseId:string,input:{documents:{sourceKind:'ACCREDITATION'|'AGREEMENT'|'LEGAL_ACCEPTANCE';documentId:string}[]}) {
+    assertAdmin(actor);
+    const settings=await this.packageEmailSettings(actor,caseId);
+    if(!settings.recipient)throw new BadRequestException('Record the provider contact under Payment partners first.');
+    const ids:string[]=[];
+    for(const item of input.documents){
+      const linked=await this.linkCaseDocument(actor,caseId,{...item,requiredByProvider:false});
+      ids.push(linked.id);
+    }
+    return this.sendDocumentPackage(actor,caseId,{recipient:settings.recipient,documentIds:ids});
   }
 
   async sendDocumentPackage(actor:AuthUser,caseId:string,input:{recipient:string;documentIds:string[]}) {
@@ -205,21 +220,22 @@ export class ProviderOnboardingService {
       throw new BadRequestException('Enable this lender’s partner inbox before sending documents.');
     if(!settings.recipient || settings.recipient.toLowerCase()!==input.recipient.trim().toLowerCase())
       throw new BadRequestException('Use the recorded provider contact. Update the contact under Payment partners if needed.');
+    await this.agreements(actor,settings.lender_id);
     const recipient=parse(z.email().max(254),input.recipient).toLowerCase();
     const ids=[...new Set(input.documentIds)];
     if(!ids.length||ids.length>12) throw new BadRequestException('Select between one and twelve reviewed files.');
     const result=await this.pool.query(`SELECT c.id,c.lender_id,l.name AS lender_name,p.display_name AS provider_name,
       d.id AS link_id,d.source_kind,d.accreditation_document_id,d.lender_agreement_id,d.status,
       a.storage_key,a.status AS source_status,la.status AS agreement_status,a.file_name AS original_name,la.storage_key AS agreement_storage_key,
-      d.legal_acceptance_id,pa.title AS legal_title,COALESCE(la.original_name,la.title) AS agreement_name
+      la.version AS agreement_version,d.legal_acceptance_id,pa.title AS legal_title,COALESCE(la.original_name,la.title) AS agreement_name
       FROM lender_provider_cases c JOIN lender_orgs l ON l.id=c.lender_id
       JOIN service_providers p ON p.id=c.provider_id JOIN lender_provider_case_documents d ON d.case_id=c.id
       LEFT JOIN accreditation_documents a ON a.id=d.accreditation_document_id
       LEFT JOIN lender_agreements la ON la.id=d.lender_agreement_id
       LEFT JOIN platform_agreement_acceptances pa ON pa.id=d.legal_acceptance_id
       WHERE c.id=$1 AND d.id=ANY($2::text[])`,[caseId,ids]);
-    if(result.rows.length!==ids.length||result.rows.some(row=>row.status!=='READY')) throw new BadRequestException('Every selected file must be linked to this case and marked ready after internal review.');
-    if(result.rows.some(r=>r.source_kind==='ACCREDITATION'?r.source_status!=='ACCEPTED':r.source_kind==='AGREEMENT'&&r.agreement_status!=='EXECUTED'))
+    if(result.rows.length!==ids.length||result.rows.some(row=>!['LINKED','READY','SUBMITTED_TO_PROVIDER','ACCEPTED_BY_PROVIDER','REJECTED_BY_PROVIDER'].includes(row.status))) throw new BadRequestException('Select existing files belonging to this lender’s provider case.');
+    if(result.rows.some(r=>r.source_kind==='AGREEMENT'&&r.agreement_status!=='EXECUTED'))
       throw new BadRequestException('A source document changed. Review the lender files before sending.');
     let totalBytes=0;
     const attachments=await Promise.all(result.rows.map(async row=>{
@@ -230,7 +246,7 @@ export class ProviderOnboardingService {
       if(!buffer) throw new BadRequestException('A selected lender record has no stored file. Add the file to the lender vault first.');
       totalBytes+=buffer.length;
       if(buffer.length>5*1024*1024||totalBytes>18*1024*1024) throw new BadRequestException('Selected files exceed the safe email attachment size. Send fewer or smaller files.');
-      return {filename:String(row.source_kind==='AGREEMENT'?row.agreement_name:row.source_kind==='LEGAL_ACCEPTANCE'?`${row.legal_title}-signed.pdf`:row.original_name).replace(/[\r\n"\\]/g,'_').slice(0,180),content:buffer.toString('base64'),linkId:row.link_id,legalAcceptanceId:row.source_kind==='LEGAL_ACCEPTANCE'?String(row.legal_acceptance_id):null};
+      return {filename:String(row.source_kind==='AGREEMENT'?row.agreement_name:row.source_kind==='LEGAL_ACCEPTANCE'?`${row.legal_title}-signed.pdf`:row.original_name).replace(/[\r\n"\\]/g,'_').slice(0,180),content:buffer.toString('base64'),linkId:row.link_id,legalAcceptanceId:row.source_kind==='LEGAL_ACCEPTANCE'?String(row.legal_acceptance_id):row.source_kind==='AGREEMENT'&&String(row.agreement_version).startsWith('legal:')?String(row.agreement_version).slice(6):null};
     }));
     const lenderName=String(result.rows[0].lender_name);
     const providerName=String(result.rows[0].provider_name);
@@ -239,9 +255,10 @@ export class ProviderOnboardingService {
     await this.pool.query(`INSERT INTO provider_communications(id,case_id,provider_id,channel,recipient,subject,status,sent_by,attachment_manifest)
       SELECT $1,c.id,c.provider_id,'EMAIL',$2,$3,'QUEUED',$4,$5::jsonb FROM lender_provider_cases c WHERE c.id=$6`,[
       commId,recipient,subject,actor.id,JSON.stringify(attachments.map(a=>({fileName:a.filename,caseDocumentId:a.linkId}))),caseId]);
-    const body=`${lenderName} onboarding documents are attached for the recorded provider case ${caseId}. These files were selected and reviewed by an authorised XTRA-CASH administrator. Please reply with your provider case reference and any outstanding requirements.`;
+    const signature=[settings.contact_name||lenderName,lenderName,settings.sender].join("\n");
+    const body=`${lenderName} onboarding documents are attached for the recorded provider case ${caseId}. These files were selected for sharing by an authorised XTRA-CASH administrator. Please reply with your provider case reference and any outstanding requirements.\n\n${signature}`;
     try {
-      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-provider-documents/'+commId},body:JSON.stringify({from:settings.sender,to:[recipient],reply_to:settings.sender,...(settings.copy&&settings.copy!==recipient?{cc:[settings.copy]}:{}),subject,text:body,html:`<div style="font-family:Arial,sans-serif;color:#1b1030;line-height:1.55"><h2 style="color:#a617d3">${html(subject)}</h2><p>${html(body)}</p><p>Reply with the provider case reference and any outstanding requirements.</p><p>XTRA-CASH Partner Onboarding</p></div>`,attachments:attachments.map(({filename,content})=>({filename,content}))}),signal:AbortSignal.timeout(12000)});
+      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.PARTNER_RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-provider-documents/'+commId},body:JSON.stringify({from:(settings.contact_name||lenderName).replace(/[<>\r\n"]/g,'')+' <'+settings.sender+'>',to:[recipient],reply_to:settings.sender,...(settings.copy&&settings.copy!==recipient?{cc:[settings.copy]}:{}),subject,text:body,html:`<div style="font-family:Arial,sans-serif;color:#1b1030;line-height:1.55"><h2 style="color:#a617d3">${html(subject)}</h2><p>${html(body).replace(/\n/g,'<br/>')}</p><p>Reply with the provider case reference and any outstanding requirements.</p><p>XTRA-CASH Partner Onboarding</p></div>`,attachments:attachments.map(({filename,content})=>({filename,content}))}),signal:AbortSignal.timeout(12000)});
       if(!response.ok) throw new Error('EMAIL_HTTP_'+response.status);
       const sent=await response.json() as {id?:string};
       if(!sent.id) throw new Error('EMAIL_RESPONSE');
@@ -302,8 +319,41 @@ export class ProviderOnboardingService {
     return result.rows[0];
   }
 
+  private async indexSignedDocuments(actor:AuthUser,lenderId:string) {
+    const signed=await this.pool.query(`SELECT c.id,'agency' AS source,'XTRACASH_AGENCY_SAAS' AS type,
+       'Lender agency agreement' AS title,c.version,max(s.signed_at) AS signed_at,
+       string_agg(concat_ws(' ',u.first_name,u.last_name),', ' ORDER BY s.side) AS signed_by
+      FROM lender_agency_contracts c JOIN lender_agency_signatures s ON s.contract_id=c.id
+      JOIN users u ON u.id=s.user_id WHERE c.lender_id=$1 AND c.superseded_at IS NULL
+      GROUP BY c.id HAVING count(*)=2
+      UNION ALL
+      SELECT p.id,'legal',p.agreement_type,p.title,p.version,p.accepted_at,p.signature_name
+      FROM platform_agreement_acceptances p WHERE p.lender_id=$1
+       AND NOT EXISTS(SELECT 1 FROM agreement_register_actions e WHERE e.acceptance_id=p.id AND e.action='WITHDRAW')`,[lenderId]);
+    const versions=signed.rows.map(r=>r.source+':'+r.id);
+    await this.pool.query(`UPDATE lender_agreements SET status='SUPERSEDED',updated_at=now()
+      WHERE lender_id=$1 AND (version LIKE 'agency:%' OR version LIKE 'legal:%')
+       AND NOT(version=ANY($2::text[])) AND status='EXECUTED'`,[lenderId,versions]);
+    for(const record of signed.rows){
+      const version=record.source+':'+record.id;
+      if((await this.pool.query('SELECT id FROM lender_agreements WHERE lender_id=$1 AND agreement_type=$2 AND version=$3',[lenderId,record.type,version])).rows.length)continue;
+      const bytes=record.source==='agency'?Buffer.from(await this.agency.download(actor,lenderId,record.id,'pdf',false)):
+        Buffer.from((await this.platformAgreements.renderForAdminShare(actor,record.id,lenderId)).bytes);
+      const filename=(record.title+'-'+record.version+'-signed.pdf').replace(/[^a-zA-Z0-9._-]/g,'-');
+      const key=await this.files.put(bytes,filename);
+      const inserted=await this.pool.query(`INSERT INTO lender_agreements(id,lender_id,agreement_type,title,version,status,
+        storage_key,original_name,signed_by,signed_at,notes,created_by)
+        VALUES($1,$2,$3,$4,$5,'EXECUTED',$6,$7,$8,$9,$10,$11)
+        ON CONFLICT(lender_id,agreement_type,version) DO NOTHING RETURNING id`,
+        [randomUUID(),lenderId,record.type,record.title,version,key,filename,record.signed_by,record.signed_at,
+         'Signed platform record '+record.id+' · version '+record.version,actor.id]);
+      if(inserted.rows.length)await this.audit.log(actor,'provider.signed_document_indexed','lender_agreement',inserted.rows[0].id,{lenderId,source:record.source,sourceId:record.id});
+    }
+  }
+
   async agreements(actor: AuthUser, lenderId: string) {
     assertAdmin(actor);
+    await this.indexSignedDocuments(actor,lenderId);
     const result=await this.pool.query(`SELECT a.id,a.lender_id,a.provider_case_id,a.agreement_type,a.title,a.version,a.status,
       a.original_name,a.source_link,a.signed_by,a.signed_at,a.notes,a.created_at,a.updated_at,
       (a.storage_key IS NOT NULL) AS has_file,
@@ -468,6 +518,11 @@ export class ProviderOnboardingController {
   @Put('provider-onboarding/cases/:caseId/documents/:documentId') updateDocument(@CurrentUser() actor:AuthUser,@Param('caseId') id:string,@Param('documentId') documentId:string,@Body() body:unknown) {
     const input=parse(z.object({status:z.enum(['READY','SUBMITTED_TO_PROVIDER','ACCEPTED_BY_PROVIDER','REJECTED_BY_PROVIDER','NOT_REQUIRED']),providerReference:z.string().trim().max(150).optional(),note:z.string().trim().max(1500).default('')}).strict(),body);
     return this.service.updateCaseDocument(actor,id,documentId,input);
+  }
+  @Post('provider-onboarding/cases/:caseId/share-documents')
+  shareDocuments(@CurrentUser() actor:AuthUser,@Param('caseId') id:string,@Body() body:unknown){
+    const input=parse(z.object({documents:z.array(z.object({sourceKind:z.enum(['ACCREDITATION','AGREEMENT','LEGAL_ACCEPTANCE']),documentId:z.string().uuid()}).strict()).min(1).max(12)}).strict(),body);
+    return this.service.shareSelectedDocuments(actor,id,input);
   }
   @Get('provider-onboarding/cases/:caseId/email-settings')
   packageEmailSettings(@CurrentUser() actor:AuthUser,@Param('caseId') id:string){return this.service.packageEmailSettings(actor,id);}
