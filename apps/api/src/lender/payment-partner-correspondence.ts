@@ -130,7 +130,7 @@ export class PaymentPartnerCorrespondence {
     UNION ALL SELECT 'LEGAL_ACCEPTANCE',p.id,p.title||'-signed.pdf',p.version,p.agreement_type,NULL,
       CASE WHEN EXISTS(SELECT 1 FROM agreement_register_actions x WHERE x.acceptance_id=p.id AND x.action='WITHDRAW') THEN 'WITHDRAWN' ELSE 'EXECUTED' END
       FROM platform_agreement_acceptances p WHERE p.lender_id=$1
-    UNION ALL SELECT 'AGENCY',c.id,'Lender agency agreement-signed.pdf',c.version,'XTRACASH_AGENCY_SAAS',NULL,
+    UNION ALL SELECT 'AGENCY',c.id,'Lender agency agreement-signed.pdf',COALESCE(c.snapshot->>'version','Unversioned'),'XTRACASH_AGENCY_SAAS',NULL,
       CASE WHEN EXISTS(SELECT 1 FROM agreement_register_actions x WHERE x.agency_contract_id=c.id AND x.action='WITHDRAW') THEN 'WITHDRAWN'
        WHEN c.superseded_at IS NOT NULL THEN 'SUPERSEDED' WHEN (SELECT count(*) FROM lender_agency_signatures s WHERE s.contract_id=c.id)=2 THEN 'EXECUTED' ELSE 'PARTIALLY_SIGNED' END
       FROM lender_agency_contracts c WHERE c.lender_id=$1`,[lenderId]);

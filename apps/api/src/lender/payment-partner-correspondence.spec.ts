@@ -29,7 +29,7 @@ describe('payment partner correspondence acceptance',()=>{
    CREATE TABLE lender_agreements(id text,lender_id text,original_name text,title text,version text,agreement_type text,storage_key text,status text);
    CREATE TABLE platform_agreement_acceptances(id text,lender_id text,title text,version text,agreement_type text);
    CREATE TABLE agreement_register_actions(acceptance_id text,agency_contract_id text,action text);
-   CREATE TABLE lender_agency_contracts(id text,lender_id text,version text,superseded_at timestamptz);
+   CREATE TABLE lender_agency_contracts(id text PRIMARY KEY,lender_id text,snapshot jsonb,superseded_at timestamptz);
    CREATE TABLE lender_agency_signatures(contract_id text);
    INSERT INTO users(id,first_name,last_name) VALUES('${(admin as any).id}','Test','Operator');
    INSERT INTO lender_orgs VALUES('${lender}','Synthetic Lender','${(admin as any).id}'),('${other}','Other Lender','${(admin as any).id}');
@@ -133,7 +133,7 @@ describe('payment partner correspondence acceptance',()=>{
  });
  it('excludes withdrawn agency agreements and never downgrades delivered mail to sent',async()=>{
   const agreement='70000000-0000-4000-8000-000000000001';
-  await db.query('INSERT INTO lender_agency_contracts(id,lender_id,version) VALUES($1,$2,$3)',[agreement,lender,'1']);
+  await db.query('INSERT INTO lender_agency_contracts(id,lender_id,snapshot) VALUES($1,$2,$3::jsonb)',[agreement,lender,JSON.stringify({version:'1'})]);
   await db.query('INSERT INTO lender_agency_signatures(contract_id) VALUES($1),($1)',[agreement]);
   await db.query("INSERT INTO agreement_register_actions(agency_contract_id,action) VALUES($1,'WITHDRAW')",[agreement]);
   expect((await service.catalog(admin,lender)).find(d=>d.id===agreement)?.restricted).toContain('withdrawn');

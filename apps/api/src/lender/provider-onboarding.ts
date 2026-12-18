@@ -321,7 +321,7 @@ export class ProviderOnboardingService {
 
   private async indexSignedDocuments(actor:AuthUser,lenderId:string) {
     const signed=await this.pool.query(`SELECT c.id,'agency' AS source,'XTRACASH_AGENCY_SAAS' AS type,
-       'Lender agency agreement' AS title,c.version,max(s.signed_at) AS signed_at,
+       'Lender agency agreement' AS title,c.snapshot->>'version' AS version,max(s.signed_at) AS signed_at,
        string_agg(concat_ws(' ',u.first_name,u.last_name),', ' ORDER BY s.side) AS signed_by
       FROM lender_agency_contracts c JOIN lender_agency_signatures s ON s.contract_id=c.id
       JOIN users u ON u.id=s.user_id WHERE c.lender_id=$1 AND c.superseded_at IS NULL
