@@ -29,6 +29,21 @@ async function main() {
     assert.equal(rotated.status, 200); assert(rotated.headers.get('set-cookie').includes('rotated-access'));
     const logout = await proxy(req('auth/logout', 'POST', {}, { cookie: '__Host-xtra-refresh=rotated-refresh' }), ctx('auth/logout'));
     assert(logout.headers.get('set-cookie').includes('Max-Age=0'));
+    // A subsequent account must replace both cookies, and requests without
+    // those cookies must never fall back to the previous user's identity.
+    global.fetch = async () => Response.json({ accessToken: 'lender-access', refreshToken: 'lender-refresh' });
+    const secondLogin = await proxy(req('auth/login', 'POST', {}), ctx('auth/login'));
+    assert(secondLogin.headers.get('set-cookie').includes('lender-access'));
+    assert(secondLogin.headers.get('set-cookie').includes('lender-refresh'));
+    assert(!secondLogin.headers.get('set-cookie').includes('rotated-access'));
+    global.fetch = async (url, options) => {
+      auth = options.headers.get('authorization');
+      return auth === 'Bearer lender-access' ? Response.json({ id: 'lender' }) : Response.json({}, { status: 401 });
+    };
+    const lender = await proxy(req('me', 'GET', undefined, { cookie: '__Host-xtra-access=lender-access' }), ctx('me'));
+    assert.equal((await lender.json()).id, 'lender');
+    const signedOut = await proxy(req('me', 'GET'), ctx('me'));
+    assert.equal(signedOut.status, 401); assert.equal(auth, null);
     calls = 0;
     global.fetch = async () => { calls++; return new Response('The deployment is currently unavailable SERVICE_UNAVAILABLE internal-request-id', { status: 503 }); };
     const unavailable = await proxy(req('personal-loans/verification', 'POST', {}), ctx('personal-loans/verification'));

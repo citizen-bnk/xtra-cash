@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Alert, Button, Field, Input, PasswordResetLink, useAuth } from '@xtra/ui';
+import { Alert, Button, Field, Input, Loading, PasswordResetLink, useAction, useAuth } from '@xtra/ui';
 import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, IdCard, LockKeyhole, Mail, Phone, UserRound } from 'lucide-react';
 import { GoogleAccess } from './GoogleAccess';
 import { SaIdDetails } from './SaIdDetails';
@@ -13,7 +13,11 @@ export function safeNext(value: string | null, fallback = '/app') {
 }
 export function QuickAccess({ initialRegister = false }: { initialRegister?: boolean }) {
   const params = useSearchParams(), router = useRouter();
-  const { client, refreshMe } = useAuth();
+  const { client, refreshMe, me, loading } = useAuth();
+  const switchAccount = useAction(async () => {
+    await client.request('POST', '/auth/logout', {});
+    window.location.reload();
+  });
   const register = initialRegister;
   const [stage, setStage] = useState(register ? 0 : 1);
   const [identifier, setIdentifier] = useState(''), [fullName, setFullName] = useState(''), [idNumber, setIdNumber] = useState(''), [mobile, setMobile] = useState(''), [email, setEmail] = useState('');
@@ -51,6 +55,14 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not continue.'); }
     finally { setBusy(false); }
   }
+  if (loading) return <Loading/>;
+  if (me) return <div className="mx-auto max-w-md space-y-4">
+    <h1 className="text-2xl font-bold">You’re signed in</h1>
+    <p className="break-words text-sm text-muted">{me.email}</p>
+    <Button className="w-full" onClick={() => window.location.assign(safeNext(params.get('next'), homeFor(me)))}>Continue to my account</Button>
+    <Button className="w-full" variant="secondary" loading={switchAccount.loading} onClick={() => void switchAccount.run()}>Sign in with another account</Button>
+    {switchAccount.error && <Alert tone="red">Couldn’t sign out. Check your connection and try again.</Alert>}
+  </div>;
   if (register && stage === 0) return <div className="mx-auto w-full max-w-md animate-fade-in">
     <div className="mb-6 text-center"><p className="text-[11px] font-extrabold uppercase tracking-[.16em] text-[#9b14bc]">Welcome to XTRA-CASH</p><h1 className="mt-2 text-3xl font-extrabold tracking-tight text-[#28133b]">A simpler way to get started</h1><p className="mt-2 text-sm leading-relaxed text-slate-600">Create your customer account in a few quick steps.</p></div>
     <button type="button" onClick={() => setStage(1)} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#7500bb] via-[#a600d4] to-[#d91f63] px-5 text-left font-extrabold text-white shadow-[0_10px_26px_rgba(117,0,187,.2)] transition hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7500bb]">Create customer account <ArrowRight className="h-5 w-5" /></button>

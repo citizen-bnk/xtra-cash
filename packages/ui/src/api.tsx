@@ -66,6 +66,32 @@ export function ApiProvider({ baseUrl, storageKey, children }: { baseUrl: string
     refreshMe();
   }, [refreshMe]);
 
+  // Cookies are shared between tabs. Reload on an identity change so all
+  // account-specific data and forms are discarded together.
+  useEffect(() => {
+    if (loading) return;
+    let active = true, checking = false;
+    const check = async () => {
+      if (document.hidden || checking) return;
+      checking = true;
+      try {
+        const current = await client.auth.me();
+        if (active && current.id !== me?.id) window.location.reload();
+      } catch (e) {
+        if (active && me && e instanceof ApiError && e.status === 401) window.location.reload();
+      } finally { checking = false; }
+    };
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('pageshow', check);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('pageshow', check);
+    };
+  }, [client, loading, me?.id]);
+
   const logout = useCallback(async () => {
     authVersion.current++;
     await client.auth.logout();
