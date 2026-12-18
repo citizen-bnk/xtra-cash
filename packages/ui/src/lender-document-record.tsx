@@ -37,20 +37,23 @@ export function LenderDocumentRecord({doc, endpoint, onChange, onReplace, review
     setPanel(null);await onChange();
   });
   const actions:RecordAction[]=[
+    {label:'Preview',icon:Eye,onSelect:()=>void preview()},
+    ...(onReplace?[{label:'Replace',icon:RefreshCw,onSelect:onReplace}]:[]),
     {label:'Process with AI',icon:RefreshCw,onSelect:()=>{setError('');void process.run();}},
     ...(doc.extracted?[{label:'Read AI summary',onSelect:()=>{setResult(doc);setPanel('summary');}}]:[]),
     ...reviewActions,
     {label:'Delete file',onSelect:()=>setPanel('delete')},
   ];
   function close(){setPanel(null);setObjectUrl('');setError('');}
-  return <div className="flex flex-wrap items-center gap-2 border-b border-line py-3">
+  return <div className="flex min-w-0 items-center gap-2 border-b border-line py-3 sm:flex-wrap">
     <FileText size={18} className="shrink-0 text-brand-purple"/>
     <div className="min-w-0 flex-1"><p className="break-words text-sm font-semibold">{doc.fileName}</p>
       <p className="text-xs text-muted">v{doc.version??1} · {new Date(doc.createdAt).toLocaleDateString()}</p></div>
-    <StatusBadge status={doc.status}/>
-    <Button size="sm" variant="secondary" onClick={()=>void preview()}><Eye size={15}/> Preview</Button>
-    {onReplace&&<Button size="sm" variant="secondary" onClick={onReplace}>Replace</Button>}
-    <RecordActions actions={actions} label={'Actions for '+doc.fileName}/>
+    <div className="hidden sm:block"><StatusBadge status={doc.status}/></div>
+    <span className="shrink-0 sm:hidden"><StatusBadge status={doc.status}/></span>
+    <Button className="hidden sm:inline-flex" size="sm" variant="secondary" onClick={()=>void preview()}><Eye size={15}/> Preview</Button>
+    {onReplace&&<Button className="hidden sm:inline-flex" size="sm" variant="secondary" onClick={onReplace}>Replace</Button>}
+    <div className="shrink-0"><RecordActions actions={actions} label={'Actions for '+doc.fileName}/></div>
     <Modal open={panel==='preview'} title={doc.fileName} onClose={close}>
       {loading&&<p className="text-sm">Loading preview…</p>}
       {error&&<Alert tone="red">{error}</Alert>}
