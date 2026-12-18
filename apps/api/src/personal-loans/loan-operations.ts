@@ -597,6 +597,11 @@ export class LoanOperationsService {
         SELECT id,body,sender_id,created_at FROM application_lender_messages
         WHERE application_id=${id} AND lender_id=${lenderId} ORDER BY created_at DESC,id DESC LIMIT 100
       ) recent ORDER BY created_at,id`);
+    if(result.rows.length && !a.supportSessionId){
+      const keys=result.rows.map(row=>'loan-message:'+row.id);
+      await this.db.execute(sql`UPDATE activity_notifications SET message_opened_at=now(),read_at=COALESCE(read_at,now())
+        WHERE user_id=${a.id} AND message_opened_at IS NULL AND event_key IN (${sql.join(keys.map(k=>sql`${k}`),sql`,`)})`);
+    }
     return result.rows.map(row => ({ id: row.id, body: row.body, mine: row.sender_id === a.id, createdAt: row.created_at }));
   }
 
@@ -613,7 +618,7 @@ export class LoanOperationsService {
       }
       const fromApplicant = app.userId === a.id;
       const recipient = fromApplicant ? lender.ownerUserId : app.userId;
-      const path = fromApplicant ? `/lender/applications/${id}` : `/app/applications/${id}`;
+      const path = `/app/partner-inbox?application=${id}&lender=${lenderId}&message=${inserted.rows[0].id}`;
       await tx.execute(sql`INSERT INTO activity_notifications(user_id,event_key,application_id,title,body,path,cta,owner)
         VALUES(${recipient},${'loan-message:' + inserted.rows[0].id},${id},${fromApplicant ? 'Applicant sent you a message' : 'Your lender sent you a message'},
         ${'Open your loan application to read and reply.'},${path},'Open messages',${fromApplicant ? 'Lender' : 'Applicant'}) ON CONFLICT DO NOTHING`);

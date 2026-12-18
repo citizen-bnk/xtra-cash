@@ -1,4 +1,5 @@
 'use client';
+import { InboxReminder } from '@/components/InboxReminder';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { RequireRole } from '@/lib/guard';
@@ -41,7 +42,8 @@ export default function ConsumerLayout({ children }: { children: React.ReactNode
   const immersiveAssistant = pathname === '/app/assistant';
 
   return (
-    <RequireRole roles={['CONSUMER', 'AFFILIATE', 'LENDER', 'ADMIN', 'SUPER_ADMIN']} signedOutRoute={pathname.startsWith("/app/applications/") || ["/app/pay", "/app/wallet"].includes(pathname) ? "/login" : "/onboarding"}>
+    <RequireRole roles={['CONSUMER', 'AFFILIATE', 'LENDER', 'ADMIN', 'SUPER_ADMIN']} signedOutRoute={pathname.startsWith("/app/applications/") || ["/app/partner-inbox", "/app/pay", "/app/wallet"].includes(pathname) ? "/login" : "/onboarding"}>
+      <InboxReminder />
       <MarketingLocationObserver />
       <UsageTracker area="CUSTOMER" screen={`app.${pathname.split('/').filter(Boolean)[1] ?? 'home'}`} />
       <div className={`xc-app-theme xc-customer-app min-h-[100dvh] ${immersiveAssistant ? '' : 'pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))]'} ${immersiveHome || immersiveAssistant ? '' : 'bg-[#f5f0fa]'}`}>

@@ -1,4 +1,5 @@
 'use client';
+import { InboxReminder } from '@/components/InboxReminder';
 import { Activity, BadgeCheck, Banknote, FileStack, Inbox, LayoutDashboard, Tags } from 'lucide-react';
 import { RequireRole } from '@/lib/guard';
 import { LenderGate } from '@/components/LenderGate';
@@ -18,5 +19,5 @@ const NAV: NavItem[] = [
   { href: '/lender/ai', label: 'XTRA-Lender-AI', short: 'Lender AI', icon: Tags, feature: 'personalLoans' },
 ];
 export default function LenderLayout({ children }: { children: React.ReactNode }) {
-  return <RequireRole roles={['LENDER']}><LenderGate nav={NAV} footer={<LenderPersonalAccess/>}>{children}</LenderGate></RequireRole>;
+  return <RequireRole roles={['LENDER']}><InboxReminder/><LenderGate nav={NAV} footer={<LenderPersonalAccess/>}>{children}</LenderGate></RequireRole>;
 }

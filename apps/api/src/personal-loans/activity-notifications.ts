@@ -16,7 +16,9 @@ import { lenderInviteId, lenderInviteToken, lenderPortalPath } from '../lender/o
 import { notificationEmail } from './notification-email';
 import { formatWalletDepositDetails, WALLET_DEPOSIT_SETTINGS_KEY } from '../common/wallet-deposit-settings';
 
+export const inboxPath = /^\/app\/partner-inbox\?(?:case=[\w-]{1,80}(?:&message=[a-f0-9-]{36})?|application=[\w-]{1,80}&lender=[\w-]{1,80}&message=[a-f0-9-]{36})$/i;
 export function notificationUrl(path: string): string {
+  if(inboxPath.test(path)) return new URL(path,process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com').toString();
   if (/^\/lender\/inbox\?case=[0-9a-f-]{36}&message=[0-9a-f-]{36}$/i.test(path))
     return new URL(path,process.env.LENDER_APP_URL || process.env.CUSTOMER_APP_URL || 'https://xtra-cash.com').toString();
   if (/^\/(?:lender\/accreditation|lenders\/[0-9a-f-]{36})#agency-agreement$/i.test(path)) {
@@ -86,6 +88,32 @@ export class ActivityNotifications {
     const result = await this.pool.query('SELECT channel,status,error_code,count(*)::int AS count FROM notification_deliveries GROUP BY channel,status,error_code');
     return { configuration: this.configuration(), counts: result.rows };
   }
+  async queueInboxReminders() {
+    await this.pool.query(`
+      WITH clock AS (SELECT now() AT TIME ZONE 'Africa/Johannesburg' AS local_time),
+      due AS (
+        SELECT DISTINCT ON (p.user_id) p.*,to_char(local_time,'YYYY-MM-DD-HH24') AS slot
+        FROM pending_inbox_mail p CROSS JOIN clock
+        WHERE extract(hour FROM local_time) IN (9,17) AND p.created_at<=now()-interval '1 hour'
+        ORDER BY p.user_id,p.created_at DESC,p.path
+      )
+      INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+      SELECT user_id,'mail-reminder:'||slot,'Unread XTRA-CASH message',
+        'You have an unread message waiting in your inbox.',path,'Read message',owner FROM due
+      ON CONFLICT(user_id,event_key) DO NOTHING
+    `);
+  }
+  async pendingMail(a:AuthUser) {
+    if(a.supportSessionId)return null;
+    const {rows}=await this.pool.query(`
+      SELECT n.id,n.path FROM activity_notifications n JOIN pending_inbox_mail p
+       ON p.user_id=n.user_id AND p.path=n.path
+      WHERE n.user_id=$1 AND n.event_key LIKE 'mail-reminder:%'
+       AND n.created_at>now()-interval '8 hours'
+      ORDER BY n.created_at DESC LIMIT 1`,[a.id]);
+    const n=rows[0];
+    return n && inboxPath.test(n.path)?n:{};
+  }
   async process(limit = 8) {
     const config = this.configuration();
     await this.pool.query('SELECT reconcile_agency_workflow()');
@@ -104,6 +132,13 @@ export class ActivityNotifications {
       }
       let status = 'ACCEPTED', code: string | null = null, reference: string | null = null;
       try {
+        if (/^(mail-reminder|partner-inbox|loan-message):/.test(row.event_key) && row.path.startsWith('/app/partner-inbox')) {
+          const open=await this.pool.query('SELECT 1 FROM pending_inbox_mail WHERE user_id=$1 AND path=$2 LIMIT 1',[row.user_id,row.path]);
+          if(!open.rows.length || (row.event_key.startsWith('mail-reminder:') && Date.now()-new Date(row.created_at).getTime()>8*3600000)){
+            await this.pool.query("UPDATE notification_deliveries SET status='UNAVAILABLE',attempts=8,error_code='MAIL_CLOSED',lease_until=NULL WHERE id=$1",[job.id]);
+            return;
+          }
+        }
         if (row.path.startsWith('/lender-invite/')) {
           const invite = await this.pool.query("SELECT i.id FROM lender_onboarding_invites i JOIN lender_orgs l ON l.id=i.lender_id WHERE i.id::text=$1 AND l.owner_user_id=$2 AND i.expires_at>now() AND i.claimed_at IS NULL AND i.revoked_at IS NULL", [row.path.slice('/lender-invite/'.length),row.user_id]);
           if (!invite.rows.length) {
@@ -176,7 +211,7 @@ export class ActivityNotifications {
         } else {
           await webpush.sendNotification(JSON.parse(decryptIdentity(row.payload_encrypted)),
             JSON.stringify({ type: 'ACCOUNT_ACTIVITY', notificationId: row.notification_id,
-              ...(String(row.event_key).startsWith('agency-') ? {
+              ...(inboxPath.test(row.path)?{title:'XTRA-CASH inbox',body:'Open your unread message.'}:String(row.event_key).startsWith('agency-') ? {
                 title: 'XTRA-CASH agreement update', body: 'Open the agreement to review its signing status.',
               } : { title: 'XTRA-CASH account update', body: 'Open XTRA-CASH to view your loan or wallet update.' }), url }),
             { TTL: 3600, timeout: 7000, urgency: 'normal', vapidDetails: {
@@ -271,6 +306,7 @@ export class NotificationDispatchInterceptor implements NestInterceptor {
 @Controller('notifications')
 export class ActivityNotificationController {
   constructor(private service: ActivityNotifications) {}
+  @Get('pending-mail') pendingMail(@CurrentUser() actor:AuthUser){return this.service.pendingMail(actor);}
   @Get('configuration') configuration() { return this.service.configuration(); }
   @Post('devices') device(@CurrentUser() actor: AuthUser, @Body() body: unknown) { return this.service.device(actor.id, body); }
   @Delete('devices') remove(@CurrentUser() actor: AuthUser, @Body() body: unknown) { return this.service.remove(actor.id, body); }
@@ -279,6 +315,8 @@ export class ActivityNotificationController {
     const given = Buffer.from(auth), expected = Buffer.from('Bearer ' + (process.env.CRON_SECRET || ''));
     if (!process.env.CRON_SECRET || given.length !== expected.length || !timingSafeEqual(given,expected))
       throw new UnauthorizedException();
+    if([7,15].includes(new Date().getUTCHours()) && new Date().getUTCMinutes()%5===0)
+      await this.service.queueInboxReminders().catch(()=>console.error('Inbox reminder scheduling failed'));
     return this.service.process(20);
   }
 }

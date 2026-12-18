@@ -38,15 +38,17 @@ function accountAlertUrl(value) {
   try {
     const url = new URL(value);
     const allowedOrigin = [self.location.origin, 'https://xtra-cash.com', 'https://www.xtra-cash.com', 'https://admin.xtra-cash.com'].includes(url.origin);
+    if (allowedOrigin && /^\/(?:app\/partner-inbox|lender\/inbox)$/.test(url.pathname)) return url.href;
     if (allowedOrigin && /^\/(?:app\/(?:(?:applications|loans)\/[A-Za-z0-9-]+|pay|wallet)|lender\/(?:accreditation|applications\/[A-Za-z0-9-]+)|applications\/[A-Za-z0-9-]+|money)$/.test(url.pathname)) return url.href;
   } catch {}
 }
 self.addEventListener('push', event => {
   let data; try { data = event.data.json(); } catch { return; }
   if (data?.type === 'ACCOUNT_ACTIVITY' && accountAlertUrl(data.url)) {
+    const inbox = new URL(data.url).pathname.endsWith('inbox');
     const agreement = new URL(data.url).hash === '#agency-agreement';
-    event.waitUntil(self.registration.showNotification(agreement ? 'XTRA-CASH agreement update' : 'XTRA-CASH account update', {
-      body: agreement ? 'Open agreement to review and sign.' : 'Open XTRA-CASH to view your update.', icon: '/icons/icon-192.png',
+    event.waitUntil(self.registration.showNotification(inbox ? 'XTRA-CASH inbox' : agreement ? 'XTRA-CASH agreement update' : 'XTRA-CASH account update', {
+      body: inbox ? 'Open your unread message.' : agreement ? 'Open agreement to review and sign.' : 'Open XTRA-CASH to view your update.', icon: '/icons/icon-192.png',
       tag: 'account-' + data.notificationId, data: { accountUrl: data.url },
     }));
     return;

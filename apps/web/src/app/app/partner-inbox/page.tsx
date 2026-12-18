@@ -1,16 +1,30 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Field, Input, Loading, Modal, PageHeader, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { OfferConversation, Alert, Button, Card, Field, Input, Loading, Modal, PageHeader, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 type Message={id:string;direction:string;sender:string|null;recipient:string|null;subject:string;body:string;status:string;created_at:string};
 type Inbox={entity:string;case:{inbox_enabled:boolean;inbox_address:string|null}|null;canDraft:boolean;messages:Message[]};
 
 export default function Page() {
+ const [params,setParams]=useState<URLSearchParams>();
+ useEffect(()=>setParams(new URLSearchParams(window.location.search)),[]);
+ if(!params)return <Loading/>;
+ const application=params.get('application'),lender=params.get('lender'),message=params.get('message');
+ if(application&&lender&&message&&[application,lender,message].every(x=>/^[\w-]{1,80}$/.test(x))){
+   return <Card className="mx-auto max-w-2xl space-y-3">
+    <PageHeader title="Loan messages"/>
+    <OfferConversation applicationId={application} lenderId={lender} focusId={message}/>
+   </Card>;
+ }
+ return <PartnerInbox/>;
+}
+
+function PartnerInbox() {
  const cases=useApi(c=>c.request<{id:string;name:string}[]>('GET','/partner-compliance/mine'));
  const [selected,setSelected]=useState('');
  useEffect(()=>{if(!cases.data?.length)return;
   const requested=new URLSearchParams(window.location.search).get('case');
-  setSelected(cases.data.find(c=>c.id===requested)?.id??cases.data[0]!.id);
+  setSelected(requested ? cases.data.find(c=>c.id===requested)?.id??'' : cases.data[0]!.id);
  },[cases.data]);
  return <div className="mx-auto max-w-3xl space-y-4 p-4">
   <PageHeader title="Partner inbox"/>
@@ -19,6 +33,7 @@ export default function Page() {
   {cases.data?.length===0&&<p className="text-sm">No partner inboxes are linked to this account.</p>}
   {!!cases.data?.length&&cases.data.length>1&&<select className="w-full rounded-xl border border-line p-3" value={selected} onChange={e=>setSelected(e.target.value)}>
    {cases.data.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+  {!!cases.data?.length&&!selected&&<Alert tone="amber">This inbox is unavailable for this account.</Alert>}
   {selected&&<InboxView key={selected} id={selected}/>}
  </div>;
 }
@@ -32,7 +47,7 @@ function InboxView({id}:{id:string}) {
  const opened=useRef(false);
  const sync=useAction(async()=>{const r=await client.request<{imported:number}>('POST',path+'/inbox/sync',{});
   await inbox.reload();return r;});
- const read=useAction(async(m:Message)=>{
+ const read=useAction(async(m:Pick<Message,'id'|'sender'>)=>{
   const content=await client.request<{subject:string;body:string;held:boolean;privateMessage?:boolean;links?:string[];linkLabels?:string[]}>('GET',path+'/messages/'+m.id+'/read');
   setReading({...content,id:m.id,sender:m.sender});setSubject('Re: '+content.subject);setBody('');setReplying(false);
  });
@@ -46,7 +61,7 @@ function InboxView({id}:{id:string}) {
  useEffect(()=>{
   const requested=new URLSearchParams(window.location.search).get('message');
   const message=inbox.data?.messages.find(m=>m.id===requested&&m.direction==='INBOUND');
-  if(message&&!opened.current){opened.current=true;void read.run(message);}
+  if(requested&&/^[a-f0-9-]{36}$/i.test(requested)&&inbox.data&&!opened.current){opened.current=true;void read.run(message??{id:requested,sender:null});}
  },[inbox.data]);
  return <Card className="space-y-3">
   <div className="flex items-center justify-between gap-2"><div><h2 className="font-bold">{inbox.data?.entity??'Partner inbox'}</h2>

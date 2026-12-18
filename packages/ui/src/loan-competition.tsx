@@ -198,10 +198,12 @@ export function CompetitionRelease({
 }
 type CandidateOffer = { lenderId: string; selectionIssue: string | null; amountCents: number; termMonths: number; repaymentDays?: 1 | 7 | 30 | null; id: string; rank: number; lenderName: string; offerName: string; monthlyInterestRateBps: number; initiationFeeCents: number; monthlyServiceFeeCents: number; monthlyInstallmentCents: number; totalRepayableCents: number; costOfCreditCents: number };
 
-export function OfferConversation({ applicationId, lenderId }: { applicationId: string; lenderId: string }) {
+export function OfferConversation({ applicationId, lenderId, focusId }: { applicationId: string; lenderId: string; focusId?: string }) {
   const { client } = useAuth();
   const path = `/loan-operations/competitions/${applicationId}/lenders/${lenderId}/messages`;
   const messages = useApi(c => c.request<{id: string; body: string; mine: boolean; createdAt: string}[]>('GET', path), [path]);
+  const focused=messages.data?.some(m=>m.id===focusId);
+  useEffect(()=>{if(focusId&&focused)document.getElementById('mail-'+focusId)?.scrollIntoView({block:'center'});},[focusId,focused]);
   const [body, setBody] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [key, setKey] = useState<string | null>(null);
   useEffect(() => {
@@ -222,7 +224,7 @@ export function OfferConversation({ applicationId, lenderId }: { applicationId: 
     <div className="max-h-72 space-y-3 overflow-y-auto" aria-live="polite" aria-label="Conversation messages">
       {messages.loading && !messages.data && <p className="text-sm text-muted">Loading messages…</p>}
       {messages.data?.length === 0 && <p className="text-sm text-muted">Start a conversation about this offer.</p>}
-      {messages.data?.map(message => <div key={message.id} className={`rounded-xl p-3 text-sm ${message.mine ? 'ml-6 bg-purple-50' : 'mr-6 bg-surface'}`}><p className="mb-1 text-xs text-muted">{message.mine ? 'You' : 'Reply'} · {new Date(message.createdAt).toLocaleString('en-ZA')}</p><p className="whitespace-pre-wrap break-words">{message.body}</p></div>)}
+      {messages.data?.map(message => <div key={message.id} id={'mail-'+message.id} className={`rounded-xl p-3 text-sm ${message.id===focusId?"ring-2 ring-inset ring-purple-500":""} ${message.mine ? 'ml-6 bg-purple-50' : 'mr-6 bg-surface'}`}><p className="mb-1 text-xs text-muted">{message.mine ? 'You' : 'Reply'} · {new Date(message.createdAt).toLocaleString('en-ZA')}</p><p className="whitespace-pre-wrap break-words">{message.body}</p></div>)}
     </div>
     <Field label="Your message"><Textarea maxLength={2000} value={body} disabled={busy} onChange={e => { setBody(e.target.value); setKey(null); }} /></Field>
     <Button loading={busy} disabled={!body.trim() || busy} onClick={() => void send()}><MessageCircle size={16} /> Send message</Button>
