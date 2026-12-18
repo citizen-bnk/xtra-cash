@@ -1,3 +1,4 @@
+import { PaymentPartnerCorrespondence } from './payment-partner-correspondence';
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, Headers, HttpCode, Injectable, NotFoundException, Param, Post, Put, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -52,7 +53,7 @@ function portal(name:'VERIFLOW'|'CLICK2PAY') {
 type Case = { id:string; entity_key:string; lender_id:string|null; provider_reference:string|null; tasks:Record<string,{status:string;evidence?:string;assignee?:string;personRole?:string;userId?:string;by:string;at:string}>; inbox_address:string|null; inbox_enabled:boolean; inbox_opt_in_ref:string|null; inbox_provider_ref:string|null; office_copy_email:string|null };
 @Injectable()
 export class PartnerCompliance {
- constructor(@InjectDb() private db:Db, private audit:AuditService) {}
+ constructor(@InjectDb() private db:Db, private audit:AuditService, private partnerMail:PaymentPartnerCorrespondence) {}
  private async access(actor:AuthUser, key:string, tx:DbOrTx=this.db) {
   if(actor.supportSessionId) throw new ForbiddenException('Use your own account for partner compliance.');
   const office=actor.roles.some(r=>r==='ADMIN'||r==='SUPER_ADMIN');
@@ -733,6 +734,7 @@ export class PartnerCompliance {
   if(!raw||typeof id!=='string'||typeof ts!=='string'||typeof sig!=='string'||!/^\d{10}$/.test(ts)||Math.abs(Date.now()/1000-Number(ts))>300) throw new UnauthorizedException();
   const mac=createHmac('sha256',Buffer.from(secret.slice(6),'base64')).update(id+'.'+ts+'.').update(raw).digest();
   if(!sig.split(' ').some(s=>{const b=Buffer.from(s.replace(/^v1,/,''),'base64');return s.startsWith('v1,')&&b.length===mac.length&&timingSafeEqual(b,mac);})) throw new UnauthorizedException();
+  await this.partnerMail.deliveryEvent(input);
   const event=z.object({type:z.literal('email.received'),data:z.object({email_id:z.string().uuid(),to:z.array(z.string()),from:z.string().max(254),message_id:z.string().max(254).optional(),subject:z.string().max(1000).optional()})}).safeParse(input);
   if(!event.success) return {accepted:false};
   const recipients=event.data.data.to.map(s=>s.trim().toLowerCase());

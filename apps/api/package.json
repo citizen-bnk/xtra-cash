@@ -14,7 +14,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "ts-node --transpile-only src/db/migrate.ts",
     "seed": "ts-node --transpile-only src/db/seed.ts",
-    "test": "jest --runInBand",
+    "test": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runInBand",
     "test:personal": "node test/personal-flow.cjs",
     "test:lender": "node test/lender-performance.cjs",
     "test:access": "node test/access-flow.cjs && node test/browser-session.cjs",

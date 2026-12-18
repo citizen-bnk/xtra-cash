@@ -522,13 +522,13 @@ export class ProviderOnboardingController {
   @Post('provider-onboarding/cases/:caseId/share-documents')
   shareDocuments(@CurrentUser() actor:AuthUser,@Param('caseId') id:string,@Body() body:unknown){
     const input=parse(z.object({documents:z.array(z.object({sourceKind:z.enum(['ACCREDITATION','AGREEMENT','LEGAL_ACCEPTANCE']),documentId:z.string().uuid()}).strict()).min(1).max(12)}).strict(),body);
-    return this.service.shareSelectedDocuments(actor,id,input);
+    throw new BadRequestException('Open Payment Partner Correspondence to draft, review and send these files.');
   }
   @Get('provider-onboarding/cases/:caseId/email-settings')
   packageEmailSettings(@CurrentUser() actor:AuthUser,@Param('caseId') id:string){return this.service.packageEmailSettings(actor,id);}
   @Post('provider-onboarding/cases/:caseId/documents/send') sendDocuments(@CurrentUser() actor:AuthUser,@Param('caseId') id:string,@Body() body:unknown) {
     const input=parse(z.object({recipient:z.email().max(254),documentIds:z.array(z.string().uuid()).min(1).max(12)}).strict(),body);
-    return this.service.sendDocumentPackage(actor,id,input);
+    throw new BadRequestException('Open Payment Partner Correspondence to review and explicitly send the email.');
   }
   @Put('provider-platforms/:platformId') updatePlatform(@CurrentUser() actor:AuthUser,@Param('platformId') id:string,@Body() body:unknown) {
     const input=parse(z.object({status:z.enum(['PROPOSAL_ONLY','CONFIRMATION_REQUIRED','CONFIRMED','SANDBOX_READY','PRODUCTION_APPROVED','SUSPENDED']),sourceNote:z.string().trim().min(3).max(2000),evidenceUrl:z.string().url().max(2000).optional()}).strict(),body);

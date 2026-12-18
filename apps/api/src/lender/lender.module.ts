@@ -1,3 +1,4 @@
+import { PaymentPartnerMailJobsController, PaymentPartnerCorrespondence, PaymentPartnerCorrespondenceController, PartnerMailTransport } from './payment-partner-correspondence';
 import { PartnerCompliance, PartnerComplianceController } from './partner-compliance';
 import { ProviderOnboardingService, ProviderOnboardingController } from './provider-onboarding';
 import { LenderLogos, LenderLogoController, OfficeLogoController } from './lender-logo';
@@ -14,8 +15,8 @@ import { LenderOnboarding, LenderOnboardingController } from './onboarding';
 
 @Module({
   imports: [ConsumerModule, PaydayModule],
-  controllers: [PartnerComplianceController, ProviderOnboardingController, LenderLogoController, OfficeLogoController, LenderController, LenderOnboardingController, LenderAgencyContractController, OfficeAgencyContractController, OfficeAgencyContractListController, LenderPlatformAgreementsController, AdminPlatformAgreementsController],
-  providers: [PartnerCompliance, ProviderOnboardingService, LenderLogos, LenderService, OfferAssistantService, LenderOnboarding, LenderAgencyContracts, PlatformAgreementsService],
+  controllers: [PaymentPartnerMailJobsController, PaymentPartnerCorrespondenceController,PartnerComplianceController, ProviderOnboardingController, LenderLogoController, OfficeLogoController, LenderController, LenderOnboardingController, LenderAgencyContractController, OfficeAgencyContractController, OfficeAgencyContractListController, LenderPlatformAgreementsController, AdminPlatformAgreementsController],
+  providers: [PaymentPartnerCorrespondence, PartnerMailTransport,PartnerCompliance, ProviderOnboardingService, LenderLogos, LenderService, OfferAssistantService, LenderOnboarding, LenderAgencyContracts, PlatformAgreementsService],
   exports: [LenderService],
 })
 export class LenderModule {}

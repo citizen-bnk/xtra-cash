@@ -45,6 +45,10 @@
     {
       "path": "/jobs/marketing-publishing",
       "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/payment-partner-mail/process",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

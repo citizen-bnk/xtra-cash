@@ -1,4 +1,6 @@
 'use client';
+import { PaymentPartnerMail, PartnerSignedDocuments, type MailRef } from './PaymentPartnerMail';
+
 import Link from 'next/link';
 import { FeeCommitment } from './FeeCommitment';
 import { ProviderAgreements } from './ProviderAgreements';
@@ -21,6 +23,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
     toast('Replacement uploaded as a new version');await lender.reload();
   });
   const lender = useApi((c) => c.admin.lender(id), [id]);
+  const [mailFiles,setMailFiles]=useState<MailRef[]>([]),[mailOpen,setMailOpen]=useState(0);
   const documentView = useDocumentView(lender.data?.documents ?? []);
   const invitation = useApi(c => c.request<{ status: string | null; error_code: string | null; claimed_at: string | null } | null>(
     'GET', '/lender-onboarding/organisations/' + id + '/invitation-delivery'), [id]);
@@ -140,6 +143,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
           <div className="flex justify-end gap-2"><Button variant="secondary" disabled={saveCompanyDetails.loading} onClick={()=>setCompanyEdit(null)}>Cancel</Button><Button loading={saveCompanyDetails.loading} disabled={companyEdit.name.trim().length<2||companyEdit.registrationNumber.trim().length<6} onClick={()=>saveCompanyDetails.run()}>Save correction</Button></div>
         </div>
       </Modal>}
+      <PaymentPartnerMail lenderId={id} lenderName={l.name} selected={mailFiles} openSignal={mailOpen} onDrafted={()=>setMailFiles([])}/>
       <PartnerChecklist entityKey={id} office />
       {l.agencyOnboarding && <LogoEditor lenderId={id}/>}
       {(l.agencyOnboarding || l.accreditationStatus === 'ACCREDITED') && <AgencyContract lenderId={id} />}
@@ -166,7 +170,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
       </div>
       <div id="lender-review" className="grid gap-6 lg:grid-cols-2">
         <Card id="accreditation-documents">
-          <h2 className="mb-3 font-bold">Accreditation documents</h2>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="font-bold">Documents</h2><Button size="sm" variant="secondary" disabled={!mailFiles.length} onClick={()=>{setMailOpen(n=>n+1);}}>Draft email to payment partner ({mailFiles.length})</Button></div>
           <input ref={replacement} type="file" className="hidden" accept="application/pdf,image/jpeg,image/png"
             onChange={e=>{const file=e.target.files?.[0];if(file)void replaceDocument.run(file);e.currentTarget.value='';}}/>
           {replaceDocument.error&&<Alert tone="red">{replaceDocument.error}</Alert>}
@@ -178,16 +182,17 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
             {upload.error&&<Alert tone="red">{upload.error}</Alert>}
             <Button size="sm" type="submit" loading={upload.loading}>Upload for lender</Button>
           </form>
+          <PartnerSignedDocuments lenderId={id} selected={mailFiles} onChange={setMailFiles}/>
           {documentView.controls}
           {!(l.documents ?? []).some(documentView.matches) && <p className="text-sm text-muted">No documents in this view.</p>}
           <div className="divide-y divide-line">
-            {(l.documents ?? []).filter(documentView.matches).map(d=><LenderDocumentRecord key={d.id} doc={d}
+            {(l.documents ?? []).filter(documentView.matches).map(d=><div key={d.id} className="flex items-start gap-3"><input type="checkbox" aria-label={'Select '+d.fileName+' for partner email'} className="mt-5 h-5 w-5 shrink-0" checked={mailFiles.some(f=>f.id===d.id)} onChange={e=>setMailFiles(files=>e.target.checked?[...files,{kind:'ACCREDITATION',id:d.id}]:files.filter(f=>f.id!==d.id))}/><div className="min-w-0 flex-1"><LenderDocumentRecord doc={d}
               endpoint={'/admin/lenders/'+id+'/documents/'+d.id} onChange={lender.reload}
               onReplace={()=>{replacementType.current=d.type;replacement.current?.click();}}
               reviewActions={[
                 ...(d.status!=='ACCEPTED'?[{label:'Accept document',onSelect:()=>{setDocumentComment('');setDocumentDecision({id:d.id,status:'ACCEPTED',name:DOCUMENT_LABELS[d.type]});}}]:[]),
                 ...(d.status!=='REJECTED'?[{label:'Reject with comment',onSelect:()=>{setDocumentComment('');setDocumentDecision({id:d.id,status:'REJECTED',name:DOCUMENT_LABELS[d.type]});}}]:[])
-              ]}/>)}
+              ]}/></div></div>)}
           </div>
         </Card>
         <Card>

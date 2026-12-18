@@ -3,6 +3,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, Landmark, Mail, Plus, RefreshCw } from 'lucide-react';
 import { Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, StatusBadge, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { PaymentPartnerMail } from '../lenders/[id]/PaymentPartnerMail';
 import { ProviderCaseDocuments } from './ProviderCaseDocuments';
 
 type Platform={id:string;platform_key:string;name:string;service_type:string;status:string;source_note:string;evidence_url:string|null;confirmed_at:string|null};
@@ -129,7 +130,7 @@ export default function ServiceProvidersPage(){
         <Field label="Notes"><Input name="notes" maxLength={3000} defaultValue={caseEdit.notes}/></Field>
         {updateCase.error&&<Alert tone="red">{updateCase.error}</Alert>}
         <div className="flex justify-end gap-2"><Button variant="secondary" onClick={()=>setCaseEdit(null)}>Cancel</Button><Button type="submit" loading={updateCase.loading}>Save case</Button></div>
-      </form><ProviderCaseDocuments caseId={caseEdit.id} lenderId={caseEdit.lender_id} lenderName={caseEdit.lender_name} secureIntakeUrl={caseEdit.secure_intake_url}/></div>}
+      </form><ProviderCaseDocuments caseId={caseEdit.id} lenderId={caseEdit.lender_id} lenderName={caseEdit.lender_name} secureIntakeUrl={caseEdit.secure_intake_url}/><PaymentPartnerMail lenderId={caseEdit.lender_id} lenderName={caseEdit.lender_name} caseFilter={caseEdit.id}/></div>}
     </Modal>
 
     <Modal open={!!sendCase} title="Send lender referral to FlexiFusions?" onClose={()=>{if(!sendReferral.loading)setSendCase(null);}}>

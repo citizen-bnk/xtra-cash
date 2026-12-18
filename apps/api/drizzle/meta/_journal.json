@@ -568,6 +568,13 @@
       "when": 1797950010000,
       "tag": "0080_inbox_reminders",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1797950011000,
+      "tag": "0081_payment_partner_correspondence",
+      "breakpoints": true
     }
   ]
 }
