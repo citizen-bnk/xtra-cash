@@ -8,6 +8,23 @@ import type { Db } from '../db/client';
 import { AuditService } from '../common/audit.service';
 import { encryptIdentity, decryptIdentity } from '../auth/identity-crypto';
 import { ZohoInbox, headers, plainBody } from './zoho-inbox';
+import { convert } from 'html-to-text';
+import { exchangeZohoCode, refreshZohoToken, verifyZohoState, zohoAuthorize, zohoGet, zohoOAuthReady } from './zoho-oauth';
+
+type OAuthConnection = { type: 'zoho_oauth'; refreshToken: string; accountId: string };
+type ZohoAccount = { accountId: string; type?: string; primaryEmailAddress?: string; mailboxAddress?: string;
+  incomingUserName?: string; emailAddress?: { mailId?: string; isConfirmed?: boolean }[] };
+const isOAuth = (value: string): OAuthConnection | null => {
+  if (!value.startsWith('{')) return null;
+  try {
+    const v = JSON.parse(value) as Partial<OAuthConnection>;
+    return v.type === 'zoho_oauth' && typeof v.refreshToken === 'string' && /^\d+$/.test(v.accountId ?? '')
+      ? v as OAuthConnection : null;
+  } catch { return null; }
+};
+const textBody = (html: string) => convert(html.slice(0, 200000), {
+  wordwrap: false, selectors: [{ selector: 'img', format: 'skip' }, { selector: 'script', format: 'skip' }]
+}).slice(0, 30000);
 
 @Injectable()
 export class UserMailbox {
@@ -19,7 +36,31 @@ export class UserMailbox {
   async status(a:AuthUser) {
     this.check(a);
     const row=(await this.db.execute<{address:string;updated_at:Date}>(sql`SELECT address,updated_at FROM user_mail_connections WHERE user_id=${a.id}`)).rows[0];
-    return {connected:!!row,address:row?.address??null,updatedAt:row?.updated_at??null};
+    return {connected:!!row,address:row?.address??null,updatedAt:row?.updated_at??null,oauthReady:zohoOAuthReady()};
+  }
+  async authorize(a:AuthUser,input:unknown) {
+    this.check(a);
+    const p=z.object({address:z.string().trim().email().max(254)}).strict().safeParse(input);
+    if(!p.success)throw new BadRequestException('Enter your Zoho mailbox address.');
+    return zohoAuthorize(a.id,p.data.address.toLowerCase());
+  }
+  async complete(a:AuthUser,input:unknown) {
+    this.check(a);
+    const p=z.object({code:z.string().min(8).max(2048),state:z.string().max(2048)}).strict().safeParse(input);
+    if(!p.success)throw new BadRequestException('Start Zoho sign-in again.');
+    const address=verifyZohoState(p.data.state,a.id);
+    const tokens=await exchangeZohoCode(p.data.code);
+    if(!tokens.refresh_token)throw new BadRequestException('Zoho did not provide offline access. Connect again and approve access.');
+    const accounts=await zohoGet<ZohoAccount[]>('/api/accounts',tokens.access_token!);
+    const match=Array.isArray(accounts)&&accounts.find(x=>x.type==='ZOHO_ACCOUNT' && /^\d+$/.test(x.accountId) &&
+      [x.primaryEmailAddress,x.mailboxAddress,x.incomingUserName,...(x.emailAddress??[]).filter(e=>e.isConfirmed).map(e=>e.mailId)]
+        .some(email=>email?.toLowerCase()===address));
+    if(!match)throw new BadRequestException('The signed-in Zoho mailbox does not match the address entered.');
+    const secret=encryptIdentity(JSON.stringify({type:'zoho_oauth',refreshToken:tokens.refresh_token,accountId:match.accountId} satisfies OAuthConnection));
+    await this.db.execute(sql`INSERT INTO user_mail_connections(user_id,address,password_encrypted) VALUES(${a.id},${address},${secret})
+      ON CONFLICT(user_id) DO UPDATE SET address=excluded.address,password_encrypted=excluded.password_encrypted,updated_at=now()`);
+    await this.audit.log(a,'mailbox.connected','user_mailbox',a.id,{address,method:'zoho_oauth'});
+    return {connected:true};
   }
   async connect(a:AuthUser,input:unknown) {
     this.check(a);
@@ -51,7 +92,30 @@ export class UserMailbox {
     catch {throw new ServiceUnavailableException('Mailbox unavailable. Check your Zoho connection and try again.');}
     finally {imap.close();}
   }
+  private async oauthSession(a:AuthUser) {
+    this.check(a);
+    const row=(await this.db.execute<{password_encrypted:string}>(sql`SELECT password_encrypted FROM user_mail_connections WHERE user_id=${a.id}`)).rows[0];
+    if(!row)throw new BadRequestException('Connect your Zoho mailbox first.');
+    const connection=isOAuth(decryptIdentity(row.password_encrypted));
+    if(!connection)return null;
+    const token=await refreshZohoToken(connection.refreshToken);
+    if(token.refresh_token && token.refresh_token!==connection.refreshToken) {
+      const secret=encryptIdentity(JSON.stringify({...connection,refreshToken:token.refresh_token}));
+      await this.db.execute(sql`UPDATE user_mail_connections SET password_encrypted=${secret},updated_at=now() WHERE user_id=${a.id}`);
+    }
+    return {accountId:connection.accountId,token:token.access_token!};
+  }
   async list(a:AuthUser) {
+    const oauth=await this.oauthSession(a);
+    if(oauth) {
+      const folders=await zohoGet<{folderId:string;folderType:string}[]>('/api/accounts/'+oauth.accountId+'/folders',oauth.token);
+      const folder=folders.find(f=>f.folderType==='Inbox'&&/^\d+$/.test(f.folderId));
+      if(!folder)throw new ServiceUnavailableException('Zoho Inbox could not be located.');
+      const rows=await zohoGet<{messageId:string;subject?:string;fromAddress?:string;receivedTime?:string}[]>(
+        '/api/accounts/'+oauth.accountId+'/messages/view?folderId='+folder.folderId+'&limit=20',oauth.token);
+      return {messages:rows.filter(m=>/^\d+$/.test(m.messageId)).map(m=>({uid:folder.folderId+'.'+m.messageId,
+        from:m.fromAddress??'',subject:m.subject??'(No subject)',date:m.receivedTime?new Date(Number(m.receivedTime)).toISOString():''}))};
+    }
     return this.session(a,async imap=>{
       const result=await imap.command('UID SEARCH ALL');
       const uids=(result.lines.find(l=>/^\* SEARCH(?: |$)/i.test(l))??'').split(' ').slice(2).filter(v=>/^\d+$/.test(v)).slice(-20).reverse();
@@ -65,6 +129,18 @@ export class UserMailbox {
     });
   }
   async read(a:AuthUser,uid:string) {
+    const oauth=await this.oauthSession(a);
+    if(oauth) {
+      const parts=uid.match(/^(\d{1,24})\.(\d{1,24})$/);
+      if(!parts)throw new BadRequestException('Invalid message.');
+      const content=await zohoGet<{content?:string}>('/api/accounts/'+oauth.accountId+'/folders/'+parts[1]+'/messages/'+parts[2]+'/content',oauth.token);
+      const list=await zohoGet<{messageId:string;subject?:string;fromAddress?:string;receivedTime?:string}[]>(
+        '/api/accounts/'+oauth.accountId+'/messages/view?folderId='+parts[1]+'&limit=20',oauth.token);
+      const meta=list.find(m=>m.messageId===parts[2]);
+      await this.audit.log(a,'mailbox.message_read','user_mailbox',a.id,{uid});
+      return {uid,from:meta?.fromAddress??'',subject:meta?.subject??'Email',date:meta?.receivedTime?new Date(Number(meta.receivedTime)).toISOString():'',
+        body:textBody(content.content??''),possiblyTruncated:(content.content?.length??0)>200000};
+    }
     if(!/^\d{1,10}$/.test(uid))throw new BadRequestException('Invalid message.');
     const message=await this.session(a,async imap=>{
       const r=await imap.command('UID FETCH '+uid+' (BODY.PEEK[]<0.524288>)');
@@ -83,6 +159,10 @@ export class UserMailbox {
 export class UserMailboxController {
   constructor(private mail:UserMailbox){}
   @Get() @Header('Cache-Control','private, no-store') status(@CurrentUser() a:AuthUser){return this.mail.status(a);}
+  @Post('oauth/start') @Throttle({default:{limit:5,ttl:60000}})
+  authorize(@CurrentUser() a:AuthUser,@Body() b:unknown){return this.mail.authorize(a,b);}
+  @Post('oauth/complete') @Throttle({default:{limit:5,ttl:60000}})
+  complete(@CurrentUser() a:AuthUser,@Body() b:unknown){return this.mail.complete(a,b);}
   @Post('connect') @Throttle({default:{limit:5,ttl:60000}})
   connect(@CurrentUser() a:AuthUser,@Body() b:unknown){return this.mail.connect(a,b);}
   @Post('disconnect') disconnect(@CurrentUser() a:AuthUser){return this.mail.disconnect(a);}
