@@ -131,4 +131,15 @@ describe('payment partner correspondence acceptance',()=>{
   expect((await service.message(admin,lender,draft.id)).status).toBe('BOUNCED');
   expect(transport.send).toHaveBeenCalledTimes(1);
  });
+ it('excludes withdrawn agency agreements and never downgrades delivered mail to sent',async()=>{
+  const agreement='70000000-0000-4000-8000-000000000001';
+  await db.query('INSERT INTO lender_agency_contracts(id,lender_id,version) VALUES($1,$2,$3)',[agreement,lender,'1']);
+  await db.query('INSERT INTO lender_agency_signatures(contract_id) VALUES($1),($1)',[agreement]);
+  await db.query("INSERT INTO agreement_register_actions(agency_contract_id,action) VALUES($1,'WITHDRAW')",[agreement]);
+  expect((await service.catalog(admin,lender)).find(d=>d.id===agreement)?.restricted).toContain('withdrawn');
+  const draft=await service.save(admin,lender,request());const r=await service.review(admin,lender,draft.id,1);
+  await service.send(admin,lender,draft.id,{revision:1,digest:r.digest,confirmed:true});
+  transport.sent.mockResolvedValueOnce({last_event:'sent'});await service.syncSent(admin,lender,draft.id);
+  expect((await service.message(admin,lender,draft.id)).status).toBe('DELIVERED');
+ });
 });

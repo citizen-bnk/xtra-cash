@@ -131,7 +131,8 @@ export class PaymentPartnerCorrespondence {
       CASE WHEN EXISTS(SELECT 1 FROM agreement_register_actions x WHERE x.acceptance_id=p.id AND x.action='WITHDRAW') THEN 'WITHDRAWN' ELSE 'EXECUTED' END
       FROM platform_agreement_acceptances p WHERE p.lender_id=$1
     UNION ALL SELECT 'AGENCY',c.id,'Lender agency agreement-signed.pdf',c.version,'XTRACASH_AGENCY_SAAS',NULL,
-      CASE WHEN c.superseded_at IS NOT NULL THEN 'SUPERSEDED' WHEN (SELECT count(*) FROM lender_agency_signatures s WHERE s.contract_id=c.id)=2 THEN 'EXECUTED' ELSE 'PARTIALLY_SIGNED' END
+      CASE WHEN EXISTS(SELECT 1 FROM agreement_register_actions x WHERE x.agency_contract_id=c.id AND x.action='WITHDRAW') THEN 'WITHDRAWN'
+       WHEN c.superseded_at IS NOT NULL THEN 'SUPERSEDED' WHEN (SELECT count(*) FROM lender_agency_signatures s WHERE s.contract_id=c.id)=2 THEN 'EXECUTED' ELSE 'PARTIALLY_SIGNED' END
       FROM lender_agency_contracts c WHERE c.lender_id=$1`,[lenderId]);
   const rules=await this.pool.query('SELECT source_kind,document_id,reason FROM payment_partner_document_rules WHERE lender_id=$1 AND secure_upload_only',[lenderId]);
   const links=(await this.pool.query(`SELECT d.source_kind,d.document_id,d.case_id,d.process_key,p.display_name AS partner_name
@@ -303,7 +304,7 @@ export class PaymentPartnerCorrespondence {
   const data=await this.transport.sent(row.provider_email_id);
   const states:Record<string,string>={delivered:'DELIVERED',bounced:'BOUNCED',complained:'COMPLAINED',failed:'FAILED',sent:'ACCEPTED'};
   const next=states[data.last_event]??row.status;
-  await this.pool.query(`UPDATE payment_partner_messages SET status=CASE WHEN status IN ('BOUNCED','COMPLAINED') THEN status ELSE $1 END,
+  await this.pool.query(`UPDATE payment_partner_messages SET status=CASE WHEN status IN ('BOUNCED','COMPLAINED') OR (status='DELIVERED' AND $1='ACCEPTED') THEN status ELSE $1 END,
    internet_message_id=COALESCE($2,internet_message_id),updated_at=now() WHERE id=$3`,[next,messageIdentifier(data.message_id),id]);
   await this.audit.log(a,'payment_partner.delivery_checked','payment_partner_message',id,{status:next,providerEmailId:row.provider_email_id});
   return {status:next};
