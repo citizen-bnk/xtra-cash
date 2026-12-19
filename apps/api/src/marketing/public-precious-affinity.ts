@@ -98,8 +98,10 @@ export class PublicPreciousAffinityController {
       });
       const message = result.text.trim().slice(0, 900);
       if (message) return { message, actions };
-    } catch {
+    } catch (error) {
       // A small fixed fallback keeps basic service discovery available if the AI provider is down.
+      const detail = error instanceof Error ? `${error.name}: ${error.message}` : 'Unknown provider error';
+      console.error('public_precious_affinity_chat_provider_error', detail.replace(/(?:Bearer\s+|(?:api[_ -]?key|token)[=: ]+)\S+/gi, '[credential redacted]').slice(0, 400));
     }
     const text = latest.toLowerCase();
     const fallback = /card/.test(text)
