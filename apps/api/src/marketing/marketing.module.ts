@@ -4,5 +4,6 @@ import { LenderMarketingController, MemberMarketingController, PublicCampaignCon
 import { MarketingService } from './marketing.service';
 import { PushService } from './push.service';
 import { MarketingJobsController } from './marketing-jobs.controller';
-@Module({ controllers: [MarketingCommandController, MarketingFeedbackController, MarketingPublishingController, LenderMarketingController, MemberMarketingController, PublicCampaignController, MarketingJobsController], providers: [MarketingCommandService, MarketingService, PushService], exports: [MarketingService] })
+import { PublicPreciousAffinityController } from './public-precious-affinity';
+@Module({ controllers: [MarketingCommandController, MarketingFeedbackController, MarketingPublishingController, LenderMarketingController, MemberMarketingController, PublicCampaignController, PublicPreciousAffinityController, MarketingJobsController], providers: [MarketingCommandService, MarketingService, PushService], exports: [MarketingService] })
 export class MarketingModule {}
