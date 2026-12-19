@@ -8,6 +8,7 @@ import { providerConfiguration } from '../auth/passwordless.service';
 import { secretHash } from '../auth/identity-crypto';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
 import { PG_POOL } from '../common/db.module';
+import { companyAddress, companySender } from '../common/company-email-directory';
 import { RequiresLiveFeature } from '../common/launch-controls';
 import { LoansService } from '../consumer/loans.service';
 
@@ -96,7 +97,7 @@ export class MerchantClaimService {
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST', signal: AbortSignal.timeout(8000),
         headers: { authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'content-type': 'application/json', 'Idempotency-Key': 'merchant-claim/' + claim.id },
-        body: JSON.stringify({ from: process.env.NOTIFICATION_FROM_EMAIL, to: [recipient], subject: 'Claim your XTRA-CASH payment',
+        body: JSON.stringify({ from: companySender('support'), to: [recipient], reply_to: companyAddress('support'), subject: 'Claim your XTRA-CASH payment',
           text: 'Sign in or register with this email to claim your payment.\n\n' + claimUrl }),
       });
       emailSent = response.ok;

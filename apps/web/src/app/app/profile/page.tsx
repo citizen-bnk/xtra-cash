@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Bell, Camera, Check, ChevronRight, CircleHelp, CreditCard, FileText, Fingerprint, House, IdCard, KeyRound, Landmark, Languages, Link2, LockKeyhole, LogOut, Mail, MapPin, Pencil, Phone, Settings2, ShieldCheck, UserRound, Wallet } from 'lucide-react';
 import { formatZAR, parseSaId } from '@xtra/shared';
 import { SaIdDetails } from '@/components/SaIdDetails';
-import { SignatureProfile, Alert, Button, Field, Input, LoanActionCentre, Logo, SecuritySettings, StatusBadge, WebPushSettings, useApi, useAuth, useToast } from '@xtra/ui';
+import { SignatureProfile, Alert, Button, DepartmentContactPanel, Field, Input, LoanActionCentre, Logo, SecuritySettings, StatusBadge, WebPushSettings, useApi, useAuth, useToast } from '@xtra/ui';
 import PhotoCrop from './PhotoCrop';
 import { CustomerProfileLink } from '@/components/CustomerProfileLink';
 
@@ -98,6 +98,7 @@ export default function ProfilePage() {
     catch (e) { setError(e instanceof Error ? e.message : 'Could not send a verification code.'); }
     finally { setBusy(false); }
   }
+
   async function confirmSensitiveUpdate() {
     setBusy(true); setError('');
     try { await client.request('POST','/auth/passwordless/profile/sensitive-update/confirm',{challengeId,code,...(newEmailRequired?{newEmailCode}:{})}); await refreshMe(); await profile.reload(); await vault.reload(); setChallengeId(''); setSourceDocumentId(''); setScreen('saved'); }
@@ -173,7 +174,7 @@ export default function ProfilePage() {
         {screen === 'security' && <><div className="mb-3 flex items-center gap-3"><Settings2 className="h-10 w-10 text-[#7900bc]" /><div><h2 className="text-2xl font-black">Security & Settings</h2><p className="text-sm text-muted">Manage access and preferences.</p></div></div>{setting('Change PIN', 'PIN management is coming later.', LockKeyhole)}{setting('Change Password', 'Contact support to update your password.', KeyRound, () => open('help'))}{setting('Two-Factor Authentication (2FA)', 'Add an extra layer of security.', ShieldCheck, () => open('help'))}{setting('Biometric Login', 'Use a passkey on your own device.', Fingerprint)}{setting('Notification Preferences', 'Choose which alerts you want to receive.', Bell, () => open('notifications'))}{setting('App Notifications', 'Receive account and loan alerts.', Bell, () => open('notifications'))}{setting('Language', 'More app languages are coming later.', Languages)}{setting('Privacy Policy', 'How your information is used.', FileText, () => router.push('/privacy'))}{setting('Terms & Conditions', 'Loans, wallet funding and payments.', FileText, () => router.push('/terms'))}<details className="mt-4 border-t border-[#e0d2ea] pt-4"><summary className="cursor-pointer text-sm font-bold text-[#7100ad]">Manage passkeys and sessions</summary><div className="mt-3"><SecuritySettings /><div className="mt-3"><SignatureProfile/></div></div></details></>}
         {screen === 'linked' && <><h2 className="text-2xl font-black">Linked Accounts</h2>{setting('XTRA-CASH Wallet', formatZAR(me.walletBalanceCents), Wallet, () => router.push('/app/wallet'))}{setting('My Card', 'View your card details', CreditCard, () => router.push('/app/card'))}{setting('Bank account', 'Linking will be available after banking integration.', Landmark)}</>}
         {screen === 'notifications' && <><h2 className="text-2xl font-black">Notifications</h2><WebPushSettings /><div className="mt-4">{setting('Offers and promotions', 'Optional marketing alerts', Bell, () => setPreferences(p => ({ ...p, marketing: !p.marketing })), <span role="switch" aria-checked={preferences.marketing} className={`h-6 w-11 rounded-full ${preferences.marketing ? 'bg-[#8b00d1]' : 'bg-[#d1c5da]'}`} />)}</div><Button className={`mt-4 w-full ${gradient}`} loading={busy} onClick={() => void savePreferences()}>Save preferences</Button></>}
-        {screen === 'help' && <><h2 className="text-2xl font-black">Help & Support</h2><p className="mt-2 text-sm text-muted">For changes that need identity verification or for account access help, contact XTRA-CASH support through your existing support channel.</p></>}
+        {screen === 'help' && <DepartmentContactPanel title="Contact XTRA-CASH" />}
         {screen === 'saved' && <div className="py-8 text-center"><span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-green-100 text-green-700"><Check className="h-9 w-9" /></span><h2 className="mt-3 text-xl font-black">Profile updated</h2><p className="mt-1 text-sm text-muted">Your name has been saved.</p><Button className={`mt-4 ${gradient}`} onClick={() => open('overview')}>Back to profile</Button></div>}
         {screen === 'logout' && <div className="py-6 text-center"><LogOut className="mx-auto h-12 w-12 text-[#8100c2]"/><h2 className="mt-3 text-xl font-black">Log out of your account?</h2><div className="mt-5 flex justify-center gap-2"><Button variant="secondary" onClick={() => open('overview')}>Cancel</Button><Button className={gradient} onClick={async () => { await logout(); router.replace('/'); }}>Log out</Button></div></div>}
         {error && <Alert tone="red">{error}</Alert>}

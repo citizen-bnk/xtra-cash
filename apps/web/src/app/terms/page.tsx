@@ -34,7 +34,7 @@ export default function TermsPage() {
     ] },
     { title: '7. Acceptable use, availability and complaints', body: [
       'Do not misuse the platform, submit another person’s information without authority, interfere with security, or use the services for unlawful activity. We may limit access to protect customers, partners or the platform, investigate suspected fraud, or meet legal obligations.',
-      'Features may be paused, changed or unavailable because of maintenance, partner availability or legal requirements. Contact XTRA-CASH through Help & Support in the app for complaints, account questions or suspected errors. This does not limit any rights you have under applicable South African law.',
+      'Features may be paused, changed or unavailable because of maintenance, partner availability or legal requirements. Contact support@xtra-cash.com for account questions or suspected errors, or complaints@xtra-cash.com for a formal complaint or dispute. You can also use Help & Support in the app to create a case. This does not limit any rights you have under applicable South African law.',
     ] },
     { title: '8. Updates and governing law', body: [
       'We may update these terms as services change. The current version and its effective date will be displayed here. We will notify users of material changes where required. South African law applies, subject to mandatory consumer and credit protections.',

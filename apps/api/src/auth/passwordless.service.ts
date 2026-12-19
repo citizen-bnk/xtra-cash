@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomInt } from 'crypto';
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { InjectDb } from '../common/db.module';
+import { companyAddress, companySender } from '../common/company-email-directory';
 import { Db } from '../db/client';
 import { affiliateProfiles, authChallenges, kycProfiles, lenderOrgs, loginIdentities, personalVerifications, users } from '../db/schema';
 import { AuditService } from '../common/audit.service';
@@ -100,7 +101,7 @@ export class PasswordlessService {
     }
     const baseMessage = (recipient: string, value: string, subject: string) => fetch('https://api.resend.com/emails', {
       method: 'POST', headers: { authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: process.env.NOTIFICATION_FROM_EMAIL, to: [recipient], reply_to: process.env.NOTIFICATION_REPLY_TO_EMAIL || undefined, subject,
+      body: JSON.stringify({ from: companySender('support'), to: [recipient], reply_to: companyAddress('support'), subject,
         html: `<div style="font-family:Arial,sans-serif;color:#241039;max-width:520px;margin:auto"><div style="background:#5b087e;color:#fff;padding:22px;border-radius:16px 16px 0 0;font-weight:bold">XTRA-CASH</div><div style="padding:24px;border:1px solid #eadcf2;border-radius:0 0 16px 16px"><h2>Confirm your profile changes</h2><p>Enter this code in XTRA-CASH to confirm the requested update:</p><p style="font-size:30px;font-weight:bold;letter-spacing:8px;color:#7900bd">${value}</p><p>This code expires in 10 minutes. If you did not request this, you can ignore this email.</p></div></div>`,
         text: `XTRA-CASH profile verification code: ${value}. It expires in 10 minutes. If you did not request this, ignore this email.` }),
       signal: AbortSignal.timeout(8000),

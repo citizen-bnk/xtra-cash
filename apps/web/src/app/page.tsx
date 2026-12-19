@@ -163,6 +163,7 @@ export default function Landing() {
             <Link href="/team/login" className="underline">XTRA Payday employee workspace</Link>
             <Link href="/xtra-api" className="underline">XTRA-API developer platform</Link>
             <Link href="/media" className="underline">Media & brand resources</Link>
+            <Link href="/contact" className="underline">Contact XTRA-CASH</Link>
           </nav>
           <div className="font-display text-lg font-bold">
             XTRA-CASH. <span className="text-brand-purple">Put out the fire.</span>
@@ -172,6 +173,10 @@ export default function Landing() {
               <Store className="h-4 w-4" /> XTRA-CASH (Pty) Ltd. Credit is provided by independent, NCR-registered credit providers.
             </div>
             <div>Responsible lending · POPIA compliant · © {new Date().getFullYear()}</div>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-muted">
+            <a className="underline" href="mailto:support@xtra-cash.com">support@xtra-cash.com</a>
+            <a className="underline" href="mailto:partners@xtra-cash.com">partners@xtra-cash.com</a>
           </div>
         </div>
       </footer>

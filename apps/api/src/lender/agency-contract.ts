@@ -6,6 +6,7 @@ import { and, arrayContains, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
 import { AuditService } from '../common/audit.service';
+import { companyAddress, companySender } from '../common/company-email-directory';
 import { InjectDb } from '../common/db.module';
 import type { Db, DbOrTx } from '../db/client';
 import { lenderOrgs, users } from '../db/schema';
@@ -389,7 +390,7 @@ export class LenderAgencyContracts {
     let messageId:string|undefined;
     try {
       if(link.protocol!=='https:') throw new Error('HTTPS required');
-      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'agreement-sign/'+request.eventId},body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[request.email],reply_to:process.env.NOTIFICATION_REPLY_TO_EMAIL||undefined,subject:'XTRA-CASH agreement ready to sign',text:'Please sign in to XTRA-CASH to review and sign your agreement: '+link.toString()}),signal:AbortSignal.timeout(12000)});
+      const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'agreement-sign/'+request.eventId},body:JSON.stringify({from:companySender('partners'),to:[request.email],reply_to:companyAddress('partners'),subject:'XTRA-CASH agreement ready to sign',text:'Please sign in to XTRA-CASH to review and sign your agreement: '+link.toString()}),signal:AbortSignal.timeout(12000)});
       if(response.ok) messageId=(await response.json() as {id?:string}).id;
     } catch { /* Record delivery failure without exposing provider details. */ }
     await this.db.execute(sql`UPDATE agreement_register_actions SET status=${messageId?'SENT':'FAILED'},provider_message_id=${messageId||null} WHERE id=${request.eventId}`);
@@ -488,7 +489,7 @@ export class LenderAgencyContracts {
     try {
       const response=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',
         headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'agency-forward/'+event.id},
-        body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[recipient],
+        body:JSON.stringify({from:companySender('partners'),to:[recipient],reply_to:companyAddress('partners'),
           subject:'Signed XTRA-CASH lender agreement',
           text:'A signed agreement has been shared with you through XTRA-CASH. Please find the PDF attached.',
           attachments:[{filename:'XTRA-CASH-signed-agreement.pdf',content:Buffer.from(bytes).toString('base64')}]}),

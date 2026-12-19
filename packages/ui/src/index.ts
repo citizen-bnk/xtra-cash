@@ -35,3 +35,4 @@ export * from './workspace-dashboard';
 
 export * from './agreement-pdf-viewer';
 export * from './document-view';
+export * from './department-contact';

@@ -46,6 +46,7 @@ export default function OfficeLayout({ children }: { children: React.ReactNode }
   const nav: NavItem[] = [
     { href: '/', label: 'Dashboard', icon: LayoutDashboard, exact: true },
     { href: '/mailbox', group: 'People & access', label: 'My email inbox', icon: Inbox },
+    { href: '/contacts', group: 'People & access', label: 'Contact departments', icon: CircleHelp },
     { href: '/partner-inboxes', group: 'Partners & payroll', label: 'Partner inboxes', icon: Inbox },
     { href: '/security', group: 'People & access', label: 'Sign-in & security', icon: UserCheck },
     { href: '/users', group: 'People & access', label: 'Users', icon: Users },

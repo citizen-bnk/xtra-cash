@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import { z } from 'zod';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
 import { AuditService } from '../common/audit.service';
+import { companyAddress, companySender } from '../common/company-email-directory';
 import { PG_POOL } from '../common/db.module';
 import { makeAgencyPdf, validateContractText } from './agency-exports';
 import { parse } from '../payday/payday.dto';
@@ -154,7 +155,7 @@ export class PlatformAgreementsService {
     const row=await this.accepted(actor,id,true);
     if((row as {withdrawal_reason?:string}).withdrawal_reason)throw new BadRequestException('Withdrawn agreements cannot be sent as active copies.');
     const result=await this.pdfBytes(row);
-    const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-legal-share/'+randomUUID()},body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[to],reply_to:process.env.NOTIFICATION_REPLY_TO_EMAIL||undefined,subject:`Signed agreement — ${row.lender_name} — ${row.title}`,text:`Attached is the signed ${row.title} for ${row.lender_name}. Agreement version ${row.version}; digest ${row.digest}.`,attachments:[{filename:result.name,content:Buffer.from(result.bytes).toString('base64')}]}),signal:AbortSignal.timeout(12000)});
+    const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'xtra-legal-share/'+randomUUID()},body:JSON.stringify({from:companySender('partners'),to:[to],reply_to:companyAddress('partners'),subject:`Signed agreement — ${row.lender_name} — ${row.title}`,text:`Attached is the signed ${row.title} for ${row.lender_name}. Agreement version ${row.version}; digest ${row.digest}.`,attachments:[{filename:result.name,content:Buffer.from(result.bytes).toString('base64')}]}),signal:AbortSignal.timeout(12000)});
     if(!response.ok)throw new ServiceUnavailableException('The agreement email could not be sent. No share was recorded.');
     const sent=await response.json() as {id?:string};if(!sent.id)throw new ServiceUnavailableException('The email provider did not confirm delivery.');
     await this.pool.query(`INSERT INTO platform_agreement_events(acceptance_id,actor_id,event_type,recipient,format) VALUES($1,$2,'SHARED',$3,'pdf')`,[id,actor.id,to]);

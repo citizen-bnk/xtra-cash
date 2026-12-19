@@ -8,6 +8,7 @@ export default function More() {
     <Button title="Transactions" variant="secondary" onPress={() => router.push('/(tabs)/activity')} />
     <Button title="My documents" variant="secondary" onPress={() => router.push('/data-vault')} />
     <Button title="Profile and settings" variant="secondary" onPress={() => router.push('/(tabs)/profile')} />
+    <Button title="Contact XTRA-CASH teams" variant="secondary" onPress={() => router.push('/contact')} />
     <Button title="Offers near me" variant="secondary" onPress={() => router.push('/nearby')} />
   </Screen>;
 }

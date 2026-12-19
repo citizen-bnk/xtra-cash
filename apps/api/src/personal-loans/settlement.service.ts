@@ -13,6 +13,7 @@ import { compare } from "bcryptjs";
 import { addDays, addMonths, quoteLoan, formatZAR } from "@xtra/shared";
 import { z } from "zod";
 import { InjectDb } from "../common/db.module";
+import { companyAddress, companySender } from "../common/company-email-directory";
 import { Db, DbOrTx } from "../db/client";
 import {
   users,
@@ -490,7 +491,7 @@ export class SettlementService {
       const url=new URL(request.path,process.env.CUSTOMER_APP_URL||'https://xtra-cash.com');
       if(url.protocol!=='https:')throw new Error();
       const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{authorization:'Bearer '+process.env.RESEND_API_KEY,'content-type':'application/json','Idempotency-Key':'loan-sign/'+request.eventId},
-        body:JSON.stringify({from:process.env.NOTIFICATION_FROM_EMAIL,to:[request.email],subject:'XTRA-CASH loan agreement ready to sign',text:'Sign in to review your agreement: '+url.toString()}),signal:AbortSignal.timeout(12000)});
+        body:JSON.stringify({from:companySender('support'),to:[request.email],reply_to:companyAddress('support'),subject:'XTRA-CASH loan agreement ready to sign',text:'Sign in to review your agreement: '+url.toString()}),signal:AbortSignal.timeout(12000)});
       if(response.ok)messageId=(await response.json() as {id?:string}).id;
     } catch { /* Record failure without exposing provider details. */ }
     await this.db.execute(sql`UPDATE agreement_register_actions SET status=${messageId?'SENT':'FAILED'},provider_message_id=${messageId||null} WHERE id=${request.eventId}`);

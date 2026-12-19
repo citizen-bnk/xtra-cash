@@ -7,6 +7,7 @@ import { mergeMap } from 'rxjs/operators';
 import { z } from 'zod';
 import * as webpush from 'web-push';
 import { PG_POOL } from '../common/db.module';
+import { companyAddress, companySender } from '../common/company-email-directory';
 import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
 import { decryptIdentity, encryptIdentity } from '../auth/identity-crypto';
 import { parse } from '../payday/payday.dto';
@@ -194,11 +195,12 @@ export class ActivityNotifications {
                 };
               }
             }
+            const senderKey = invoice ? 'finance' : 'support';
             const response = await fetch('https://api.resend.com/emails', { method: 'POST',
               headers: { authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'content-type': 'application/json',
                 'Idempotency-Key': 'xtra-notification/' + row.id },
-              body: JSON.stringify({ from: process.env.NOTIFICATION_FROM_EMAIL, to: [row.email],
-                reply_to: process.env.NOTIFICATION_REPLY_TO_EMAIL || undefined,
+              body: JSON.stringify({ from: companySender(senderKey), to: [row.email],
+                reply_to: companyAddress(senderKey),
                 ...notificationEmail({ title: row.title, body: emailBody, cta: row.cta, url, invoice }), attachments }),
               signal: AbortSignal.timeout(7000) });
             if (!response.ok) throw new Error('EMAIL_HTTP_' + response.status);
