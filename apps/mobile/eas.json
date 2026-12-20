@@ -3,6 +3,16 @@
   "build": {
     "development": { "developmentClient": true, "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
     "preview": { "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
+    "uat": {
+      "environment": "preview",
+      "distribution": "store",
+      "autoIncrement": true,
+      "android": { "buildType": "app-bundle" },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://xtra-cash-uat-api.vercel.app",
+        "EXPO_PUBLIC_WEB_URL": "https://xtra-cash-uat-web.vercel.app"
+      }
+    },
     "production": { "autoIncrement": true, "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } }
   },
   "submit": {
