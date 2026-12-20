@@ -2,6 +2,8 @@ import React from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from './theme';
+import { BrandMotion, brandMotionEnabled } from './BrandMotion';
+import type { BrandMotionPhase } from '@xtra/shared';
 
 export function Screen({ children, refreshing, onRefresh, padded = true }: { children: React.ReactNode; refreshing?: boolean; onRefresh?: () => void; padded?: boolean }) {
   return (
@@ -129,10 +131,13 @@ export function Row({ k, v }: { k: string; v: React.ReactNode }) {
   );
 }
 
-export function Loading() {
+export function Loading({ label = 'Loading…', phase = 'burning' }: { label?: string; phase?: Exclude<BrandMotionPhase, 'frozen'> } = {}) {
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 }}>
-      <ActivityIndicator color={colors.ink} />
+      {brandMotionEnabled ? <BrandMotion phase={phase} label={label} /> : <>
+        <ActivityIndicator color={colors.ink} />
+        <Text accessibilityLiveRegion="polite" style={{ color: colors.ink, paddingTop: 8 }}>{label}</Text>
+      </>}
     </View>
   );
 }

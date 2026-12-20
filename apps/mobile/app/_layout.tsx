@@ -15,6 +15,7 @@ export default function RootLayout() {
         <StatusBar style="dark" />
         <NearbyLifecycle />
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface }, headerStyle: { backgroundColor: colors.purple }, headerTintColor: colors.white, headerTitleStyle: { fontWeight: '800' }, headerRight: () => <CustomerHeaderActions /> }}>
+          <Stack.Screen name="brand-motion-preview" options={{ headerShown: true, title: "XTRA motion preview" }} />
           <Stack.Screen name="pay" options={{ presentation: 'modal', headerShown: true, title: 'Pay' }} />
           <Stack.Screen name="kyc" options={{ headerShown: true, title: 'Verify your profile' }} />
           <Stack.Screen name="loan/[id]" options={{ headerShown: true, title: 'Repayment' }} />

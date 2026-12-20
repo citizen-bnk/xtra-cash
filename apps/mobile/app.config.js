@@ -6,7 +6,7 @@ const fireIceUat = process.env.EXPO_PUBLIC_UAT_FIRE_ICE_BRAND === '1';
 module.exports = {
   ...expo,
   ...(fireIceUat ? {
-    icon: './assets/uat-brand/icon.png',
+    icon: './assets/uat-brand/store.png',
     web: { ...expo.web, favicon: './assets/uat-brand/favicon.png' },
     plugins: expo.plugins.map((plugin) => {
       if (Array.isArray(plugin) && plugin[0] === 'expo-splash-screen') {
@@ -21,8 +21,8 @@ module.exports = {
   android: {
     ...expo.android,
     ...(fireIceUat ? { adaptiveIcon: {
-      foregroundImage: './assets/uat-brand/adaptive.png',
-      backgroundColor: '#120D22',
+      foregroundImage: './assets/uat-brand/store-adaptive.png',
+      backgroundColor: '#141414',
     } } : {}),
     ...(process.env.GOOGLE_SERVICES_JSON
       ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON }

@@ -2,6 +2,8 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, ChevronDown, Loader2, X } from 'lucide-react';
+import { BrandMotion, webBrandMotionEnabled } from './brand-motion';
+import type { BrandMotionPhase } from '@xtra/shared';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -224,10 +226,15 @@ export function Spinner({ className }: { className?: string }) {
   return <Loader2 className={cx('h-5 w-5 animate-spin text-muted', className)} />;
 }
 
-export function Loading() {
+export function Loading({ label = 'Loading…', phase = 'burning' }: { label?: string; phase?: Exclude<BrandMotionPhase, 'frozen'> } = {}) {
   return (
     <div className="flex justify-center py-16">
-      <Spinner />
+      {webBrandMotionEnabled ? <BrandMotion phase={phase} label={label} /> : (
+        <div role="status" className="flex flex-col items-center gap-2 text-sm text-muted">
+          <Loader2 aria-hidden="true" className="h-5 w-5 motion-safe:animate-spin" />
+          <span>{label}</span>
+        </div>
+      )}
     </div>
   );
 }
