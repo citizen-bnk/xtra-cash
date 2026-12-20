@@ -10,7 +10,8 @@
       "android": { "buildType": "app-bundle" },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://xtra-cash-uat-api.vercel.app",
-        "EXPO_PUBLIC_WEB_URL": "https://xtra-cash-uat-web.vercel.app"
+        "EXPO_PUBLIC_WEB_URL": "https://xtra-cash-uat-web.vercel.app",
+        "EXPO_PUBLIC_UAT_FIRE_ICE_BRAND": "1"
       }
     },
     "production": { "autoIncrement": true, "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } }

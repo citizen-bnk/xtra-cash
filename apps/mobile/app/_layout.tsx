@@ -6,6 +6,7 @@ import { NearbyLifecycle } from '../src/NearbyLifecycle';
 import { colors } from '../src/theme';
 import { CustomerRootNav } from '../src/CustomerRootNav';
 import { CustomerHeaderActions } from '../src/CustomerHeaderActions';
+import { UatBrandIntro } from '../src/UatBrandIntro';
 
 export default function RootLayout() {
   return (
@@ -23,6 +24,7 @@ export default function RootLayout() {
           <Stack.Screen name="offer/[id]" options={{ headerShown: true, title: 'Offer' }} />
         </Stack>
         <CustomerRootNav />
+        <UatBrandIntro />
       </AuthProvider>
     </SafeAreaProvider>
   );
