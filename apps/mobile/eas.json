@@ -2,7 +2,7 @@
   "cli": { "appVersionSource": "remote" },
   "build": {
     "development": { "developmentClient": true, "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
-    "preview": { "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
+    "preview": { "environment": "preview", "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
     "uat": {
       "environment": "preview",
       "distribution": "store",

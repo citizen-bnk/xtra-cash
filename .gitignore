@@ -10,6 +10,7 @@ apps/api/uploads/*
 !apps/api/uploads/.gitkeep
 .vercel
 google-services.json
+!apps/mobile/google-services.json
 GoogleService-Info.plist
 credentials.json
 *.jks

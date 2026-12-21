@@ -1,0 +1,40 @@
+{
+  "project_info": {
+    "project_number": "500012724688",
+    "firebase_url": "https://studio-178759801-18caf-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "studio-178759801-18caf",
+    "storage_bucket": "studio-178759801-18caf.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:500012724688:android:d5a98c976b5627be90c9d5",
+        "android_client_info": {
+          "package_name": "za.co.xtracash.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "500012724688-6qah1ni2afe78e4rd22hoat5gdg6i7p3.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB72sT5XkIT20Nap2yTGHJDXm_b9W3bbz4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "500012724688-6iqfg8stndkk0cg4vboveukh50j98952.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -17,6 +17,7 @@
     },
     "android": {
       "package": "za.co.xtracash.app",
+      "googleServicesFile": "./google-services.json",
       "edgeToEdgeEnabled": true,
       "blockedPermissions": [
         "android.permission.ACCESS_FINE_LOCATION",
