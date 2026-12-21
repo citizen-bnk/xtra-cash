@@ -17,3 +17,4 @@ credentials.json
 *.keystore
 *.p8
 *.p12
+.env.eas-simulator
