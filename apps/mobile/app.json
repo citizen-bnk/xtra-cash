@@ -23,6 +23,7 @@
     "plugins": [
       "expo-router",
       "./plugins/withAndroidWindowResizing",
+      "./plugins/withIOSWindowScene",
       "expo-secure-store",
       [
         "expo-splash-screen",
