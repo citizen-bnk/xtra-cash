@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Modal, Pressable, Text, View } from 'react-native';
 import { formatZAR, type XtraBalance } from '@xtra/shared';
 import { colors } from './theme';
+import { Screen } from './ui';
 
 export function SpendingPowerDetails({ balance, children }: { balance?: XtraBalance; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -13,7 +14,7 @@ export function SpendingPowerDetails({ balance, children }: { balance?: XtraBala
       {children ?? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, padding: 10, borderRadius: 14, backgroundColor: colors.white }}><Ionicons name="wallet-outline" size={18} color={colors.purple} /><View style={{ flex: 1 }}><Text style={{ color: colors.muted, fontSize: 10, lineHeight: 12 }}>Spending power</Text><Text style={{ color: colors.ink, fontSize: 16, fontWeight: '900' }}>{balance ? formatZAR(fullBalance) : '—'}</Text><Text style={{ color: colors.muted, fontSize: 10, lineHeight: 13 }}>Available: <Text style={{ fontWeight: '900' }}>{balance ? formatZAR(balance.xtraBalanceCents) : '—'}</Text></Text></View>{hasPending ? <Ionicons name="chevron-forward" size={16} color={colors.purple} /> : null}</View>}
     </Pressable>
     <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setOpen(false)}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 16, paddingTop: 24, gap: 10, backgroundColor: colors.surface }}>
+      <Screen>
         <Text style={{ color: colors.ink, fontSize: 21, fontWeight: '900' }}>Your balance</Text>
         {balance ? <View style={{ padding: 13, gap: 9, borderRadius: 16, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.line }}>
           <Line label="Balance" value={formatZAR(fullBalance)} bold highlight />
@@ -34,7 +35,7 @@ export function SpendingPowerDetails({ balance, children }: { balance?: XtraBala
         </View> : null}
         <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 15 }}>Balance includes deposits pending reconciliation. Spending power shows what can be used now. Offers are credit, not wallet cash.</Text>
         <Pressable accessibilityRole="button" onPress={() => setOpen(false)} style={{ alignItems: 'center', paddingVertical: 11, borderRadius: 24, backgroundColor: colors.purple }}><Text style={{ color: colors.white, fontWeight: '800' }}>Done</Text></Pressable>
-      </ScrollView>
+      </Screen>
     </Modal>
   </>;
 }

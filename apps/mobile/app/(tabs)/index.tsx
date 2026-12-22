@@ -25,38 +25,8 @@ export default function Home() {
   const kyc = me?.kyc;
   const open = (loans.data ?? []).filter((l) => l.status !== 'SETTLED');
 
-  return (
-    <Screen refreshing={balance.loading} onRefresh={reload}>
-      <Muted>Sawubona, {me?.firstName}</Muted>
-      <Button title="Personal loans" variant="secondary" onPress={() => router.push('/(tabs)/loans')} />
-      <Button title="My data vault" variant="secondary" onPress={() => router.push('/data-vault')} />
-      {(!kyc || kyc.status !== 'VERIFIED') && (
-        <Notice title={kyc?.status === 'PENDING' ? 'Verification in progress' : 'Unlock XTRA-CASH credit'}>
-          <Text style={{ color: colors.ink }}>{kyc?.status === 'PENDING' ? "We're reviewing your details." : kyc?.status === 'REJECTED' ? kyc.rejectionReason : 'Verify your ID, income and expenses to get your card and matched offers.'}</Text>
-          {kyc?.status !== 'PENDING' && (
-            <Pressable onPress={() => router.push('/kyc')}>
-              <Text style={{ fontWeight: '700', marginTop: 6, color: colors.ink }}>Verify now →</Text>
-            </Pressable>
-          )}
-        </Notice>
-      )}
-
-      <SpendingPowerDetails balance={b}><View style={{ backgroundColor: colors.ink, borderRadius: 24, padding: 16, gap: 8 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <View style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.14)' }}><Ionicons name="wallet-outline" size={20} color={colors.white} /></View>
-            <View><Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 12 }}>Spending power</Text><Text style={{ color: colors.white, fontSize: 32, fontWeight: '900', letterSpacing: -1 }}>{formatZAR(b.xtraBalanceCents)}</Text><Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 11 }}>Balance {formatZAR(b.balanceCents ?? b.xtraBalanceCents + (b.pendingWalletCents ?? 0))}{(b.pendingWalletCents ?? 0) > 0 ? ` · ${formatZAR(b.pendingWalletCents ?? 0)} pending` : ''}</Text></View>
-          </View>
-          <Ionicons name="chevron-forward" size={19} color="rgba(255,255,255,0.8)" />
-        </View>
-        {b.reasonIfNone && kyc?.status === 'VERIFIED' && <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13 }}>{b.reasonIfNone}</Text>}
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
-          <Button title="Pay" variant="accent" style={{ flex: 1 }} onPress={() => router.push('/pay')} disabled={kyc?.status !== 'VERIFIED'} />
-          <Button title="Top up" variant="secondary" style={{ flex: 1 }} onPress={() => router.push({ pathname: '/pay', params: { mode: 'topup' } })} />
-        </View>
-      </View>
-      </SpendingPowerDetails>
-
+  const activity = (
+    <>
       <H2>Matched lender offers</H2>
       {b.offers.length ? (
         b.offers.map((o, i) => (
@@ -105,6 +75,41 @@ export default function Home() {
           <Muted>No repayments due.</Muted>
         </Card>
       )}
+    </>
+  );
+
+  return (
+    <Screen secondary={activity} refreshing={balance.loading} onRefresh={reload}>
+      <Muted>Sawubona, {me?.firstName}</Muted>
+      <Button title="Personal loans" variant="secondary" onPress={() => router.push('/(tabs)/loans')} />
+      <Button title="My data vault" variant="secondary" onPress={() => router.push('/data-vault')} />
+      {(!kyc || kyc.status !== 'VERIFIED') && (
+        <Notice title={kyc?.status === 'PENDING' ? 'Verification in progress' : 'Unlock XTRA-CASH credit'}>
+          <Text style={{ color: colors.ink }}>{kyc?.status === 'PENDING' ? "We're reviewing your details." : kyc?.status === 'REJECTED' ? kyc.rejectionReason : 'Verify your ID, income and expenses to get your card and matched offers.'}</Text>
+          {kyc?.status !== 'PENDING' && (
+            <Pressable onPress={() => router.push('/kyc')}>
+              <Text style={{ fontWeight: '700', marginTop: 6, color: colors.ink }}>Verify now →</Text>
+            </Pressable>
+          )}
+        </Notice>
+      )}
+
+      <SpendingPowerDetails balance={b}><View style={{ backgroundColor: colors.ink, borderRadius: 24, padding: 16, gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, gap: 8 }}>
+            <View style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.14)' }}><Ionicons name="wallet-outline" size={20} color={colors.white} /></View>
+            <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 12 }}>Spending power</Text><Text style={{ color: colors.white, fontSize: 32, fontWeight: '900', letterSpacing: -1 }}>{formatZAR(b.xtraBalanceCents)}</Text><Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 11 }}>Balance {formatZAR(b.balanceCents ?? b.xtraBalanceCents + (b.pendingWalletCents ?? 0))}{(b.pendingWalletCents ?? 0) > 0 ? ` · ${formatZAR(b.pendingWalletCents ?? 0)} pending` : ''}</Text></View>
+          </View>
+          <Ionicons name="chevron-forward" size={19} color="rgba(255,255,255,0.8)" />
+        </View>
+        {b.reasonIfNone && kyc?.status === 'VERIFIED' && <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13 }}>{b.reasonIfNone}</Text>}
+        <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+          <Button title="Pay" variant="accent" style={{ flex: 1 }} onPress={() => router.push('/pay')} disabled={kyc?.status !== 'VERIFIED'} />
+          <Button title="Top up" variant="secondary" style={{ flex: 1 }} onPress={() => router.push({ pathname: '/pay', params: { mode: 'topup' } })} />
+        </View>
+      </View>
+      </SpendingPowerDetails>
+
     </Screen>
   );
 }

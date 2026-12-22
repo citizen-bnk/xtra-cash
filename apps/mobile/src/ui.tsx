@@ -2,16 +2,28 @@ import React from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from './theme';
+import { AdaptiveContent } from './AdaptiveWindow';
 
-export function Screen({ children, refreshing, onRefresh, padded = true }: { children: React.ReactNode; refreshing?: boolean; onRefresh?: () => void; padded?: boolean }) {
+export function Screen({ children, secondary, refreshing, onRefresh, padded = true }: {
+  children: React.ReactNode;
+  secondary?: React.ReactNode;
+  refreshing?: boolean;
+  onRefresh?: () => void;
+  padded?: boolean;
+}) {
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface }} edges={['top', 'left', 'right']}>
       <ScrollView
-        contentContainerStyle={padded ? { padding: 16, paddingBottom: 40, gap: 14 } : undefined}
         keyboardShouldPersistTaps="handled"
         refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} /> : undefined}
       >
-        {children}
+        <AdaptiveContent
+          secondary={secondary}
+          maxWidth={secondary === undefined ? 680 : 1120}
+          columnStyle={padded ? { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 40, gap: 14 } : undefined}
+        >
+          {children}
+        </AdaptiveContent>
       </ScrollView>
     </SafeAreaView>
   );
@@ -69,7 +81,7 @@ export function Field({ label, hint, error, ...props }: TextInputProps & { label
   return (
     <View style={{ gap: 6 }}>
       <Text style={s.label}>{label}</Text>
-      <TextInput placeholderTextColor={colors.muted} {...props} style={[s.input, props.editable === false && { opacity: 0.6 }]} />
+      <TextInput placeholderTextColor={colors.muted} {...props} style={[s.input, props.multiline && { minHeight: 96 }, props.editable === false && { opacity: 0.6 }, props.style]} />
       {error ? <Text style={{ color: colors.red, fontSize: 12 }}>{error}</Text> : hint ? <Muted style={{ fontSize: 12 }}>{hint}</Muted> : null}
     </View>
   );
@@ -167,9 +179,9 @@ const s = StyleSheet.create({
   h2: { fontSize: 17, fontWeight: '700', color: colors.ink },
   muted: { color: colors.muted, fontSize: 14 },
   card: { backgroundColor: colors.white, borderRadius: 18, borderWidth: 1, borderColor: colors.line, padding: 16, gap: 6 },
-  btn: { height: 50, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
-  btnText: { fontSize: 16, fontWeight: '700' },
+  btn: { minHeight: 50, paddingVertical: 8, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
+  btnText: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
   label: { fontSize: 14, fontWeight: '600', color: colors.ink },
-  input: { height: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white, paddingHorizontal: 14, fontSize: 16, color: colors.ink },
+  input: { minHeight: 48, paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white, paddingHorizontal: 14, fontSize: 16, color: colors.ink },
   error: { backgroundColor: '#fef2f2', borderColor: '#fecaca', borderWidth: 1, borderRadius: 12, padding: 12 },
 });

@@ -19,8 +19,34 @@ export default function Loans() {
     void applications.reload();
   }, [loans.reload, applications.reload]));
   const owed = loans.data?.filter((l) => l.status !== 'SETTLED').reduce((s, l) => s + l.outstandingCents, 0);
+  const repayments = (
+    <>
+      <View style={{ gap: 4 }}>
+        <Text style={{ color: colors.ink, fontSize: 18, fontWeight: '800' }}>Active repayments</Text>
+        {owed !== undefined ? <Muted>You owe {formatZAR(owed)} in total.</Muted> : null}
+      </View>
+      {loans.error ? <ErrorText>{loans.error}</ErrorText> : null}
+      {loans.data?.length === 0 ? <Card><Muted>No active repayments.</Muted></Card> : null}
+      {loans.data?.map((l) => (
+        <Pressable key={l.id} onPress={() => router.push(`/loan/${l.id}`)}>
+          <Card>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <Text style={{ fontWeight: '700', color: colors.ink }}>{l.lenderName}</Text>
+              <Status status={l.status} />
+            </View>
+            <Muted style={{ fontSize: 12 }}>{l.offerName} · borrowed {formatZAR(l.principalCents)} on {new Date(l.createdAt).toLocaleDateString('en-ZA')}</Muted>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+              <Muted style={{ fontSize: 12 }}>{l.nextDue ? `Next due ${new Date(l.nextDue.dueDate).toLocaleDateString('en-ZA')}` : 'Paid up'}</Muted>
+              <Text style={{ fontWeight: '800', color: colors.ink }}>{formatZAR(l.outstandingCents)}</Text>
+            </View>
+          </Card>
+        </Pressable>
+      ))}
+    </>
+  );
+
   return (
-    <Screen refreshing={loans.loading || applications.loading} onRefresh={() => { void loans.reload(); void applications.reload(); }}>
+    <Screen secondary={repayments} refreshing={loans.loading || applications.loading} onRefresh={() => { void loans.reload(); void applications.reload(); }}>
       <View style={{ gap: 4 }}>
         <H1>Loans</H1>
         <Muted>Applications and repayments in one place.</Muted>
@@ -69,33 +95,11 @@ export default function Loans() {
       ))}
 
       {tab !== 'recent' && requestPage && (page > 0 || requestPage.hasNextPage) ?
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <Button title="Previous" variant="secondary" disabled={page === 0} onPress={() => setPage(page - 1)} />
           <Muted>Page {page + 1}</Muted>
           <Button title="Next" variant="secondary" disabled={!requestPage.hasNextPage} onPress={() => setPage(page + 1)} />
         </View> : null}
-      <View style={{ height: 1, backgroundColor: colors.line, marginVertical: 4 }} />
-      <View style={{ gap: 4 }}>
-        <Text style={{ color: colors.ink, fontSize: 18, fontWeight: '800' }}>Active repayments</Text>
-        {owed !== undefined ? <Muted>You owe {formatZAR(owed)} in total.</Muted> : null}
-      </View>
-      {loans.error ? <ErrorText>{loans.error}</ErrorText> : null}
-      {loans.data?.length === 0 ? <Card><Muted>No active repayments.</Muted></Card> : null}
-      {loans.data?.map((l) => (
-        <Pressable key={l.id} onPress={() => router.push(`/loan/${l.id}`)}>
-          <Card>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <Text style={{ fontWeight: '700', color: colors.ink }}>{l.lenderName}</Text>
-              <Status status={l.status} />
-            </View>
-            <Muted style={{ fontSize: 12 }}>{l.offerName} · borrowed {formatZAR(l.principalCents)} on {new Date(l.createdAt).toLocaleDateString('en-ZA')}</Muted>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <Muted style={{ fontSize: 12 }}>{l.nextDue ? `Next due ${new Date(l.nextDue.dueDate).toLocaleDateString('en-ZA')}` : 'Paid up'}</Muted>
-              <Text style={{ fontWeight: '800', color: colors.ink }}>{formatZAR(l.outstandingCents)}</Text>
-            </View>
-          </Card>
-        </Pressable>
-      ))}
     </Screen>
   );
 }

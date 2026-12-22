@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'za.co.xtracash.fold'
+version = '1.0.0'
+
+android {
+  namespace 'za.co.xtracash.fold'
+}
+
+dependencies {
+  implementation 'androidx.window:window:1.4.0'
+}
