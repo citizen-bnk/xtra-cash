@@ -8,6 +8,10 @@ version = '1.0.0'
 
 android {
   namespace 'za.co.xtracash.fold'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
 }
 
 dependencies {
