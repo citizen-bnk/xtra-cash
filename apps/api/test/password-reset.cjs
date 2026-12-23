@@ -43,6 +43,22 @@ async function verifyWalletFunding(http, app, db) {
   assert.equal(audit[0].meta.version, consent.termsVersion);
 }
 
+async function verifyCompletedIdentity(app, db, account) {
+  const { CreditService } = require('../dist/consumer/credit.service');
+  const credit = app.get(CreditService);
+  const initial = await credit.context(account.id);
+  assert.match(initial.reasonIfNone, /Add your identity and affordability details/);
+  await db.insert(schema.personalVerifications).values({
+    userId: account.id, identityType: 'ID', identityNumber: 'synthetic-fixture',
+    mobile: '0800000000', address: 'Synthetic fixture address',
+    identityFileKey: 'identity-fixture', addressFileKey: 'address-fixture',
+    status: 'VERIFIED', consentAt: new Date(),
+  });
+  const verified = await credit.context(account.id);
+  assert.match(verified.reasonIfNone, /Your identity is verified. Add your monthly income and expenses/);
+  assert.equal(verified.profile, null);
+}
+
 async function main() {
   const pg = new PGlite();
   const db = drizzle(pg, { schema });
@@ -112,6 +128,8 @@ async function main() {
     global.fetch = originalFetch;
     await verifyWalletFunding(http, app, db);
     console.log('PASS: current wallet funding terms, rejected stale consent and idempotent deposit.');
+    await verifyCompletedIdentity(app, db, account);
+    console.log('PASS: verified identity leads to affordability details with credit approval still pending.');
   } finally {
     global.fetch = originalFetch;
     await app.close();
