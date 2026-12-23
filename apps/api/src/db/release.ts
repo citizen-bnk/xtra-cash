@@ -25,7 +25,7 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
   process.exit(1);
 }
 
-for (const step of ['migrate.js', 'create-admin.js']) {
+for (const step of ['migrate.js', 'create-admin.js', 'configure-uat-staff.js']) {
   execFileSync(process.execPath, [path.join(__dirname, step)], { stdio: 'inherit' });
 }
 console.log('Release: database ready');

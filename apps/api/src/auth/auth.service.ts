@@ -99,7 +99,13 @@ export class AuthService {
     const ok = await bcrypt.compare(password, user?.passwordHash ?? '$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinva');
     if (!user || !ok) throw new UnauthorizedException('Incorrect email/phone or password');
     if (user.status === 'SUSPENDED') throw new UnauthorizedException('This account is suspended. Please contact support.');
-    return { user: sanitizeUser(user), ...(await this.issueTokens(user)) };
+    return this.db.transaction(async tx => {
+      const [current] = await tx.select().from(users).where(eq(users.id, user.id)).for('update');
+      if (!current || current.status !== 'ACTIVE' || current.passwordHash !== user.passwordHash) {
+        throw new UnauthorizedException('Incorrect email/phone or password');
+      }
+      return { user: sanitizeUser(current), ...(await this.issueTokens(current, new Date(), tx)) };
+    });
   }
 
   async exchangeLenderSupportCode(code: string) {
@@ -125,10 +131,12 @@ export class AuthService {
   async refresh(refreshToken: string) {
     const hash = sha256(refreshToken);
     return this.db.transaction(async tx => {
+      const [session] = await tx.select({ userId: refreshTokens.userId }).from(refreshTokens).where(eq(refreshTokens.tokenHash, hash));
+      if (!session) throw new UnauthorizedException('Refresh token is invalid or expired');
+      const [user] = await tx.select().from(users).where(eq(users.id, session.userId)).for('update');
+      if (!user || user.status !== 'ACTIVE') throw new UnauthorizedException('Account unavailable');
       const [row] = await tx.select().from(refreshTokens).where(and(eq(refreshTokens.tokenHash, hash), gt(refreshTokens.expiresAt, new Date()))).for('update');
       if (!row) throw new UnauthorizedException('Refresh token is invalid or expired');
-      const user = await tx.query.users.findFirst({ where: eq(users.id, row.userId) });
-      if (!user || user.status !== 'ACTIVE') throw new UnauthorizedException('Account unavailable');
       // Parallel requests can arrive on different serverless instances. A short,
       // encrypted replay window returns the SAME replacement, never another session.
       if (row.revokedAt) {

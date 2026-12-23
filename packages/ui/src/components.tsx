@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useAuth } from './api';
 import { ArrowUpRight, ChevronDown, Loader2, X } from 'lucide-react';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -385,12 +386,73 @@ export function BottomSheet({ open, onClose, title, children, footer }: { open: 
 }
 
 export function PasswordResetLink({ staff = false }: { staff?: boolean }) {
-  const [open, setOpen] = React.useState(false);
+  const { client } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [step, setStep] = useState<'email' | 'code' | 'done'>('email');
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  function close() {
+    if (busy) return;
+    setOpen(false);
+    setStep('email');
+    setEmail('');
+    setCode('');
+    setPassword('');
+    setConfirmation('');
+    setError('');
+  }
+
+  async function submit() {
+    setError('');
+    if (step === 'code' && password !== confirmation) {
+      setError('Your passwords must match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (step === 'email') {
+        await client.auth.requestPasswordReset(email.trim());
+        setStep('code');
+      } else {
+        await client.auth.finishPasswordReset(code.trim(), password);
+        setPassword('');
+        setConfirmation('');
+        setCode('');
+        setStep('done');
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Password recovery is currently unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <>
-    <button type="button" onClick={() => setOpen(true)} className="text-xs font-semibold text-brand-purple underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-purple">Reset password</button>
-    <Modal open={open} onClose={() => setOpen(false)} title="Reset your password">
-      <p className="text-sm leading-relaxed text-muted">{staff ? 'Self-service staff password reset is not enabled. Ask your system administrator to reset your account.' : 'Self-service password reset is not enabled yet. Please contact XTRA-CASH support to restore access.'}</p>
-      <div className="mt-4 flex justify-end"><Button onClick={() => setOpen(false)}>Close</Button></div>
+    <button type="button" onClick={() => setOpen(true)} className="text-xs font-semibold text-brand-purple underline underline-offset-2">Reset password</button>
+    <Modal open={open} onClose={close} title="Reset your password">
+      {step === 'done' ? <>
+        <Alert tone="green">Password updated. Sign in with your new password.</Alert>
+        <Button className="mt-4" onClick={close}>Back to sign-in</Button>
+      </> : <form className="space-y-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
+        {step === 'email' ? <Field label={staff ? 'Staff account email address' : 'Account email address'}>
+          <Input type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} required maxLength={254} />
+        </Field> : <>
+          <p className="text-sm text-muted">If the email belongs to an active account, a reset code will arrive shortly. Check your spam folder too.</p>
+          <Field label="Reset code"><Input autoComplete="one-time-code" value={code} onChange={event => setCode(event.target.value)} required /></Field>
+          <Field label="New password" hint="Use at least 12 characters."><Input type="password" autoComplete="new-password" minLength={12} maxLength={72} value={password} onChange={event => setPassword(event.target.value)} required /></Field>
+          <Field label="Confirm new password"><Input type="password" autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} required /></Field>
+        </>}
+        {error && <Alert tone="red">{error}</Alert>}
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" loading={busy}>{step === 'email' ? 'Email reset code' : 'Update password'}</Button>
+          {step === 'code' && <Button type="button" variant="secondary" disabled={busy} onClick={() => { setStep('email'); setCode(''); setError(''); }}>Request another code</Button>}
+        </div>
+      </form>}
     </Modal>
   </>;
 }

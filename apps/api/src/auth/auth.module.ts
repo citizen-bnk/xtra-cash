@@ -7,6 +7,7 @@ import { accessTokenTtl, refreshTokenDays } from './config';
 import { PasswordlessController } from './passwordless.controller';
 import { PasswordlessService } from './passwordless.service';
 import { PasskeysController, SessionsController } from './passkeys.controller';
+import { PasswordResetController, PasswordResetService } from './password-reset';
 import { SupportSessionController } from './support-session.controller';
 
 @Global()
@@ -24,8 +25,8 @@ import { SupportSessionController } from './support-session.controller';
       },
     }),
   ],
-  controllers: [AuthController, PasswordlessController, PasskeysController, SessionsController, SupportSessionController],
-  providers: [AuthService, DemoService, PasswordlessService],
+  controllers: [AuthController, PasswordResetController, PasswordlessController, PasskeysController, SessionsController, SupportSessionController],
+  providers: [AuthService, PasswordResetService, DemoService, PasswordlessService],
   exports: [AuthService],
 })
 export class AuthModule {}
