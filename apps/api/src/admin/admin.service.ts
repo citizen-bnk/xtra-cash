@@ -177,11 +177,18 @@ export class AdminService {
   async resetUserPassword(actor: AuthUser, id: string, password: string) {
     if (id === actor.id) throw new BadRequestException('Use your own sign-in security settings to change your password');
     if (Buffer.byteLength(password, 'utf8') > 72) throw new BadRequestException('Password must be at most 72 UTF-8 bytes');
-    const [user] = await this.db.update(users).set({ passwordHash: await bcrypt.hash(password, 12) }).where(eq(users.id, id)).returning({ id: users.id });
-    if (!user) throw new NotFoundException();
-    await this.auth.revokeAll(id);
-    await this.audit.log(actor, 'user.password_reset_by_admin', 'user', id, { sessionsRevoked: true });
-    return { ok: true, sessionsRevoked: true };
+    const passwordHash = await bcrypt.hash(password, 12);
+    return this.db.transaction(async tx => {
+      const [user] = await tx.select({ id: users.id, roles: users.roles }).from(users).where(eq(users.id, id)).for('update');
+      if (!user) throw new NotFoundException();
+      if (user.roles.some(role => role === 'ADMIN' || role === 'SUPER_ADMIN') && !actor.roles.includes('SUPER_ADMIN')) {
+        throw new ForbiddenException('Only a super admin can reset a staff password.');
+      }
+      await tx.update(users).set({ passwordHash }).where(eq(users.id, id));
+      await this.auth.revokeAll(id, tx);
+      await this.audit.log(actor, 'user.password_reset_by_admin', 'user', id, { sessionsRevoked: true }, tx);
+      return { ok: true, sessionsRevoked: true };
+    });
   }
 
   async setUserRoles(actor: AuthUser, id: string, roles: string[]) {

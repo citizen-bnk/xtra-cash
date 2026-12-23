@@ -155,8 +155,8 @@ export class AuthService {
   }
 
   /** Revokes every session for a user (e.g. on suspension or role change). */
-  async revokeAll(userId: string) {
-    await this.db.update(refreshTokens).set({ revokedAt: new Date(), replacementEncrypted: null }).where(eq(refreshTokens.userId, userId));
+  async revokeAll(userId: string, conn: DbOrTx = this.db) {
+    await conn.update(refreshTokens).set({ revokedAt: new Date(), replacementEncrypted: null }).where(eq(refreshTokens.userId, userId));
   }
 
   async issueTokens(user: { id: string; email: string | null; roles: Role[] }, authenticatedAt = new Date(), conn: DbOrTx = this.db) {

@@ -1,0 +1,78 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { PGlite } = require('@electric-sql/pglite');
+const { drizzle } = require('drizzle-orm/pglite');
+const { readMigrationFiles } = require('drizzle-orm/migrator');
+const { Test } = require('@nestjs/testing');
+const request = require('supertest');
+const bcrypt = require('bcryptjs');
+require('reflect-metadata');
+
+process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = 'isolated-recovery-tests-key-at-least-32';
+process.env.IDENTITY_ENCRYPTION_KEY = 'isolated-recovery-encryption-at-least-32';
+const schema = require('../dist/db/schema');
+const { AppModule } = require('../dist/app.module');
+const { AuthService } = require('../dist/auth/auth.service');
+const { configureApp } = require('../dist/setup');
+
+async function main() {
+  const pg = new PGlite();
+  const db = drizzle(pg, { schema });
+  for (const migration of readMigrationFiles({ migrationsFolder: path.join(__dirname, '../drizzle') })) {
+    for (const statement of migration.sql) if (statement.trim()) await pg.exec(statement);
+  }
+  const module = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider('DB_BUNDLE')
+    .useValue({ db, pool: { end: () => pg.close() } }).compile();
+  const app = module.createNestApplication({ rawBody: true, logger: false });
+  configureApp(app);
+  await app.init();
+  const originalFetch = global.fetch;
+  try {
+    const email = 'reset-fixture@example.invalid';
+    const previous = 'Fixture previous password 123';
+    const next = 'Fixture updated password 456';
+    const [account] = await db.insert(schema.users).values({
+      firstName: 'Reset', lastName: 'Fixture', email, roles: ['ADMIN'], referralCode: 'RESET-HTTP',
+      passwordHash: await bcrypt.hash(previous, 4),
+    }).returning();
+    const session = await app.get(AuthService).issueTokens(account);
+    const http = () => request(app.getHttpServer());
+    const root = '/auth/password-reset';
+    delete process.env.PASSWORD_RESET_RESEND_KEY;
+    delete process.env.PASSWORD_RESET_FROM_EMAIL;
+    await http().post(root + '/request').send({ email }).expect(503);
+
+    process.env.PASSWORD_RESET_RESEND_KEY = 'isolated-provider-key';
+    process.env.PASSWORD_RESET_FROM_EMAIL = 'Test Sender <fixture@example.invalid>';
+    const messages = [];
+    global.fetch = async (url, options) => {
+      assert.equal(url, 'https://api.resend.com/emails');
+      messages.push(JSON.parse(options.body));
+      return new Response(null, { status: 202 });
+    };
+    const other = await http().post(root + '/request').send({ email: 'absent@example.invalid' }).expect(200);
+    const found = await http().post(root + '/request').send({ email: email.toUpperCase() }).expect(200);
+    assert.deepEqual(found.body, other.body);
+    assert.equal(messages.length, 1);
+    assert.deepEqual(messages[0].to, [email]);
+    const code = messages[0].text.match(/[A-Za-z0-9_-]{43}/)[0];
+    const challenge = (await db.select().from(schema.authChallenges))[0];
+    assert.notEqual(challenge.secretHash, code);
+    assert.equal(challenge.payload.includes(code), false);
+
+    await http().post(root + '/finish').send({ code, password: next }).expect(200);
+    await http().post(root + '/finish').send({ code, password: next }).expect(400);
+    await http().post('/auth/refresh').send({ refreshToken: session.refreshToken }).expect(401);
+    await http().get('/me').set('Authorization', 'Bearer ' + session.accessToken).expect(401);
+    await http().post('/auth/login').send({ identifier: email, password: previous }).expect(401);
+    const login = await http().post('/auth/login').send({ identifier: email, password: next }).expect(200);
+    assert.deepEqual(login.body.user.roles, ['ADMIN']);
+    console.log('PASS: password recovery hides account existence, delivers a one-time code, closes prior sessions and preserves office roles.');
+  } finally {
+    global.fetch = originalFetch;
+    await app.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
