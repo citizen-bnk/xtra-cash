@@ -1,14 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { EMPLOYMENT_LABELS, EmploymentStatus, formatZAR, parseSaId, PROVINCES } from '@xtra/shared';
-import { errorMessage, useAuth } from '../src/auth';
-import { Button, Card, Chip, ErrorText, Field, H1, H2, Muted, Notice, Screen, toCents } from '../src/ui';
+import { errorMessage, useApi, useAuth } from '../src/auth';
+import { Button, Card, Chip, ErrorText, Field, H1, H2, Loading, Muted, Notice, Screen, toCents } from '../src/ui';
 import { colors } from '../src/theme';
 
 export default function Kyc() {
   const { me, client, refreshMe } = useAuth();
   const k = me?.kyc;
+  const profile = useApi(client => client.request<{
+    identityNumber: string;
+    identityType: 'ID' | 'PASSPORT';
+    documentStatus: string;
+  }>('GET', '/me/service-profile'));
   const [step, setStep] = useState<1 | 2>(1);
   const [idNumber, setIdNumber] = useState(k?.idNumber ?? '');
   const [province, setProvince] = useState<string>(k?.province ?? 'Gauteng');
@@ -18,6 +23,13 @@ export default function Kyc() {
   const [consent, setConsent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const knownId = profile.data?.documentStatus === 'VERIFIED' && profile.data.identityType === 'ID'
+    ? profile.data.identityNumber
+    : k?.status === 'VERIFIED' ? k.idNumber : '';
+  const savedId = knownId && parseSaId(knownId).valid ? knownId : '';
+  useEffect(() => {
+    if (savedId) setIdNumber(savedId);
+  }, [savedId]);
   const id = idNumber.length === 13 ? parseSaId(idNumber) : null;
   const inc = toCents(income);
   const exp = toCents(expenses);
@@ -36,12 +48,13 @@ export default function Kyc() {
     }
   };
 
+  if (profile.loading && !profile.data) return <Loading />;
   return (
     <Screen>
       <View style={{ gap: 6 }}>
         <Muted style={{ color: colors.brandDark, fontSize: 12, fontWeight: '800', letterSpacing: 1 }}>PROFILE SETUP · STEP {step} OF 2</Muted>
-        <H1>{step === 1 ? 'Build your data vault' : 'Add your income picture'}</H1>
-        <Muted>{step === 1 ? 'Start with your identity and where you live.' : 'This information helps lenders assess affordability. You can add documents to your vault later.'}</Muted>
+        <H1>{step === 1 ? savedId ? 'Confirm your province' : 'Build your data vault' : 'Add your income picture'}</H1>
+        <Muted>{step === 1 ? savedId ? 'Your verified ID is already on file.' : 'Start with your identity and where you live.' : 'This information helps lenders assess affordability. You can add documents to your vault later.'}</Muted>
       </View>
       <View accessibilityRole="progressbar" accessibilityValue={{ min: 1, max: 2, now: step }} style={{ flexDirection: 'row', gap: 6 }}>
         <View style={{ flex: 1, height: 4, borderRadius: 99, backgroundColor: colors.brand }} />
@@ -52,7 +65,7 @@ export default function Kyc() {
       {k?.status === 'REJECTED' ? <Notice title="We need to review your details">{k.rejectionReason || 'Check your details or contact support for help.'}</Notice> : null}
 
       {step === 1 ? <>
-        <Field
+        {!savedId && <Field
           label="South African ID number"
           keyboardType="number-pad"
           maxLength={13}
@@ -61,7 +74,7 @@ export default function Kyc() {
           editable={k?.status !== 'VERIFIED'}
           error={id && !id.valid ? id.reason : undefined}
           hint={id?.valid ? `Date of birth ${id.dateOfBirth!.toLocaleDateString('en-ZA')}` : '13 digits. Your number is stored securely.'}
-        />
+        />}
         <H2>Province</H2>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {PROVINCES.map((item) => <Chip key={item} label={item} on={province === item} onPress={() => setProvince(item)} />)}
@@ -89,7 +102,7 @@ export default function Kyc() {
         </Pressable>
         <ErrorText>{error}</ErrorText>
         <Button title="Save my profile" onPress={submit} loading={loading} disabled={!consent || !id?.valid || inc == null || exp == null} />
-        <Button title="Back to identity" variant="secondary" onPress={() => { setError(null); setStep(1); }} disabled={loading} />
+        <Button title={savedId ? 'Back to province' : 'Back to identity'} variant="secondary" onPress={() => { setError(null); setStep(1); }} disabled={loading} />
       </>}
       <Pressable accessibilityRole="button" onPress={() => router.replace('/(tabs)')} style={{ alignItems: 'center', padding: 10 }}>
         <Text style={{ color: colors.brandDark, fontWeight: '700' }}>Do this later</Text>
