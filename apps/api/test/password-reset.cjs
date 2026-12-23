@@ -41,7 +41,9 @@ async function main() {
     const root = '/auth/password-reset';
     delete process.env.PASSWORD_RESET_RESEND_KEY;
     delete process.env.PASSWORD_RESET_FROM_EMAIL;
-    await http().post(root + '/request').send({ email }).expect(503);
+    const unavailable = await http().post(root + '/request').send({ email }).expect(503);
+    assert.equal(unavailable.body.code, 'FEATURE_UNAVAILABLE');
+    assert.match(unavailable.body.message, /Password reset email is unavailable/);
 
     process.env.PASSWORD_RESET_RESEND_KEY = 'isolated-provider-key';
     process.env.PASSWORD_RESET_FROM_EMAIL = 'Test Sender <fixture@example.invalid>';

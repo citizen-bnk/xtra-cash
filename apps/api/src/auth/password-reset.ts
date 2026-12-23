@@ -42,7 +42,10 @@ export class PasswordResetService {
     const apiKey = process.env.PASSWORD_RESET_RESEND_KEY;
     const from = process.env.PASSWORD_RESET_FROM_EMAIL;
     if (!apiKey || !from) {
-      throw new ServiceUnavailableException('Password reset email is unavailable. Contact support or your UAT administrator.');
+      const message = process.env.XTRA_ENVIRONMENT === 'uat'
+        ? 'UAT reset email is unavailable. Ask your UAT super admin for help.'
+        : 'Password reset email is unavailable. Contact XTRA-CASH support.';
+      throw new ServiceUnavailableException({ message, code: 'FEATURE_UNAVAILABLE' });
     }
     const minimumResponse = setTimeout(2200);
     try {
