@@ -11,6 +11,7 @@ import { affiliateProfiles, lenderOrgs, refreshTokens, users, lenderSupportSessi
 import { sanitizeUser } from '../common/pagination';
 import { AuditService } from '../common/audit.service';
 import { QuickRegisterDto, RegisterDto } from './auth.dto';
+import { resolveReferrer } from './referrals';
 import { isEmail } from 'class-validator';
 import { refreshTokenDays } from './config';
 
@@ -48,12 +49,7 @@ export class AuthService {
     if (existing) throw new ConflictException('An account with this email or phone already exists');
     if (!quick && dto.accountType === 'LENDER' && !dto.lenderName) throw new BadRequestException('lenderName is required for lender accounts');
 
-    let referredById: string | null = null;
-    if (dto.referralCode) {
-      const ref = await this.db.query.users.findFirst({ where: eq(users.referralCode, dto.referralCode.toUpperCase().trim()) });
-      if (!ref) throw new BadRequestException('Referral code not found');
-      referredById = ref.id;
-    }
+    const referredById = await resolveReferrer(this.db, dto.referralCode);
 
     const roles: Role[] = dto.accountType === 'LENDER' ? ['LENDER'] : dto.accountType === 'AFFILIATE' ? ['AFFILIATE'] : ['CONSUMER'];
     const passwordHash = await bcrypt.hash(dto.password, 12);

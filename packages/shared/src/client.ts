@@ -1,3 +1,4 @@
+import { PASSWORD_RESET_FORMAT } from './account-access';
 import type { LoanRequestPage, LoanRequestTab } from './loan-request-tabs';
 import type {
   AdminStats,
@@ -189,8 +190,8 @@ export class XtraClient {
 
   // ---------- auth ----------
   auth = {
-    requestPasswordReset: (email: string, format?: 'six-digit') => this.request<{ ok: true }>('POST', '/auth/password-reset/request', { email, format }),
-    finishPasswordReset: (code: string, password: string, email?: string) => this.request<{ ok: true }>('POST', '/auth/password-reset/finish', { code, password, email }),
+    requestPasswordReset: (email: string) => this.request<{ ok: true }>('POST', '/auth/password-reset/request', { email: email.trim(), format: PASSWORD_RESET_FORMAT }),
+    finishPasswordReset: (email: string, code: string, password: string) => this.request<{ ok: true }>('POST', '/auth/password-reset/finish', { code, password, email: email.trim() }),
     quickRegister: async (input: { identifier: string; password: string; consent: boolean; accountType: 'CONSUMER' | 'LENDER' | 'AFFILIATE'; referralCode?: string }) => {
       const r = await this.request<AuthResponse>('POST', '/auth/quick-register', input);
       await this.opts.tokens.set({ accessToken: r.accessToken, refreshToken: r.refreshToken }); return r;
@@ -200,7 +201,7 @@ export class XtraClient {
       if (!('signupRequired' in r)) await this.opts.tokens.set({ accessToken: r.accessToken, refreshToken: r.refreshToken });
       return r;
     },
-    completeGoogleSignup: async (input: { signupToken: string; firstName: string; lastName: string; phone: string; consent: true }) => {
+    completeGoogleSignup: async (input: { signupToken: string; firstName: string; lastName: string; phone: string; consent: true; referralCode?: string }) => {
       const r = await this.request<AuthResponse>('POST', '/auth/passwordless/google/complete-signup', input);
       await this.opts.tokens.set({ accessToken: r.accessToken, refreshToken: r.refreshToken }); return r;
     },

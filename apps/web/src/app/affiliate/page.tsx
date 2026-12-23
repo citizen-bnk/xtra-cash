@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { Coins, Copy, Hourglass, Landmark, Share2, Users } from 'lucide-react';
-import { formatZAR } from '@xtra/shared';
+import { affiliateInviteLink, formatZAR } from '@xtra/shared';
 import { Alert, Button, Card, Field, Input, Loading, Modal, MoneyInput, PageHeader, Stat, StatusBadge, Table, Tabs, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 const TYPE_LABEL: Record<string, string> = {
@@ -48,11 +48,11 @@ export default function AffiliateDashboard() {
 
   if (!summary.data || !me) return <Loading />;
   const s = summary.data;
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://xtra-cash.com';
   const links = [
-    { label: 'Shoppers', url: `${origin}/register?type=CONSUMER&ref=${me.referralCode}` },
-    { label: 'Lenders', url: `${origin}/register?type=LENDER&ref=${me.referralCode}` },
-    { label: 'Affiliates', url: `${origin}/register?type=AFFILIATE&ref=${me.referralCode}` },
+    { label: 'Shoppers', url: affiliateInviteLink(origin, me.referralCode) },
+    { label: 'Lenders', url: affiliateInviteLink(origin, me.referralCode, 'LENDER') },
+    { label: 'Affiliates', url: affiliateInviteLink(origin, me.referralCode, 'AFFILIATE') },
   ];
 
   return (

@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeE
 import { setTimeout } from 'node:timers/promises';
 import { BadRequestException, Body, Controller, HttpCode, Injectable, Logger, Post, ServiceUnavailableException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { PASSWORD_RESET_CODE_LENGTH, PASSWORD_RESET_FORMAT, PASSWORD_RESET_MIN_PASSWORD_LENGTH } from '@xtra/shared';
 import { IsEmail, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import * as bcrypt from 'bcryptjs';
@@ -14,6 +15,7 @@ import { authChallenges, refreshTokens, users } from '../db/schema';
 const provider = 'password_reset';
 const otpProvider = 'password_reset_otp';
 const maxOtpAttempts = 5;
+const resetCodePattern = new RegExp(`^(?:[0-9]{${PASSWORD_RESET_CODE_LENGTH}}|[A-Za-z0-9_-]{43})$`);
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const otpHash = (id: string, code: string) => createHmac('sha256', process.env.JWT_SECRET!)
   .update(`xtra-cash:password-reset:${id}:${code}`).digest('hex');
@@ -25,13 +27,13 @@ class RequestReset {
   email!: string;
 
   @IsOptional()
-  @IsIn(['six-digit'])
-  format?: 'six-digit';
+  @IsIn([PASSWORD_RESET_FORMAT])
+  format?: typeof PASSWORD_RESET_FORMAT;
 }
 
 class FinishReset {
   @IsString()
-  @Matches(/^(?:[0-9]{6}|[A-Za-z0-9_-]{43})$/)
+  @Matches(resetCodePattern)
   code!: string;
 
   @IsOptional()
@@ -40,7 +42,7 @@ class FinishReset {
   email?: string;
 
   @IsString()
-  @MinLength(12)
+  @MinLength(PASSWORD_RESET_MIN_PASSWORD_LENGTH)
   @MaxLength(72)
   password!: string;
 }
@@ -51,7 +53,7 @@ export class PasswordResetService {
 
   constructor(@InjectDb() private db: Db, private audit: AuditService) {}
 
-  async request(email: string, format?: 'six-digit') {
+  async request(email: string, format?: typeof PASSWORD_RESET_FORMAT) {
     const apiKey = process.env.PASSWORD_RESET_RESEND_KEY;
     const from = process.env.PASSWORD_RESET_FROM_EMAIL;
     if (!apiKey || !from) {
@@ -62,8 +64,10 @@ export class PasswordResetService {
     }
     const minimumResponse = setTimeout(2200);
     try {
-      const sixDigit = format === 'six-digit';
-      const code = sixDigit ? String(randomInt(1_000_000)).padStart(6, '0') : randomBytes(32).toString('base64url');
+      const sixDigit = format === PASSWORD_RESET_FORMAT;
+      const code = sixDigit
+        ? String(randomInt(10 ** PASSWORD_RESET_CODE_LENGTH)).padStart(PASSWORD_RESET_CODE_LENGTH, '0')
+        : randomBytes(32).toString('base64url');
       const resetProvider = sixDigit ? otpProvider : provider;
       const challengeId = randomUUID();
       const candidate = await this.db.transaction(async tx => {
@@ -112,7 +116,7 @@ export class PasswordResetService {
 
   async finish(code: string, password: string, email?: string) {
     if (Buffer.byteLength(password, 'utf8') > 72) throw new BadRequestException('Password must be at most 72 UTF-8 bytes.');
-    if (code.length === 6) {
+    if (code.length === PASSWORD_RESET_CODE_LENGTH) {
       if (!email) throw recoveryError();
       const accepted = await this.db.transaction(async tx => {
         const [account] = await tx.select({ id: users.id, email: users.email }).from(users).where(and(

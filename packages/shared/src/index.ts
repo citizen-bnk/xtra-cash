@@ -16,3 +16,4 @@ export * from './launch-controls';
 export * from './loan-request-tabs';
 
 export * from './wallet-funding-terms';
+export * from './account-access';

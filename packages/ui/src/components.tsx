@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { PASSWORD_RESET_CODE_LENGTH, PASSWORD_RESET_MIN_PASSWORD_LENGTH, passwordResetDigits } from '@xtra/shared';
 import { useAuth } from './api';
 import { ArrowUpRight, ChevronDown, Eye, EyeOff, Loader2, X } from 'lucide-react';
 
@@ -421,7 +422,7 @@ export function PasswordResetLink({ staff = false }: { staff?: boolean }) {
         await client.auth.requestPasswordReset(email.trim());
         setStep('code');
       } else {
-        await client.auth.finishPasswordReset(code.trim(), password);
+        await client.auth.finishPasswordReset(email, code, password);
         setPassword('');
         setConfirmation('');
         setCode('');
@@ -445,11 +446,22 @@ export function PasswordResetLink({ staff = false }: { staff?: boolean }) {
           <Input type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} required maxLength={254} />
         </Field> : <>
           <p className="text-sm text-muted">If the email belongs to an active account, a reset code will arrive shortly. Check your spam folder too.</p>
-          <Field label="Reset code"><Input autoComplete="one-time-code" value={code} onChange={event => setCode(event.target.value)} required /></Field>
+          <Field label="Six-digit reset code">
+            <div className="relative focus-within:rounded-xl focus-within:ring-2 focus-within:ring-brand-purple">
+              <div aria-hidden="true" className="pointer-events-none grid grid-cols-6 gap-2">
+                {Array.from({ length: PASSWORD_RESET_CODE_LENGTH }, (_, index) => (
+                  <span key={index} className="grid h-12 place-items-center rounded-xl border border-line bg-white text-lg font-bold text-ink">{code[index]}</span>
+                ))}
+              </div>
+              <input aria-label="Six-digit reset code" autoComplete="one-time-code" inputMode="numeric" pattern={`[0-9]{${PASSWORD_RESET_CODE_LENGTH}}`} value={code}
+                onChange={event => setCode(passwordResetDigits(event.target.value))} required
+                className="absolute inset-0 h-full w-full text-base text-transparent caret-transparent outline-none" style={{ backgroundColor: 'transparent' }} />
+            </div>
+          </Field>
           <button type="button" aria-pressed={visible} onClick={() => setVisible(value => !value)} className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-brand-purple">
             {visible ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />} {visible ? 'Hide passwords' : 'Show passwords'}
           </button>
-          <Field label="New password" hint="Use at least 12 characters."><Input type={visible ? "text" : "password"} autoComplete="new-password" minLength={12} maxLength={72} value={password} onChange={event => setPassword(event.target.value)} required /></Field>
+          <Field label="New password" hint={`Use at least ${PASSWORD_RESET_MIN_PASSWORD_LENGTH} characters.`}><Input type={visible ? "text" : "password"} autoComplete="new-password" minLength={PASSWORD_RESET_MIN_PASSWORD_LENGTH} maxLength={72} value={password} onChange={event => setPassword(event.target.value)} required /></Field>
           <Field label="Confirm new password"><Input type={visible ? "text" : "password"} autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} required /></Field>
         </>}
         {error && <Alert tone="red">{error}</Alert>}

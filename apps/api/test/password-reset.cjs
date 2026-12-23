@@ -16,6 +16,8 @@ const schema = require('../dist/db/schema');
 const { AppModule } = require('../dist/app.module');
 const { AuthService } = require('../dist/auth/auth.service');
 const { PasswordResetService } = require('../dist/auth/password-reset');
+const { encryptIdentity, secretHash } = require('../dist/auth/identity-crypto');
+const { affiliateInviteLink } = require('@xtra/shared');
 const { configureApp } = require('../dist/setup');
 
 async function verifyWalletFunding(http, app, db) {
@@ -96,6 +98,33 @@ async function verifySixDigitReset(http, app, db, messages) {
   assert.equal(challenges.find(challenge => challenge.attempts === 5)?.consumedAt instanceof Date, true);
 }
 
+async function verifyAffiliateSignup(http, db) {
+  const [affiliate] = await db.insert(schema.users).values({
+    firstName: 'Referral', lastName: 'Fixture', roles: ['AFFILIATE'], referralCode: 'XCINVITE-TEST',
+  }).returning();
+  const link = new URL(affiliateInviteLink('https://uat.example.invalid/', affiliate.referralCode.toLowerCase()));
+  assert.equal(link.pathname, '/register');
+  assert.equal(link.searchParams.get('type'), 'CONSUMER');
+  const referralCode = link.searchParams.get('ref');
+  const standard = await http().post('/auth/quick-register').send({
+    identifier: 'referred-password@example.invalid', password: 'Affiliate fixture password 123',
+    consent: true, accountType: 'CONSUMER', referralCode,
+  }).expect(201);
+  const signupToken = 'isolated-google-signup-token-0123456789';
+  await db.insert(schema.authChallenges).values({
+    provider: 'google_signup', secretHash: secretHash(signupToken), bindingHash: secretHash(signupToken),
+    payload: encryptIdentity(JSON.stringify({ subject: 'isolated-referral-google', email: 'referred-google@example.invalid' })),
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+  const google = await http().post('/auth/passwordless/google/complete-signup').send({
+    signupToken, firstName: 'Google', lastName: 'Referral', phone: '0825550123', consent: true, referralCode,
+  }).expect(200);
+  for (const response of [standard, google]) {
+    const [newUser] = await db.select().from(schema.users).where(eq(schema.users.id, response.body.user.id));
+    assert.equal(newUser.referredById, affiliate.id);
+  }
+}
+
 async function main() {
   const pg = new PGlite();
   const db = drizzle(pg, { schema });
@@ -169,6 +198,8 @@ async function main() {
     console.log('PASS: current wallet funding terms, rejected stale consent and idempotent deposit.');
     await verifyCompletedIdentity(app, db, account);
     console.log('PASS: verified identity leads to affordability details with credit approval still pending.');
+    await verifyAffiliateSignup(http, db);
+    console.log('PASS: the affiliate URL attributes both password and Google registrations.');
   } finally {
     global.fetch = originalFetch;
     await app.close();
