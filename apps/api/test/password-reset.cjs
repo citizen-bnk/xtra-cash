@@ -70,7 +70,18 @@ async function main() {
     await http().post('/auth/login').send({ identifier: email, password: previous }).expect(401);
     const login = await http().post('/auth/login').send({ identifier: email, password: next }).expect(200);
     assert.deepEqual(login.body.user.roles, ['ADMIN']);
-    console.log('PASS: password recovery hides account existence, delivers a one-time code, closes prior sessions and preserves office roles.');
+    const [supervisor] = await db.insert(schema.users).values({
+      firstName: 'Super', lastName: 'Admin', roles: ['SUPER_ADMIN', 'ADMIN'], referralCode: 'RESET-SUPER',
+    }).returning();
+    const staffPath = '/admin/users/' + supervisor.id + '/password';
+    await http().post(staffPath).set('Authorization', 'Bearer ' + login.body.accessToken)
+      .send({ password: 'Another fixture password 789' }).expect(403);
+    const superSession = await app.get(AuthService).issueTokens(supervisor);
+    await http().post('/admin/users/' + account.id + '/password').set('Authorization', 'Bearer ' + superSession.accessToken)
+      .send({ password: 'Assisted fixture password 789' }).expect(200);
+    await http().get('/me').set('Authorization', 'Bearer ' + login.body.accessToken).expect(401);
+
+    console.log('PASS: one-time email reset, prior session revocation and supervised staff recovery.');
   } finally {
     global.fetch = originalFetch;
     await app.close();
