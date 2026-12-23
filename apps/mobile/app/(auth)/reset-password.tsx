@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { PASSWORD_RESET_CODE_LENGTH, PASSWORD_RESET_MIN_PASSWORD_LENGTH, passwordResetDigits } from '@xtra/shared';
 import { router } from 'expo-router';
 import { errorMessage, useAuth } from '../../src/auth';
 import { Button, ErrorText, Field, H1, Muted, Screen } from '../../src/ui';
@@ -19,17 +20,17 @@ export default function ResetPassword() {
 
   async function submit() {
     setError('');
-    if (step === 'code' && (code.length !== 6 || password !== confirmation)) {
-      setError(code.length !== 6 ? 'Enter the six digits from your email.' : 'Your passwords must match.');
+    if (step === 'code' && (code.length !== PASSWORD_RESET_CODE_LENGTH || password !== confirmation)) {
+      setError(code.length !== PASSWORD_RESET_CODE_LENGTH ? 'Enter the six digits from your email.' : 'Your passwords must match.');
       return;
     }
     setBusy(true);
     try {
       if (step === 'email') {
-        await client.auth.requestPasswordReset(email.trim(), 'six-digit');
+        await client.auth.requestPasswordReset(email);
         setStep('code');
       } else {
-        await client.auth.finishPasswordReset(code, password, email.trim());
+        await client.auth.finishPasswordReset(email, code, password);
         setVisible(false);
         setPassword('');
         setConfirmation('');
@@ -50,8 +51,8 @@ export default function ResetPassword() {
       <Muted>Enter the six-digit code sent to your email. Check your spam folder too.</Muted>
       <View style={styles.codeField}>
         <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={styles.cells}>
-          {Array.from({ length: 6 }, (_, index) => (
-            <View key={index} style={[styles.cell, codeFocused && index === Math.min(code.length, 5) && styles.activeCell]}>
+          {Array.from({ length: PASSWORD_RESET_CODE_LENGTH }, (_, index) => (
+            <View key={index} style={[styles.cell, codeFocused && index === Math.min(code.length, PASSWORD_RESET_CODE_LENGTH - 1) && styles.activeCell]}>
               <Text style={styles.digit}>{code[index] ?? ''}</Text>
             </View>
           ))}
@@ -66,20 +67,20 @@ export default function ResetPassword() {
           autoCorrect={false}
           caretHidden
           value={code}
-          onChangeText={value => setCode(value.replace(/[^0-9]/g, '').slice(0, 6))}
+          onChangeText={value => setCode(passwordResetDigits(value))}
           onFocus={() => setCodeFocused(true)}
           onBlur={() => setCodeFocused(false)}
           style={styles.codeInput}
         />
       </View>
       <Button variant="secondary" title={visible ? 'Hide passwords' : 'Show passwords'} onPress={() => setVisible(value => !value)} />
-      <Field label="New password" testID="password-reset-new-password" hint="Use at least 12 characters." autoComplete="new-password" secureTextEntry={!visible} value={password} onChangeText={setPassword} />
+      <Field label="New password" testID="password-reset-new-password" hint={`Use at least ${PASSWORD_RESET_MIN_PASSWORD_LENGTH} characters.`} autoComplete="new-password" secureTextEntry={!visible} value={password} onChangeText={setPassword} />
       <Field label="Confirm new password" testID="password-reset-confirmation" secureTextEntry={!visible} value={confirmation} onChangeText={setConfirmation} />
     </>}
     {step === 'done' && <Muted>Password updated. Sign in with your new password.</Muted>}
     <ErrorText>{error}</ErrorText>
     {step !== 'done' && <Button title={step === 'email' ? 'Email reset code' : 'Update password'} onPress={() => { void submit(); }} loading={busy}
-      disabled={step === 'email' ? !email.trim() : code.length !== 6 || password.length < 12 || !confirmation} />}
+      disabled={step === 'email' ? !email.trim() : code.length !== PASSWORD_RESET_CODE_LENGTH || password.length < PASSWORD_RESET_MIN_PASSWORD_LENGTH || !confirmation} />}
     {step === 'code' && <Button variant="secondary" title="Request another code" disabled={busy} onPress={() => { setCode(''); setVisible(false); setError(''); setStep('email'); }} />}
     <Button variant={step === 'done' ? 'primary' : 'secondary'} title="Back to sign-in" disabled={busy} onPress={() => router.replace('/(auth)/login')} />
   </Screen>;
