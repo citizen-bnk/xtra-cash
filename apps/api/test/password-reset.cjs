@@ -3,6 +3,7 @@ const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { drizzle } = require('drizzle-orm/pglite');
 const { readMigrationFiles } = require('drizzle-orm/migrator');
+const { and, eq } = require('drizzle-orm');
 const { Test } = require('@nestjs/testing');
 const request = require('supertest');
 const bcrypt = require('bcryptjs');
@@ -15,6 +16,32 @@ const schema = require('../dist/db/schema');
 const { AppModule } = require('../dist/app.module');
 const { AuthService } = require('../dist/auth/auth.service');
 const { configureApp } = require('../dist/setup');
+
+async function verifyWalletFunding(http, app, db) {
+  process.env.WALLET_DEPOSIT_BANK_DETAILS = 'Isolated bank account for tests';
+  const [customer] = await db.insert(schema.users).values({
+    firstName: 'Wallet', lastName: 'Fixture', roles: ['CONSUMER'], referralCode: 'WALLET-TERMS-HTTP',
+  }).returning();
+  const session = await app.get(AuthService).issueTokens(customer);
+  const authorize = test => test.set('Authorization', 'Bearer ' + session.accessToken);
+  const url = '/me/wallet/deposits';
+  const wallet = await authorize(http().get(url)).expect(200);
+  assert.ok(wallet.body.fundingTerms.version);
+  const input = { amountCents: 5000, clientKey: 'wallet-terms-fixture' };
+  const missing = await authorize(http().post(url)).send(input).expect(400);
+  assert.match(missing.body.message, /accept the current wallet funding terms/);
+  await authorize(http().post(url)).send({ ...input, termsAccepted: true, termsVersion: 'stale' }).expect(400);
+  const consent = { ...input, termsAccepted: true, termsVersion: wallet.body.fundingTerms.version };
+  const deposit = await authorize(http().post(url)).send(consent).expect(201);
+  assert.ok(deposit.body.id);
+  const retry = await authorize(http().post(url)).send(consent).expect(201);
+  assert.equal(retry.body.id, deposit.body.id);
+  const audit = await db.select().from(schema.auditLogs).where(and(
+    eq(schema.auditLogs.actorId, customer.id), eq(schema.auditLogs.entityId, 'wallet-funding-terms'),
+  ));
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].meta.version, consent.termsVersion);
+}
 
 async function main() {
   const pg = new PGlite();
@@ -82,6 +109,9 @@ async function main() {
     await http().get('/me').set('Authorization', 'Bearer ' + login.body.accessToken).expect(401);
 
     console.log('PASS: one-time email reset, prior session revocation and supervised staff recovery.');
+    global.fetch = originalFetch;
+    await verifyWalletFunding(http, app, db);
+    console.log('PASS: current wallet funding terms, rejected stale consent and idempotent deposit.');
   } finally {
     global.fetch = originalFetch;
     await app.close();
