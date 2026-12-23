@@ -39,6 +39,7 @@ export default function Login() {
         <Field label="Password" secureTextEntry autoComplete="password" value={password} onChangeText={setPassword} />
         <ErrorText>{error}</ErrorText>
         <Button title="Sign in" onPress={submit} loading={loading} disabled={!identifier || !password} />
+        <Link href="/(auth)/reset-password" style={{ paddingVertical: 8, textAlign: 'center', color: colors.purple, fontWeight: '700' }}>Reset password</Link>
         <GoogleAccess />
         <Link href="/(auth)/register" style={{ textAlign: 'center', marginTop: 8 }}>
           <Muted>New here? <Muted style={{ fontWeight: '700', color: colors.ink }}>Create an account</Muted></Muted>
