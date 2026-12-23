@@ -15,6 +15,7 @@ process.env.IDENTITY_ENCRYPTION_KEY = 'isolated-recovery-encryption-at-least-32'
 const schema = require('../dist/db/schema');
 const { AppModule } = require('../dist/app.module');
 const { AuthService } = require('../dist/auth/auth.service');
+const { PasswordResetService } = require('../dist/auth/password-reset');
 const { configureApp } = require('../dist/setup');
 
 async function verifyWalletFunding(http, app, db) {
@@ -57,6 +58,42 @@ async function verifyCompletedIdentity(app, db, account) {
   const verified = await credit.context(account.id);
   assert.match(verified.reasonIfNone, /Your identity is verified. Add your monthly income and expenses/);
   assert.equal(verified.profile, null);
+}
+
+async function verifySixDigitReset(http, app, db, messages) {
+  const email = 'otp-fixture@example.invalid';
+  const updatedPassword = 'Six digit fixture updated password 123';
+  const [account] = await db.insert(schema.users).values({
+    firstName: 'OTP', lastName: 'Fixture', email, roles: ['CONSUMER'], referralCode: 'RESET-SIX',
+  }).returning();
+  const requestCode = async () => {
+    await http().post('/auth/password-reset/request').send({ email, format: 'six-digit' }).expect(200);
+    const sent = messages.at(-1);
+    assert.deepEqual(sent.to, [email]);
+    const code = sent.text.match(/^\d{6}$/m)?.[0];
+    assert.ok(code, 'The email must contain exactly six digits');
+    return code;
+  };
+  const service = app.get(PasswordResetService);
+  const code = await requestCode();
+  await http().post('/auth/password-reset/finish').send({
+    code, email: 'unrelated@example.invalid', password: updatedPassword,
+  }).expect(400);
+  await http().post('/auth/password-reset/finish').send({ code, email, password: updatedPassword }).expect(200);
+  await http().post('/auth/password-reset/finish').send({ code, email, password: updatedPassword }).expect(400);
+  const login = await http().post('/auth/login').send({ identifier: email, password: updatedPassword }).expect(200);
+  assert.equal(login.body.user.id, account.id);
+
+  await db.update(schema.authChallenges).set({ createdAt: new Date(Date.now() - 61_000) })
+    .where(eq(schema.authChallenges.provider, 'password_reset_otp'));
+  const next = await requestCode();
+  const wrong = next === '000000' ? '000001' : '000000';
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await assert.rejects(service.finish(wrong, updatedPassword, email), /invalid or expired/);
+  }
+  await assert.rejects(service.finish(next, updatedPassword, email), /invalid or expired/);
+  const challenges = await db.select().from(schema.authChallenges).where(eq(schema.authChallenges.provider, 'password_reset_otp'));
+  assert.equal(challenges.find(challenge => challenge.attempts === 5)?.consumedAt instanceof Date, true);
 }
 
 async function main() {
@@ -125,6 +162,8 @@ async function main() {
     await http().get('/me').set('Authorization', 'Bearer ' + login.body.accessToken).expect(401);
 
     console.log('PASS: one-time email reset, prior session revocation and supervised staff recovery.');
+    await verifySixDigitReset(http, app, db, messages);
+    console.log('PASS: six-digit code is account-bound, single use and locked after five incorrect attempts.');
     global.fetch = originalFetch;
     await verifyWalletFunding(http, app, db);
     console.log('PASS: current wallet funding terms, rejected stale consent and idempotent deposit.');
