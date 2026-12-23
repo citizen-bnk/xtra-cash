@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from './api';
-import { ArrowUpRight, ChevronDown, Loader2, X } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Eye, EyeOff, Loader2, X } from 'lucide-react';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -391,6 +391,7 @@ export function PasswordResetLink({ staff = false }: { staff?: boolean }) {
   const [step, setStep] = useState<'email' | 'code' | 'done'>('email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
+  const [visible, setVisible] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
@@ -400,6 +401,7 @@ export function PasswordResetLink({ staff = false }: { staff?: boolean }) {
     if (busy) return;
     setOpen(false);
     setStep('email');
+    setVisible(false);
     setEmail('');
     setCode('');
     setPassword('');
@@ -444,8 +446,11 @@ export function PasswordResetLink({ staff = false }: { staff?: boolean }) {
         </Field> : <>
           <p className="text-sm text-muted">If the email belongs to an active account, a reset code will arrive shortly. Check your spam folder too.</p>
           <Field label="Reset code"><Input autoComplete="one-time-code" value={code} onChange={event => setCode(event.target.value)} required /></Field>
-          <Field label="New password" hint="Use at least 12 characters."><Input type="password" autoComplete="new-password" minLength={12} maxLength={72} value={password} onChange={event => setPassword(event.target.value)} required /></Field>
-          <Field label="Confirm new password"><Input type="password" autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} required /></Field>
+          <button type="button" aria-pressed={visible} onClick={() => setVisible(value => !value)} className="inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-brand-purple">
+            {visible ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />} {visible ? 'Hide passwords' : 'Show passwords'}
+          </button>
+          <Field label="New password" hint="Use at least 12 characters."><Input type={visible ? "text" : "password"} autoComplete="new-password" minLength={12} maxLength={72} value={password} onChange={event => setPassword(event.target.value)} required /></Field>
+          <Field label="Confirm new password"><Input type={visible ? "text" : "password"} autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} required /></Field>
         </>}
         {error && <Alert tone="red">{error}</Alert>}
         <div className="flex flex-wrap gap-2">

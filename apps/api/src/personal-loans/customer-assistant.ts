@@ -11,6 +11,7 @@ import type { Db } from '../db/client';
 import { users, loans, personalLoanApplications, customerReceipts, auditLogs } from '../db/schema';
 import { vaultDocuments } from './vault.schema';
 import { loadAiSdk } from '../common/esm';
+import { customerAssistantModel } from './customer-assistant-model';
 import { MarketingService } from '../marketing/marketing.service';
 
 const conversation = z.object({
@@ -100,7 +101,7 @@ export class CustomerAssistantController {
     try {
       const { generateText, gateway, tool, isStepCount } = await loadAiSdk();
       const result = await generateText({
-        model: gateway(process.env.CUSTOMER_ASSISTANT_MODEL?.trim() || process.env.OFFER_ASSISTANT_MODEL?.trim() || 'inception/mercury-2.5'),
+        model: gateway(customerAssistantModel()),
         instructions: `You are the XTRA-CASH assistant for ${customer.firstName}. The customer's account status is ${customer.status}. It is ${new Date().toISOString()}.
 XTRA-CASH is a South African platform for loans, wallets, restaurant scan-to-pay, bill payments, cards, BNPL and customer document vaults.
 Use the provided tools to retrieve this customer's live information. Explain amounts as ZAR, converting cents to rand. Never invent balances, applications, documents, approvals or completed actions. Use tools when asked about account-specific information.
@@ -178,7 +179,7 @@ Never request secrets or full ID/card/bank numbers in chat. Never make credit de
           }
         },
         stopWhen: isStepCount(5),
-        maxOutputTokens: 900, maxRetries: 1, abortSignal: AbortSignal.timeout(45000),
+        maxOutputTokens: 900, maxRetries: 0, abortSignal: AbortSignal.timeout(25000),
       });
       const message = result.text.trim().slice(0, 2200);
       if (!message) throw new Error('empty reply');
@@ -186,8 +187,9 @@ Never request secrets or full ID/card/bank numbers in chat. Never make credit de
       return { message, actions };
     } catch (cause) {
       await this.audit.log(actor, 'assistant.failed', 'customer_assistant', null, { errorType: cause instanceof Error ? cause.name : 'Unknown' }).catch(() => undefined);
-      console.error(JSON.stringify({ event: 'customer_assistant_error', name: cause instanceof Error ? cause.name : 'Unknown' }));
-      throw new ServiceUnavailableException('The assistant is unavailable right now. Please try again.');
+      const status = cause && typeof cause === 'object' && 'statusCode' in cause && typeof cause.statusCode === 'number' ? cause.statusCode : undefined;
+      console.error(JSON.stringify({ event: 'customer_assistant_error', name: cause instanceof Error ? cause.name : 'Unknown', status, model: customerAssistantModel() }));
+      throw new ServiceUnavailableException({ code: 'FEATURE_UNAVAILABLE', message: 'The assistant could not respond. Your message is ready to retry.' });
     }
   }
 }

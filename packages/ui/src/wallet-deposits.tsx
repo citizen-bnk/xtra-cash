@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Banknote, Building2, ChevronDown, CreditCard, FileText, Landmark, Plus, Search, ShieldCheck, Smartphone, X } from 'lucide-react';
-import { formatZAR } from '@xtra/shared';
+import { formatZAR, type WalletFundingTerms } from '@xtra/shared';
 import { useApi, useAuth } from './api';
 import { CelebrationEffects } from './celebration-effects';
 import { Alert, Button, Card, Field, Input, Modal, MoneyInput, StatusBadge } from './components';
@@ -13,6 +13,7 @@ export type WalletTopUpSuccess = { title: string; amountCents: number; reference
 type Method = 'EFT' | 'CARD' | 'BANK' | 'DEBIT_CHECK' | 'PAYSHAP';
 type WalletDetails = {
   bankDetails: string | null;
+  fundingTerms: WalletFundingTerms;
   bankProofAvailable?: boolean;
   depositReference: string;
   referenceSource: string;
@@ -38,7 +39,9 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
   const banks = useApi(c => c.request<BankOption[]>('GET', '/wallet/banks'));
   const [amount, setAmount] = useState<number | null>(null);
   const [addTenPercent, setAddTenPercent] = useState(true);
-  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [acceptedTermsVersion, setAcceptedTermsVersion] = useState<string>();
+  const termsVersion = data.data?.fundingTerms?.version;
+  const termsAccepted = !!termsVersion && acceptedTermsVersion === termsVersion;
   const [pendingExpanded, setPendingExpanded] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
@@ -75,7 +78,7 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
   const closeSuccess = useCallback(() => {
     setSuccess(false);
     if (onCompleteRef.current) onCompleteRef.current();
-    else { setBankModal(false); setStep(1); setAmount(null); setAddTenPercent(true); setTermsAccepted(false); }
+    else { setBankModal(false); setStep(1); setAmount(null); setAddTenPercent(true); setAcceptedTermsVersion(undefined); }
   }, []);
   useEffect(() => {
     if (!success) return;
@@ -96,7 +99,7 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
     setBusy(true); setError('');
     try {
       key.current ||= crypto.randomUUID();
-      const created = await client.request<Deposit>('POST', '/me/wallet/deposits', { amountCents: dueCents, clientKey: key.current, termsAccepted: true, termsVersion: '1.0-2026-12-11' });
+      const created = await client.request<Deposit>('POST', '/me/wallet/deposits', { amountCents: dueCents, clientKey: key.current, termsAccepted: true, termsVersion });
       setSuccessAmount(created.amount_cents);
       setSuccessReference(created.reference);
       setSuccessProofReference(created.proof_reference || '');
@@ -177,7 +180,7 @@ export function WalletTopUp({ onComplete, onlyBankLink = false, requestId }: { o
         </div>}
         <div className="flex min-w-0 items-center gap-2 border-t border-line pt-2">
           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-[clamp(.62rem,2.7vw,.75rem)] leading-tight text-ink">
-            <input type="checkbox" checked={termsAccepted} onChange={event => setTermsAccepted(event.target.checked)} aria-required="true" className="h-5 w-5 shrink-0 cursor-pointer accent-violet-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700" />
+            <input type="checkbox" checked={termsAccepted} disabled={!termsVersion || busy} onChange={event => setAcceptedTermsVersion(event.target.checked ? termsVersion : undefined)} aria-required="true" className="h-5 w-5 shrink-0 cursor-pointer accent-violet-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700" />
             <span>I agree to <Link href="/terms#section-3" target="_blank" className="font-bold text-violet-800 underline">funding terms</Link></span>
           </label>
           <Button className="shrink-0 whitespace-nowrap px-3 text-[clamp(.68rem,2.9vw,.85rem)]" loading={busy} disabled={!termsAccepted || !data.data?.bankDetails || totalToPayCents > 10000000} onClick={() => void requestEft()}>Pay {formatWholeZAR(totalToPayCents)}</Button>

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import type { PlatformSettings } from '@xtra/shared';
+import { WALLET_FUNDING_TERMS, type PlatformSettings } from '@xtra/shared';
 import { LoanPolicySettings } from './LoanPolicy';
 import { SignatureProfile, Alert, Button, Card, Field, Input, Loading, MoneyInput, PageHeader, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
@@ -107,6 +107,10 @@ export default function SettingsPage() {
       </Card>
       <LoanPolicySettings />
       <Card className="space-y-4">
+        <details className="rounded-xl border border-line p-3 text-sm">
+          <summary className="cursor-pointer font-semibold">Active wallet funding terms · {WALLET_FUNDING_TERMS.version}</summary>
+          {WALLET_FUNDING_TERMS.section.body.map(paragraph => <p key={paragraph} className="mt-2 text-muted">{paragraph}</p>)}
+        </details>
         <div><h2 className="font-bold">Customer wallet deposits</h2><p className="mt-1 text-sm text-muted">These details appear on the branded deposit invoice. Top-ups remain pending until staff reconcile the bank transfer.</p></div>
         {!canEdit && <Alert tone="blue">Only super-admins can change the receiving account.</Alert>}
         {(depositSettings.error || saveDepositSettings.error) && <Alert tone="red">{depositSettings.error || saveDepositSettings.error}</Alert>}

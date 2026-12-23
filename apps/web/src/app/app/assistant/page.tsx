@@ -24,6 +24,21 @@ export default function AssistantPage() {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
+  const [viewport, setViewport] = useState<{ height: number; top: number }>();
+  useEffect(() => {
+    const visual = window.visualViewport;
+    if (!visual) return;
+    function update() {
+      if (visual && visual.scale === 1) setViewport({ height: visual.height, top: visual.offsetTop });
+    }
+    update();
+    visual.addEventListener('resize', update);
+    visual.addEventListener('scroll', update);
+    return () => {
+      visual.removeEventListener('resize', update);
+      visual.removeEventListener('scroll', update);
+    };
+  }, []);
   const bottom = useRef<HTMLDivElement>(null);
   const name = me?.firstName?.trim() || 'there';
 
@@ -42,14 +57,19 @@ export default function AssistantPage() {
   async function ask(text: string, extra: Partial<Entry> = {}) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
-    const next = [...messages, entry('user', trimmed, extra)];
+    const pending = entry('user', trimmed, extra);
+    const next = [...messages, pending];
     setMessages(next);
     setDraft(''); setError(''); setBusy(true);
     try {
       const recent = next.slice(-16).map(({ role, text: content }) => ({ role, content }));
       const answer = await client.consumer.assistantReply(recent);
       setMessages(all => [...all, entry('assistant', answer.message, { actions: answer.actions })]);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'The assistant could not reply. Please try again.'); }
+    } catch (cause) {
+      setMessages(all => all.filter(item => item.id !== pending.id));
+      setDraft(current => current || trimmed);
+      setError(cause instanceof Error ? cause.message : 'The assistant could not reply. Please try again.');
+    }
     finally { setBusy(false); }
   }
   async function confirmAction(messageId: string, confirmation: string) {
@@ -85,7 +105,7 @@ export default function AssistantPage() {
   }
   function clearChat() { setMessages([entry('assistant', `Hi ${name}! 👋 How can I help you today?`)]); setOptionsOpen(false); }
 
-  return <div className="flex h-[100dvh] flex-col bg-[#eae3f0] text-[#1b1030]">
+  return <div style={viewport ? { height: viewport.height, top: viewport.top } : undefined} className="fixed inset-x-0 top-0 flex h-[100dvh] flex-col bg-[#eae3f0] text-[#1b1030]">
     <header className="safe-pt z-10 shrink-0 bg-gradient-to-r from-[#1b1030] via-[#5c2394] to-[#8c24a3] text-white shadow-md">
       <div className="mx-auto flex h-16 max-w-[760px] items-center gap-3 px-3">
         <Link href="/app" aria-label="Back to Home" className="grid h-10 w-8 place-items-center"><ArrowLeft className="h-6 w-6" /></Link>

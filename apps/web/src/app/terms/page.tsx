@@ -1,3 +1,4 @@
+import { WALLET_FUNDING_TERMS } from '@xtra/shared';
 import type { Metadata } from 'next';
 import { PolicyPage } from '@/components/PolicyPage';
 
@@ -14,11 +15,7 @@ export default function TermsPage() {
       'An application is not an approval, and an offer is not a loan until you accept it using the stated process. Before accepting, check the lender, principal amount, interest, fees, total repayment, due dates and any security or deductions. The lender’s agreement and the disclosures shown with the offer govern those terms.',
       'A lender may withdraw or change an offer before acceptance where the offer terms or applicable law allow. XTRA-CASH does not promise that you will qualify or receive an offer.',
     ] },
-    { title: '3. Wallet balances and EFT funding requests', body: [
-      'A wallet balance is a platform ledger record. A pending EFT request is not confirmed money and cannot be treated as cleared funds. The current EFT flow provides a unique payment reference; funds are shown as available only after XTRA-CASH or its authorized reconciliation process confirms receipt. Keep the reference exact and do not pay into details that are not displayed in your authenticated account.',
-      'A confirmed wallet balance may be used only for services enabled for your account, subject to limits, lender offers, applicable product terms and any arrears collection authorization you accepted. XTRA-CASH may delay or reverse an entry where a payment is returned, duplicated, misallocated or reasonably suspected to be unauthorized, while investigating and notifying you.',
-      'Card top-ups, automatic bank debits and PayShap requests are available only when the relevant payment connection is enabled in the app. Saving bank details alone is not a debit mandate and does not authorize a collection. Do not share a card PIN, CVV or online banking password with XTRA-CASH.',
-    ] },
+    WALLET_FUNDING_TERMS.section,
     { title: '4. Loans secured by cash collateral', body: [
       'If a product is specifically presented as a secured or collateral-backed loan, the separate offer and agreement must identify the collateral amount, who holds or controls it, permitted use, fees, repayment, default treatment and release conditions before you consent or transfer funds. Collateral is not the same as spendable wallet cash unless the agreement expressly says so.',
       'Any reduced or zero fee linked to confirmed collateral applies only if the specific lender offer states which fee is reduced, the amount and the conditions. Collateral does not automatically remove interest, fees or other repayment obligations.',
