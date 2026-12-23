@@ -17,11 +17,13 @@ export default function CardScreen() {
       <Screen>
         <H1>XTRA-CASH card</H1>
         <Card>
-          <Muted>Verify your profile to get your virtual card instantly.</Muted>
+          <Muted>{me?.kyc?.status === 'VERIFIED'
+            ? 'You can issue your virtual card.'
+            : balance.data?.reasonIfNone ?? 'Check your profile for the next step to set up your virtual card.'}</Muted>
           {me?.kyc?.status === 'VERIFIED' ? (
             <Button title="Issue my card" onPress={() => client.consumer.issueCard().then(cards.reload)} />
           ) : (
-            <Button title="Verify now" onPress={() => router.push('/kyc')} />
+            <Button title="View my profile" onPress={() => router.push('/(tabs)/profile')} />
           )}
         </Card>
       </Screen>

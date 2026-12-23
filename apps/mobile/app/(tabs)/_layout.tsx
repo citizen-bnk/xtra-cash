@@ -1,6 +1,7 @@
 import { Redirect, Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/auth';
 import { Loading } from '../../src/ui';
 import { colors } from '../../src/theme';
@@ -10,10 +11,11 @@ const icon = (name: keyof typeof Ionicons.glyphMap) => ({ color, size }: { color
 
 export default function TabsLayout() {
   const { me, loading } = useAuth();
+  const { bottom } = useSafeAreaInsets();
   if (loading) return <Loading />;
   if (!me) return <Redirect href="/(auth)/login" />;
   return (
-    <Tabs screenOptions={{ headerShown: true, headerTitle: 'XTRA-CASH', headerTitleStyle: { color: colors.white, fontWeight: '800' }, headerShadowVisible: false, headerStyle: { backgroundColor: colors.purple }, headerRight: () => <CustomerHeaderActions />, tabBarActiveTintColor: colors.purple, tabBarInactiveTintColor: colors.ink2, tabBarStyle: { backgroundColor: colors.white, borderTopColor: colors.line, height: 76, paddingTop: 6, paddingBottom: 10 }, tabBarLabelStyle: { fontSize: 11, fontWeight: '700' } }}>
+    <Tabs screenOptions={{ headerShown: true, headerTitle: 'XTRA-CASH', headerTitleStyle: { color: colors.white, fontWeight: '800' }, headerShadowVisible: false, headerStyle: { backgroundColor: colors.purple }, headerRight: () => <CustomerHeaderActions />, tabBarActiveTintColor: colors.purple, tabBarInactiveTintColor: colors.ink2, tabBarStyle: { backgroundColor: colors.white, borderTopColor: colors.line, height: 76 + bottom, paddingTop: 6, paddingBottom: 10 + bottom }, tabBarLabelStyle: { fontSize: 11, fontWeight: '700' } }}>
       <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: icon('home-outline') }} />
       <Tabs.Screen name="loans" options={{ title: 'Loans', tabBarIcon: icon('cash-outline') }} />
       <Tabs.Screen name="assistant" options={{ title: 'Assistant', headerShown: false, tabBarStyle: { display: 'none' }, tabBarIcon: () => <View style={{ width: 58, height: 58, marginTop: -20, borderRadius: 29, borderWidth: 3, borderColor: colors.white, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.purple, elevation: 6 }}><Ionicons name="sparkles" size={28} color={colors.white} /></View> }} />

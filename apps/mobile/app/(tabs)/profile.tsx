@@ -1,12 +1,25 @@
-import { Share } from 'react-native';
+import { useState } from 'react';
+import { Linking, Share, Text } from 'react-native';
 import { router } from 'expo-router';
-import { EMPLOYMENT_LABELS, formatZAR } from '@xtra/shared';
+import { EMPLOYMENT_LABELS, affiliateInviteLink, formatZAR } from '@xtra/shared';
 import { useAuth } from '../../src/auth';
-import { Button, Card, H1, H2, Muted, Row, Screen, Status } from '../../src/ui';
+import { Button, Card, ErrorText, H1, H2, Muted, Row, Screen, Status } from '../../src/ui';
+import { colors } from '../../src/theme';
 
 export default function Profile() {
   const { me, client, refreshMe, logout } = useAuth();
+  const [inviteError, setInviteError] = useState('');
   if (!me) return null;
+  const invite = affiliateInviteLink(process.env.EXPO_PUBLIC_WEB_URL || 'https://xtra-cash.com', me.referralCode);
+
+  async function shareInvite() {
+    setInviteError('');
+    try {
+      await Share.share({ message: `Join XTRA-CASH using my invite link:\n${invite}` });
+    } catch {
+      setInviteError('Could not open sharing. You can copy the invite link.');
+    }
+  }
   return (
     <Screen>
       <H1>Profile</H1>
@@ -27,7 +40,13 @@ export default function Profile() {
         {me.affiliate ? (
           <>
             <Muted>Your code: {me.referralCode} · balance {formatZAR(me.affiliate.commissionBalanceCents)}</Muted>
-            <Button title="Share my invite" onPress={() => Share.share({ message: `Get the XTRA-CASH card — credit at the till. Use my code ${me.referralCode} when you sign up.` })} />
+            <Text selectable style={{ color: colors.purple }}>{invite}</Text>
+            <Button title="Share my invite" onPress={() => { void shareInvite(); }} />
+            <Button title="Open invite link" variant="secondary" onPress={() => {
+              setInviteError('');
+              void Linking.openURL(invite).catch(() => setInviteError('Could not open the invite link.'));
+            }} />
+            <ErrorText>{inviteError}</ErrorText>
           </>
         ) : (
           <>

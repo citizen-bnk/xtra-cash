@@ -10,13 +10,14 @@ type Details = { firstName: string; lastName: string; email: string; phone: stri
 
 export default function Register() {
   const { client, refreshMe } = useAuth();
-  const params = useLocalSearchParams<{ googleSignupToken?: string; googleEmail?: string; googleFirstName?: string; googleLastName?: string }>();
+  const params = useLocalSearchParams<{ googleSignupToken?: string; googleEmail?: string; googleFirstName?: string; googleLastName?: string; ref?: string }>();
   const googleSignupToken = typeof params.googleSignupToken === 'string' ? params.googleSignupToken : '';
   const googleEmail = typeof params.googleEmail === 'string' ? params.googleEmail : '';
   const isGoogleSignup = Boolean(googleSignupToken && googleEmail);
-  const [f, setF] = useState<Details>(() => ({ firstName: typeof params.googleFirstName === 'string' ? params.googleFirstName : '', lastName: typeof params.googleLastName === 'string' ? params.googleLastName : '', email: googleEmail, phone: '', password: '', referralCode: '' }));
+  const inviteCode = typeof params.ref === 'string' ? params.ref.trim().slice(0, 20) : '';
+  const [f, setF] = useState<Details>(() => ({ firstName: typeof params.googleFirstName === 'string' ? params.googleFirstName : '', lastName: typeof params.googleLastName === 'string' ? params.googleLastName : '', email: googleEmail, phone: '', password: '', referralCode: inviteCode }));
   const [step, setStep] = useState<1 | 2>(1);
-  const [showReferral, setShowReferral] = useState(false);
+  const [showReferral, setShowReferral] = useState(Boolean(inviteCode));
   const [agree, setAgree] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +47,7 @@ export default function Register() {
     setError(null);
     try {
       if (isGoogleSignup) {
-        await client.auth.completeGoogleSignup({ signupToken: googleSignupToken, firstName: f.firstName.trim(), lastName: f.lastName.trim(), phone: f.phone.replace(/\s/g, ''), consent: true });
+        await client.auth.completeGoogleSignup({ signupToken: googleSignupToken, firstName: f.firstName.trim(), lastName: f.lastName.trim(), phone: f.phone.replace(/\s/g, ''), consent: true, referralCode: f.referralCode.trim() || inviteCode || undefined });
         await refreshMe();
         router.replace('/kyc');
         return;
@@ -82,7 +83,7 @@ export default function Register() {
           </View>
         </View>
 
-        {step === 1 && !isGoogleSignup && <GoogleAccess signup />}
+        {step === 1 && !isGoogleSignup && <GoogleAccess signup referralCode={f.referralCode.trim() || inviteCode || undefined} />}
         {!isGoogleSignup && <View accessibilityRole="progressbar" accessibilityValue={{ min: 1, max: 2, now: step }} style={{ flexDirection: 'row', gap: 6 }}>
           <View style={{ flex: 1, height: 4, borderRadius: 99, backgroundColor: colors.brand }} />
           <View style={{ flex: 1, height: 4, borderRadius: 99, backgroundColor: step === 2 ? colors.brand : colors.line }} />

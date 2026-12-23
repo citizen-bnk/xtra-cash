@@ -8,7 +8,7 @@ import { Button, ErrorText, Muted } from './ui';
 
 const callbackUrl = 'xtracash://google-sign-in';
 
-export function GoogleAccess({ signup = false }: { signup?: boolean }) {
+export function GoogleAccess({ signup = false, referralCode }: { signup?: boolean; referralCode?: string }) {
   const { client, refreshMe } = useAuth();
   const { data } = useApi(c => c.request<{ google: boolean }>('GET', '/auth/passwordless/configuration'));
   const [confirm, setConfirm] = useState(false);
@@ -43,7 +43,7 @@ export function GoogleAccess({ signup = false }: { signup?: boolean }) {
         if (account.existingAccount || !account.signupToken) {
           throw new Error('This Google email already has an XTRA-CASH account. Sign in with your original method, then connect Google from your profile.');
         }
-        router.push({ pathname: '/(auth)/register', params: { googleSignupToken: account.signupToken, googleEmail: account.email, googleFirstName: account.firstName, googleLastName: account.lastName } });
+        router.push({ pathname: '/(auth)/register', params: { googleSignupToken: account.signupToken, googleEmail: account.email, googleFirstName: account.firstName, googleLastName: account.lastName, ...(referralCode ? { ref: referralCode } : {}) } });
         return;
       }
       const me = await refreshMe();

@@ -59,6 +59,7 @@
       }
     },
     "uat": {
+      "ios": { "ascAppId": "6849807456" },
       "android": {
         "releaseStatus": "draft",
         "track": "internal"
