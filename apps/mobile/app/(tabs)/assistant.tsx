@@ -32,13 +32,17 @@ export default function Assistant() {
   async function ask(text: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
-    const next = [...messages, message('user', trimmed)];
+    const pending = message('user', trimmed);
+    const next = [...messages, pending];
     setMessages(next); setDraft(''); setError(''); setBusy(true);
     try {
       const answer = await client.consumer.assistantReply(next.slice(-16).map(m => ({ role: m.role, content: m.text })));
       setMessages(all => [...all, message('assistant', answer.message)]);
-    } catch (cause) { setError(errorMessage(cause)); }
-    finally { setBusy(false); }
+    } catch (cause) {
+      setMessages(all => all.filter(item => item.id !== pending.id));
+      setDraft(current => current || trimmed);
+      setError(errorMessage(cause));
+    } finally { setBusy(false); }
   }
   async function upload(type: VaultType) {
     setAttachmentsOpen(false); setError('');
@@ -68,7 +72,7 @@ export default function Assistant() {
   }
   return <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: '#ede5f2' }}>
     <StatusBar style="light" />
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
       <View style={{ height: 64, backgroundColor: colors.purple, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 10 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back to Home" onPress={() => router.replace('/(tabs)')}><Ionicons name="arrow-back" size={25} color={colors.white} /></Pressable>
         <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.brand, borderWidth: 2, borderColor: colors.white, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="sparkles" size={24} color={colors.white} /></View>
@@ -76,7 +80,7 @@ export default function Assistant() {
         <Pressable accessibilityRole="button" accessibilityLabel="Conversation options" onPress={() => setOptionsOpen(!optionsOpen)}><Ionicons name="ellipsis-vertical" size={22} color={colors.white} /></Pressable>
       </View>
       {optionsOpen ? <View style={{ backgroundColor: colors.white, paddingHorizontal: 16, paddingVertical: 8, gap: 5 }}><Pressable onPress={() => { setMessages([message('assistant', `Hi ${me?.firstName || 'there'}! 👋 How can I help you today?`)]); setOptionsOpen(false); }} style={{ paddingVertical: 8 }}><Text style={{ color: colors.ink }}>Clear this chat</Text></Pressable><Pressable onPress={() => { setOptionsOpen(false); router.push('/(tabs)/profile'); }} style={{ paddingVertical: 8 }}><Text style={{ color: colors.ink }}>My profile</Text></Pressable></View> : null}
-      <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 14, gap: 10 }} onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scroll} style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 14, gap: 10 }} onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })} keyboardShouldPersistTaps="handled">
         {messages.map(item => <View key={item.id} style={{ alignSelf: item.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '85%', backgroundColor: item.role === 'user' ? '#e6cff4' : colors.white, borderRadius: 18, paddingHorizontal: 13, paddingVertical: 9, elevation: 1 }}>
           <Text style={{ color: colors.ink, fontSize: 14, lineHeight: 20 }}>{item.text}</Text>
           {item.attachment ? <Text style={{ marginTop: 6, color: colors.purple, fontSize: 12 }}>📄 {item.attachment}</Text> : null}

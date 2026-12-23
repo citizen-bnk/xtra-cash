@@ -8,6 +8,7 @@ export default function ResetPassword() {
   const [step, setStep] = useState<'email' | 'code' | 'done'>('email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
+  const [visible, setVisible] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
@@ -44,8 +45,9 @@ export default function ResetPassword() {
     {step === 'code' && <>
       <Muted>If the email belongs to an active account, a reset code will arrive shortly. Check your spam folder too.</Muted>
       <Field label="Reset code" autoCapitalize="none" autoCorrect={false} autoComplete="one-time-code" value={code} onChangeText={setCode} />
-      <Field label="New password" hint="Use at least 12 characters." autoComplete="new-password" secureTextEntry value={password} onChangeText={setPassword} />
-      <Field label="Confirm new password" secureTextEntry value={confirmation} onChangeText={setConfirmation} />
+      <Button variant="secondary" title={visible ? 'Hide passwords' : 'Show passwords'} onPress={() => setVisible(value => !value)} />
+      <Field label="New password" hint="Use at least 12 characters." autoComplete="new-password" secureTextEntry={!visible} value={password} onChangeText={setPassword} />
+      <Field label="Confirm new password" secureTextEntry={!visible} value={confirmation} onChangeText={setConfirmation} />
     </>}
     {step === 'done' && <Muted>Password updated. Sign in with your new password.</Muted>}
     <ErrorText>{error}</ErrorText>
