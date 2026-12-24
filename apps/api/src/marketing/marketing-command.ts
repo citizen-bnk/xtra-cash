@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Headers, Injectable, NotFoundException, Param, Post, Query, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { randomUUID, timingSafeEqual } from 'crypto';
-import { IsIn, IsInt, IsISO8601, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsISO8601, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { sql } from 'drizzle-orm';
 import { InjectDb } from '../common/db.module';
 import type { Db } from '../db/client';
@@ -29,6 +29,7 @@ class PostInput {
  @IsString() @MinLength(2) @MaxLength(2000) content!: string;
  @IsISO8601({strict:true}) scheduledAt!: string;
  @IsIn(channels) channel!: string;
+ @IsOptional() @IsIn(['GENERAL','BILLS_CLEARED','LOAN_SETTLED']) moyaTrigger?: string;
 }
 class SurveyInput { @IsString() @MinLength(5) @MaxLength(240) question!: string; }
 class RatingInput { @IsInt() @Min(1) @Max(5) rating!: number; }
@@ -43,7 +44,10 @@ export class MarketingCommandService {
     coalesce(sum(m.registrations),0)::float8 registrations, coalesce(sum(m.applications),0)::float8 applications,
     coalesce(sum(m.installs),0)::float8 installs, coalesce(sum(m.spend_cents),0)::float8 spend_cents
     FROM growth_campaigns c LEFT JOIN growth_metrics m ON m.campaign_id=c.id AND m.day >= (${since}::timestamptz AT TIME ZONE 'Africa/Johannesburg')::date GROUP BY c.id ORDER BY c.created_at DESC LIMIT 200`),
-   this.db.execute(sql`SELECT p.*,c.name AS campaign_name FROM growth_posts p JOIN growth_campaigns c ON c.id=p.campaign_id ORDER BY p.scheduled_at DESC LIMIT 200`),
+   this.db.execute(sql`SELECT p.*,c.name AS campaign_name,
+     (SELECT count(*)::int FROM moya_outreach_deliveries d WHERE d.post_id=p.id AND d.status='SENT') AS moya_sent,
+     (SELECT count(*)::int FROM moya_outreach_deliveries d WHERE d.post_id=p.id AND d.status='UNCERTAIN') AS moya_uncertain
+     FROM growth_posts p JOIN growth_campaigns c ON c.id=p.campaign_id ORDER BY p.scheduled_at DESC LIMIT 200`),
    this.db.execute(sql`SELECT s.*, count(r.user_id)::int responses, round(avg(r.rating),2)::float8 average FROM growth_surveys s LEFT JOIN growth_survey_responses r ON r.survey_id=s.id GROUP BY s.id ORDER BY s.created_at DESC LIMIT 100`),
    this.db.execute(sql`SELECT
     (SELECT count(*)::int FROM users WHERE 'CONSUMER'=ANY(roles) AND created_at >= ${since}) registrations,
@@ -73,11 +77,18 @@ export class MarketingCommandService {
  }
  async queue(actor:AuthUser,id:string,d:PostInput) {
   const campaign=await this.campaign(id); if(campaign.channel!==d.channel) throw new BadRequestException('Channel must match campaign');
+  if(d.channel==='MOYA' && campaign.phase!=='CONSUMER') throw new BadRequestException('Moya nudges are available only for consumer campaigns.');
+  if(d.channel==='MOYA' && d.content.trim().length>600) throw new BadRequestException('Keep Moya campaign copy within 600 characters.');
+  if(d.channel==='MOYA' && /\b(all|your)\s+(?:linked\s+)?bills?\s+(?:are|is|have been)\s+(?:paid|cleared)\b|\byour\s+loan\s+(?:is|has been)\s+(?:paid|settled)\b/i.test(d.content)) throw new BadRequestException('The platform adds verified bill or loan status to eligible messages. Remove account-specific claims from campaign copy.');
   if(!Number.isFinite(+new Date(d.scheduledAt)) || +new Date(d.scheduledAt)<=Date.now() || !/([zZ]|[+-]\d\d:\d\d)$/.test(d.scheduledAt)) throw new BadRequestException('Choose a future date with time zone');
-  const postId=randomUUID();await this.db.transaction(async tx=>{await tx.execute(sql`INSERT INTO growth_posts(id,campaign_id,channel,content,scheduled_at) VALUES (${postId},${id},${d.channel},${d.content.trim()},${d.scheduledAt})`);await this.audit.log(actor,'growth.post_drafted','growth_post',postId,undefined,tx);});return {id:postId};
+  const postId=randomUUID();await this.db.transaction(async tx=>{await tx.execute(sql`INSERT INTO growth_posts(id,campaign_id,channel,content,scheduled_at,moya_trigger) VALUES (${postId},${id},${d.channel},${d.content.trim()},${d.scheduledAt},${d.channel==='MOYA'?(d.moyaTrigger||'GENERAL'):'GENERAL'})`);await this.audit.log(actor,'growth.post_drafted','growth_post',postId,undefined,tx);});return {id:postId};
  }
  async approve(actor:AuthUser,id:string) {
-  const r=await this.db.transaction(async tx=>{const updated=await tx.execute(sql`UPDATE growth_posts SET state='APPROVED',approved_by=${actor.id},approved_at=now() WHERE id=${id} AND state='DRAFT' AND scheduled_at>now() AND channel='FACEBOOK' RETURNING id`);if(!updated.rows.length) throw new BadRequestException('Only future Facebook drafts can be approved for automatic publishing');await this.audit.log(actor,'growth.post_approved','growth_post',id,undefined,tx);return updated;});return {ok:!!r.rows.length};
+  const r=await this.db.transaction(async tx=>{const updated=await tx.execute(sql`UPDATE growth_posts p SET state='APPROVED',approved_by=${actor.id},approved_at=now()
+    FROM growth_campaigns c WHERE p.id=${id} AND p.campaign_id=c.id AND p.state='DRAFT' AND p.scheduled_at>now()
+    AND (p.channel='FACEBOOK' OR (p.channel='MOYA' AND c.phase='CONSUMER')) RETURNING p.id,p.channel,p.moya_trigger`);
+   if(!updated.rows.length) throw new BadRequestException('Only future Facebook or consumer Moya drafts can be approved.');
+   await this.audit.log(actor,'growth.post_approved','growth_post',id,{channel:(updated.rows[0] as {channel:string}).channel},tx);return updated;});return {ok:!!r.rows.length};
  }
  async cancel(actor:AuthUser,id:string) {
   await this.db.transaction(async tx=>{const r=await tx.execute(sql`UPDATE growth_posts SET state='CANCELLED' WHERE id=${id} AND state IN ('DRAFT','APPROVED') RETURNING id`);if(!r.rows.length) throw new BadRequestException('Post cannot be cancelled');await this.audit.log(actor,'growth.post_cancelled','growth_post',id,undefined,tx);});return {ok:true};

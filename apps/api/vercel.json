@@ -47,6 +47,10 @@
       "schedule": "*/15 * * * *"
     },
     {
+      "path": "/jobs/moya-outreach",
+      "schedule": "*/15 * * * *"
+    },
+    {
       "path": "/payment-partner-mail/process",
       "schedule": "*/15 * * * *"
     }
