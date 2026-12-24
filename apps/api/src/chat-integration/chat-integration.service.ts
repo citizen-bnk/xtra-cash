@@ -367,6 +367,7 @@ export class ChatIntegrationService {
 
   async processMoyaOutreach(now = new Date()) {
     if (quietHours(now)) return { processed: 0, reason: 'quiet_hours' };
+    const startedAt = Date.now();
     const token = process.env.XTRA_CHAT_MOYA_API_TOKEN?.trim();
     if (!token) return { processed: 0, reason: 'moya_not_configured' };
     const posts = await this.db.execute(sql`SELECT p.id,p.content,p.moya_trigger AS trigger FROM growth_posts p
@@ -376,6 +377,7 @@ export class ChatIntegrationService {
       ORDER BY p.scheduled_at LIMIT 3`);
     let processed = 0;
     for (const post of posts.rows as Array<{ id: string; content: string; trigger: string }>) {
+      if (Date.now() - startedAt > 20_000) break;
       const candidates = await this.db.execute(sql`SELECT DISTINCT ON (c.user_id) c.id,c.external_contact AS contact,c.user_id AS "userId"
         FROM chat_conversations c JOIN users u ON u.id=c.user_id AND u.status='ACTIVE'
         JOIN marketing_members m ON m.user_id=c.user_id AND m.marketing=true
@@ -393,6 +395,7 @@ export class ChatIntegrationService {
                   OR bill.outstanding_cents IS DISTINCT FROM 0 OR bill.fetched_at IS NULL OR bill.fetched_at<now()-interval '7 days'))))
         ORDER BY c.user_id,c.last_message_at DESC LIMIT 20`);
       for (const candidate of candidates.rows as Array<{ id: string; contact: string; userId: string }>) {
+        if (Date.now() - startedAt > 20_000) break;
         const to = candidate.contact.replace(/[^\d]/g, '');
         if (to.length < 8 || to.length > 15) continue;
         const claimId = randomUUID();
