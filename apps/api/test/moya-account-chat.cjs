@@ -67,6 +67,15 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
     assert.match(sent.at(-1), /latest loan/i);
     assert.equal((await db.execute(sql`SELECT state FROM chat_conversations WHERE id=${greeting.conversationId}`)).rows[0].state, 'OPEN');
     await service.setMoyaConversationMode(staff, greeting.conversationId, 'OPEN');
+    let aiOptions;
+    require('../dist/common/esm').loadAiSdk = async () => ({ gateway: () => ({}), generateText: async args => {
+      aiOptions = args.providerOptions;
+      return { text: 'Visit https://unverified.example/path for help. Which step are you on?' };
+    } });
+    await service.receive('moya', { from: '27820000003', text: 'Can you explain the next step?', id: 'uncertain-link-1' });
+    assert.doesNotMatch(sent.at(-1), /https?:\/\//);
+    assert.deepEqual(sentResponses.at(-1), []);
+    assert.ok(aiOptions.gateway.models.includes('inception/mercury-2.5'));
     const originalFetch = global.fetch;
     global.fetch = async () => ({ status: 405 });
     try {
