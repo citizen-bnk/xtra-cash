@@ -52,7 +52,26 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
     const insights = await service.moyaAgentInsights(staff, greeting.conversationId);
     assert.equal(insights.linkedAccount, true);
     assert.match(insights.insights, /Draft reply: I can check that with you/);
+    await db.execute(sql`UPDATE chat_conversations SET human_takeover_at=now()-interval '31 minutes' WHERE id=${greeting.conversationId}`);
+    await service.receive('moya', { from: '27820000001', text: 'I need a loan', id: 'expired-takeover-1' });
+    assert.equal(sent.length, sentBeforeTakeover + 1);
+    assert.match(sent.at(-1), /latest loan/i);
+    assert.equal((await db.execute(sql`SELECT state FROM chat_conversations WHERE id=${greeting.conversationId}`)).rows[0].state, 'OPEN');
     await service.setMoyaConversationMode(staff, greeting.conversationId, 'OPEN');
+    const originalFetch = global.fetch;
+    global.fetch = async () => ({ status: 405 });
+    try {
+      const healthy = await service.checkMoyaHealth();
+      assert.equal(healthy.status, 'ONLINE');
+      const waiting = await service.storeMessage('moya', '27820000009', 'Waiting for a reply', 'TEXT', 'health-pending-1', 'LIVE', 'INBOUND');
+      await db.execute(sql`UPDATE chat_messages SET occurred_at=now()-interval '3 minutes' WHERE id=${waiting.messageId}`);
+      const degraded = await service.checkMoyaHealth();
+      assert.equal(degraded.status, 'DEGRADED');
+      assert.equal(degraded.unansweredCount, 1);
+      await service.storeMessage('moya', '27820000009', 'How can I help?', 'TEXT', 'health-reply-1', 'LIVE', 'OUTBOUND', 'SENT');
+      assert.equal((await service.checkMoyaHealth()).status, 'ONLINE');
+      assert.equal((await db.execute(sql`SELECT count(*)::int AS count FROM moya_health_checks`)).rows[0].count, 3);
+    } finally { global.fetch = originalFetch; }
     await db.execute(sql`INSERT INTO marketing_members(user_id,marketing,location_enabled,consent_at) VALUES(${customer.id},true,false,now())`);
     await service.setMoyaOutreach(actor, true);
     const marketing = new MarketingCommandService(db, audit);
@@ -80,6 +99,6 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
     assert.equal((await service.moyaLinks(actor)).length, 0);
     await service.receive('moya', { from: '27820000001', text: 'What is my verification status?', id: 'status-2' });
     assert.match(sent.at(-1), /link this chat/i);
-    console.log('PASS: question-led chat, one-time link, private status isolation, staff copilot, approved campaigns, verified bill gate, opted-in idle follow-up, dedupe, STOP and revocation.');
+    console.log('PASS: question-led chat, one-time link, private status isolation, human takeover expiry, two-minute health signals, staff copilot, approved campaigns, verified bill gate, opted-in idle follow-up, dedupe, STOP and revocation.');
   } finally { await pg.close(); }
 })().catch(error => { console.error(error.stack); process.exitCode = 1; });

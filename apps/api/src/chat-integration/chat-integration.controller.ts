@@ -74,6 +74,16 @@ export class MoyaOutreachJobController {
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new UnauthorizedException();
     return this.chat.processMoyaOutreach();
   }
+
+  @Get('moya-health')
+  health(@Headers('authorization') authorization?: string) {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) throw new NotFoundException();
+    const supplied = Buffer.from(authorization || '');
+    const expected = Buffer.from(`Bearer ${secret}`);
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new UnauthorizedException();
+    return this.chat.checkMoyaHealth();
+  }
 }
 
 @Roles('ADMIN', 'SUPER_ADMIN')
