@@ -1,0 +1,33 @@
+name: Account changes across clients
+
+on:
+  pull_request:
+    paths:
+      - apps/api/src/auth/**
+      - apps/api/test/password-reset.cjs
+      - apps/web/src/app/**
+      - apps/web/src/components/**
+      - apps/admin/src/app/login/**
+      - apps/mobile/**
+      - packages/shared/**
+      - packages/ui/**
+      - package.json
+      - pnpm-lock.yaml
+      - .github/workflows/account-clients.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:account-clients

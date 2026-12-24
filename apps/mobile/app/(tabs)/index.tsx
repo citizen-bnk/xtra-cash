@@ -12,9 +12,11 @@ export default function Home() {
   const { me, refreshMe } = useAuth();
   const balance = useApi((c) => c.consumer.balance());
   const loans = useApi((c) => c.consumer.loans());
+  const vault = useApi((c) => c.consumer.applicantVault());
   const reload = useCallback(() => {
     balance.reload();
     loans.reload();
+    vault.reload();
     refreshMe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -23,6 +25,8 @@ export default function Home() {
   const b = balance.data;
   if (!b) return <Loading />;
   const kyc = me?.kyc;
+  const identityVerified = kyc?.status === 'VERIFIED' || vault.data?.pillars.id.status === 'VERIFIED';
+  const bankStatementMissing = vault.data?.fastTrack.required.some(item => item.key === 'bank' && !item.supplied);
   const open = (loans.data ?? []).filter((l) => l.status !== 'SETTLED');
 
   return (
@@ -30,14 +34,12 @@ export default function Home() {
       <Muted>Sawubona, {me?.firstName}</Muted>
       <Button title="Personal loans" variant="secondary" onPress={() => router.push('/(tabs)/loans')} />
       <Button title="My data vault" variant="secondary" onPress={() => router.push('/data-vault')} />
-      {(!kyc || kyc.status !== 'VERIFIED') && (
-        <Notice title={kyc?.status === 'PENDING' ? 'Verification in progress' : 'Unlock XTRA-CASH credit'}>
-          <Text style={{ color: colors.ink }}>{kyc?.status === 'PENDING' ? "We're reviewing your details." : kyc?.status === 'REJECTED' ? kyc.rejectionReason : 'Verify your ID, income and expenses to get your card and matched offers.'}</Text>
-          {kyc?.status !== 'PENDING' && (
-            <Pressable onPress={() => router.push('/kyc')}>
-              <Text style={{ fontWeight: '700', marginTop: 6, color: colors.ink }}>Verify now →</Text>
-            </Pressable>
-          )}
+      {identityVerified && bankStatementMissing && (
+        <Notice title="Bank statements for a personal loan">
+          <Text style={{ color: colors.ink }}>Add bank statements to your data vault when you’re ready to apply.</Text>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/data-vault')}>
+            <Text style={{ fontWeight: '700', marginTop: 6, color: colors.ink }}>Open data vault →</Text>
+          </Pressable>
         </Notice>
       )}
 
@@ -49,7 +51,6 @@ export default function Home() {
           </View>
           <Ionicons name="chevron-forward" size={19} color="rgba(255,255,255,0.8)" />
         </View>
-        {b.reasonIfNone && kyc?.status === 'VERIFIED' && <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13 }}>{b.reasonIfNone}</Text>}
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
           <Button title="Pay" variant="accent" style={{ flex: 1 }} onPress={() => router.push('/pay')} disabled={kyc?.status !== 'VERIFIED'} />
           <Button title="Top up" variant="secondary" style={{ flex: 1 }} onPress={() => router.push({ pathname: '/pay', params: { mode: 'topup' } })} />
@@ -81,6 +82,9 @@ export default function Home() {
       ) : (
         <Card>
           <Muted>{b.reasonIfNone ?? 'No offers yet.'}</Muted>
+          {kyc?.status !== 'VERIFIED' && (
+            <Button title="View my profile" variant="secondary" onPress={() => router.push('/(tabs)/profile')} />
+          )}
         </Card>
       )}
 

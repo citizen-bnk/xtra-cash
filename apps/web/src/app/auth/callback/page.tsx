@@ -10,7 +10,7 @@ import { homeFor } from '@/lib/config';
 export default function AuthCallback() {
   const { client, refreshMe } = useAuth(), router = useRouter(), started = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [googleSignup, setGoogleSignup] = useState<{ token: string; email: string; firstName: string; lastName: string; next: string | null } | null>(null);
+  const [googleSignup, setGoogleSignup] = useState<{ token: string; email: string; firstName: string; lastName: string; next: string | null; referralCode?: string } | null>(null);
   const [phone, setPhone] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -34,7 +34,7 @@ export default function AuthCallback() {
     const returnKey = 'xtra-google-return-' + state;
     const raw = sessionStorage.getItem(returnKey);
     sessionStorage.removeItem(returnKey);
-    let details: { signup?: boolean; next?: string } = {};
+    let details: { signup?: boolean; next?: string; referralCode?: string } = {};
     if (raw) {
       try { details = JSON.parse(raw) ?? {}; } catch { /* Use the account's default route. */ }
     }
@@ -46,7 +46,7 @@ export default function AuthCallback() {
         }
         setFirstName(result.firstName);
         setLastName(result.lastName);
-        setGoogleSignup({ token: result.signupToken, email: result.email, firstName: result.firstName, lastName: result.lastName, next: typeof details.next === 'string' ? details.next : null });
+        setGoogleSignup({ token: result.signupToken, email: result.email, firstName: result.firstName, lastName: result.lastName, next: typeof details.next === 'string' ? details.next : null, referralCode: typeof details.referralCode === 'string' ? details.referralCode : undefined });
         return;
       }
       const me = await refreshMe();
@@ -60,7 +60,7 @@ export default function AuthCallback() {
     if (!googleSignup || !consent) return;
     setSavingSignup(true); setError(null);
     try {
-      await client.auth.completeGoogleSignup({ signupToken: googleSignup.token, firstName: firstName.trim(), lastName: lastName.trim(), phone: phone.replace(/\s/g, ''), consent: true });
+      await client.auth.completeGoogleSignup({ signupToken: googleSignup.token, firstName: firstName.trim(), lastName: lastName.trim(), phone: phone.replace(/\s/g, ''), consent: true, referralCode: googleSignup.referralCode });
       const me = await refreshMe();
       if (!me) throw new Error('Your account was created, but we could not open it. Please sign in with Google again.');
       router.replace(safeNext(googleSignup.next, '/app/kyc'));

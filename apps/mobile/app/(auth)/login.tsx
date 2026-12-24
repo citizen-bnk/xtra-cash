@@ -10,6 +10,7 @@ export default function Login() {
   const { client, refreshMe } = useAuth();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,9 +37,11 @@ export default function Login() {
           <Muted>Put out the fire. Credit at the point of payment.</Muted>
         </View>
         <Field label="Email or mobile number" autoCapitalize="none" autoComplete="username" value={identifier} onChangeText={setIdentifier} />
-        <Field label="Password" secureTextEntry autoComplete="password" value={password} onChangeText={setPassword} />
+        <Field label="Password" secureTextEntry={!visible} autoComplete="password" value={password} onChangeText={setPassword} />
+        <Button variant="secondary" title={visible ? "Hide password" : "Show password"} onPress={() => setVisible(value => !value)} />
         <ErrorText>{error}</ErrorText>
         <Button title="Sign in" onPress={submit} loading={loading} disabled={!identifier || !password} />
+        <Link href="/(auth)/reset-password" style={{ paddingVertical: 8, textAlign: 'center', color: colors.purple, fontWeight: '700' }}>Reset password</Link>
         <GoogleAccess />
         <Link href="/(auth)/register" style={{ textAlign: 'center', marginTop: 8 }}>
           <Muted>New here? <Muted style={{ fontWeight: '700', color: colors.ink }}>Create an account</Muted></Muted>

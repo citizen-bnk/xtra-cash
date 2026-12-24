@@ -1,16 +1,17 @@
 import { RequiresLiveFeature } from '../common/launch-controls';
 import { Body, Controller, HttpCode, Post, ServiceUnavailableException, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
 import { InjectDb } from '../common/db.module';
 import { AuditService } from '../common/audit.service';
 import type { Db } from '../db/client';
-import { users, loans, personalLoanApplications, customerReceipts, auditLogs } from '../db/schema';
+import { users, loans, personalLoanApplications, customerReceipts, auditLogs, kycProfiles, personalVerifications } from '../db/schema';
 import { vaultDocuments } from './vault.schema';
 import { loadAiSdk } from '../common/esm';
+import { customerAssistantModel } from './customer-assistant-model';
 import { MarketingService } from '../marketing/marketing.service';
 
 const conversation = z.object({
@@ -90,7 +91,17 @@ export class CustomerAssistantController {
     if (sensitive.test(messages.at(-1)!.content)) {
       return { message: 'Please use your secure profile or document vault for identity, passwords, card and bank account details.', actions: [destinations.profile] };
     }
-    const [customer] = await this.db.select({ firstName: users.firstName, status: users.status }).from(users).where(eq(users.id, actor.id));
+    const [customer] = await this.db.select({
+      firstName: users.firstName,
+      status: users.status,
+      creditProfileStatus: kycProfiles.status,
+      identityDocumentStatus: personalVerifications.status,
+      mobileOnFile: sql<boolean>`COALESCE(NULLIF(TRIM(${users.phone}), ''), NULLIF(TRIM(${personalVerifications.mobile}), '')) IS NOT NULL`,
+      addressOnFile: sql<boolean>`COALESCE(NULLIF(TRIM(${users.address}), ''), NULLIF(TRIM(${personalVerifications.address}), '')) IS NOT NULL`,
+    }).from(users)
+      .leftJoin(kycProfiles, eq(kycProfiles.userId, users.id))
+      .leftJoin(personalVerifications, eq(personalVerifications.userId, users.id))
+      .where(eq(users.id, actor.id));
     if (!customer) throw new NotFoundException();
     const recentActivity = await this.db.select({ action: auditLogs.action, entityType: auditLogs.entityType, at: auditLogs.createdAt })
       .from(auditLogs).where(eq(auditLogs.actorId, actor.id))
@@ -100,8 +111,11 @@ export class CustomerAssistantController {
     try {
       const { generateText, gateway, tool, isStepCount } = await loadAiSdk();
       const result = await generateText({
-        model: gateway(process.env.CUSTOMER_ASSISTANT_MODEL?.trim() || process.env.OFFER_ASSISTANT_MODEL?.trim() || 'inception/mercury-2.5'),
+        model: gateway(customerAssistantModel()),
         instructions: `You are the XTRA-CASH assistant for ${customer.firstName}. The customer's account status is ${customer.status}. It is ${new Date().toISOString()}.
+This customer's credit-profile review is ${customer.creditProfileStatus ?? 'NOT_STARTED'} and identity-document review is ${customer.identityDocumentStatus ?? 'NOT_STARTED'}.
+A mobile number is ${customer.mobileOnFile ? 'on file' : 'missing'}. An address is ${customer.addressOnFile ? 'on file' : 'missing'}.
+Use these statuses when recommending the next step. If either review is VERIFIED, acknowledge the completed check and never ask the customer to repeat it. Explain any separate unfinished review by name. If a review is PENDING, say it is under review. When the customer asks what is outstanding, check the documents tool before suggesting an upload. A file already received or processing does not need to be uploaded again. For a personal loan, prioritise genuinely missing bank statements, then any other item explicitly required for the customer's current step. If nothing else is required, say so. Direct customers to the secure profile or document vault for missing information.
 XTRA-CASH is a South African platform for loans, wallets, restaurant scan-to-pay, bill payments, cards, BNPL and customer document vaults.
 Use the provided tools to retrieve this customer's live information. Explain amounts as ZAR, converting cents to rand. Never invent balances, applications, documents, approvals or completed actions. Use tools when asked about account-specific information.
 Recent activity for this customer is ${JSON.stringify(recentActivity)}. Activity names indicate operations, not proof of payment or loan approval. Use live tools to confirm outcomes.
@@ -178,7 +192,7 @@ Never request secrets or full ID/card/bank numbers in chat. Never make credit de
           }
         },
         stopWhen: isStepCount(5),
-        maxOutputTokens: 900, maxRetries: 1, abortSignal: AbortSignal.timeout(45000),
+        maxOutputTokens: 900, maxRetries: 0, abortSignal: AbortSignal.timeout(25000),
       });
       const message = result.text.trim().slice(0, 2200);
       if (!message) throw new Error('empty reply');
@@ -186,8 +200,9 @@ Never request secrets or full ID/card/bank numbers in chat. Never make credit de
       return { message, actions };
     } catch (cause) {
       await this.audit.log(actor, 'assistant.failed', 'customer_assistant', null, { errorType: cause instanceof Error ? cause.name : 'Unknown' }).catch(() => undefined);
-      console.error(JSON.stringify({ event: 'customer_assistant_error', name: cause instanceof Error ? cause.name : 'Unknown' }));
-      throw new ServiceUnavailableException('The assistant is unavailable right now. Please try again.');
+      const status = cause && typeof cause === 'object' && 'statusCode' in cause && typeof cause.statusCode === 'number' ? cause.statusCode : undefined;
+      console.error(JSON.stringify({ event: 'customer_assistant_error', name: cause instanceof Error ? cause.name : 'Unknown', status, model: customerAssistantModel() }));
+      throw new ServiceUnavailableException({ code: 'FEATURE_UNAVAILABLE', message: 'The assistant could not respond. Your message is ready to retry.' });
     }
   }
 }

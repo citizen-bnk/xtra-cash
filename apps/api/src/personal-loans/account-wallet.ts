@@ -1,3 +1,4 @@
+import { WALLET_FUNDING_TERMS } from '@xtra/shared';
 import { lockBankReference } from './bank-reference';
 import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, HttpCode, Inject, Injectable, NotFoundException, Param, Post, Put, Req, ServiceUnavailableException, StreamableFile, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -115,7 +116,7 @@ export class AccountWalletService {
     if (!depositReference) { depositReference = profile.email?.trim() || profile.wallet_account_number; referenceSource = profile.email?.trim() ? 'Email address' : 'Wallet number'; }
     const bankProof = await this.adminDepositSettings();
     return { walletCents, availableBalanceCents: walletCents, pendingCents, walletBalanceCents: walletCents + pendingCents,
-      bankDetails: await this.depositBankDetails(), bankProofAvailable: !!bankProof.proof, depositReference, referenceSource,
+      bankDetails: await this.depositBankDetails(), fundingTerms: WALLET_FUNDING_TERMS, bankProofAvailable: !!bankProof.proof, depositReference, referenceSource,
       proofInbox: process.env.WALLET_DEPOSIT_PROOF_INBOX?.trim() || 'pop@xtra-cash.com', deposits: deposits.rows };
   }
   async depositBankDetails() {
@@ -215,8 +216,11 @@ export class AccountWalletService {
   }
   async requestDeposit(actor: AuthUser, body: unknown) {
     const input = parse(z.object({ amountCents: z.number().int().min(100).max(10000000),
-      clientKey: z.string().min(8).max(100), termsAccepted: z.literal(true),
-      termsVersion: z.literal('1.0-2026-12-11') }).strict(), body);
+      clientKey: z.string().min(8).max(100), termsAccepted: z.boolean().optional(),
+      termsVersion: z.string().max(50).optional() }).strict(), body);
+    if (!input.termsAccepted || input.termsVersion !== WALLET_FUNDING_TERMS.version) {
+      throw new BadRequestException('Review and accept the current wallet funding terms. If the terms are missing, update the app and try again.');
+    }
     const bankDetails = await this.depositBankDetails();
     if (!bankDetails) throw new BadRequestException('XTRA-CASH is setting up its deposit account. Please try again later.');
     const result = await this.db.transaction(async tx => {

@@ -3,7 +3,7 @@ import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { addDays, addMonths, quoteLoan, type MatchedOffer, type QuoteResponse, type XtraBalance } from '@xtra/shared';
 import { InjectDb } from '../common/db.module';
 import { Db, DbOrTx } from '../db/client';
-import { kycProfiles, lenderOrgs, loanOffers, loans, users } from '../db/schema';
+import { kycProfiles, lenderOrgs, loanOffers, loans, personalVerifications, users } from '../db/schema';
 import { SettingsService } from '../common/settings.service';
 import { agreements, movements } from '../personal-loans/settlement.schema';
 import {
@@ -38,8 +38,23 @@ export class CreditService {
     const base = { walletCents: user.walletBalanceCents, eligible: [], affordableCents: 0 };
 
     if (user.status !== 'ACTIVE') return { ...base, profile: null, reasonIfNone: 'Your account is suspended.' };
-    if (!kyc || kyc.status !== 'VERIFIED') {
-      return { ...base, profile: null, reasonIfNone: 'Complete your profile verification (KYC) to unlock XTRA-CASH credit offers.' };
+    if (kyc?.status !== 'VERIFIED') {
+      const verification = await conn.query.personalVerifications.findFirst({
+        where: eq(personalVerifications.userId, userId), columns: { status: true },
+      });
+      let reasonIfNone = 'Add your identity and affordability details to check which credit offers are available.';
+      if (kyc?.status === 'PENDING') {
+        reasonIfNone = 'Your credit profile is under review. You can check its status in My Profile.';
+      } else if (verification?.status === 'VERIFIED') {
+        reasonIfNone = kyc?.status === 'REJECTED'
+          ? 'Your identity is verified. Check My Profile for the feedback on your credit application details.'
+          : 'Your identity is verified. Add your monthly income and expenses so we can assess your credit profile.';
+      } else if (verification?.status === 'PENDING') {
+        reasonIfNone = 'Your identity documents are under review. You can check their status in My Profile.';
+      } else if (verification?.status === 'REJECTED' || kyc?.status === 'REJECTED') {
+        reasonIfNone = 'Check My Profile for the details that need your attention.';
+      }
+      return { ...base, profile: null, reasonIfNone };
     }
     const profile: ConsumerProfile = {
       dateOfBirth: kyc.dateOfBirth,

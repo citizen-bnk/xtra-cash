@@ -66,7 +66,7 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
   if (register && stage === 0) return <div className="mx-auto w-full max-w-md animate-fade-in">
     <div className="mb-6 text-center"><p className="text-[11px] font-extrabold uppercase tracking-[.16em] text-[#9b14bc]">Welcome to XTRA-CASH</p><h1 className="mt-2 text-3xl font-extrabold tracking-tight text-[#28133b]">A simpler way to get started</h1><p className="mt-2 text-sm leading-relaxed text-slate-600">Create your customer account in a few quick steps.</p></div>
     <button type="button" onClick={() => setStage(1)} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#7500bb] via-[#a600d4] to-[#d91f63] px-5 text-left font-extrabold text-white shadow-[0_10px_26px_rgba(117,0,187,.2)] transition hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7500bb]">Create customer account <ArrowRight className="h-5 w-5" /></button>
-    <GoogleAccess signup next={params.get('next')} />
+    <GoogleAccess signup next={params.get('next')} referralCode={params.get('ref')?.trim().slice(0, 20)} />
     <p className="mt-5 text-center text-sm text-slate-600">Already have an account? <Link className="font-extrabold text-[#7906b5] underline underline-offset-2" href={`/login${params.get('next') ? `?next=${encodeURIComponent(params.get('next')!)}` : ''}`}>Log in</Link></p>
     <div className="mt-4 flex justify-center"><Link href="/" className="text-xs font-semibold text-slate-500 underline underline-offset-2">Home</Link></div>
   </div>;

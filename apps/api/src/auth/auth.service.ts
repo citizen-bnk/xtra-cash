@@ -11,6 +11,7 @@ import { affiliateProfiles, lenderOrgs, refreshTokens, users, lenderSupportSessi
 import { sanitizeUser } from '../common/pagination';
 import { AuditService } from '../common/audit.service';
 import { QuickRegisterDto, RegisterDto } from './auth.dto';
+import { resolveReferrer } from './referrals';
 import { isEmail } from 'class-validator';
 import { refreshTokenDays } from './config';
 
@@ -48,12 +49,7 @@ export class AuthService {
     if (existing) throw new ConflictException('An account with this email or phone already exists');
     if (!quick && dto.accountType === 'LENDER' && !dto.lenderName) throw new BadRequestException('lenderName is required for lender accounts');
 
-    let referredById: string | null = null;
-    if (dto.referralCode) {
-      const ref = await this.db.query.users.findFirst({ where: eq(users.referralCode, dto.referralCode.toUpperCase().trim()) });
-      if (!ref) throw new BadRequestException('Referral code not found');
-      referredById = ref.id;
-    }
+    const referredById = await resolveReferrer(this.db, dto.referralCode);
 
     const roles: Role[] = dto.accountType === 'LENDER' ? ['LENDER'] : dto.accountType === 'AFFILIATE' ? ['AFFILIATE'] : ['CONSUMER'];
     const passwordHash = await bcrypt.hash(dto.password, 12);
@@ -99,7 +95,13 @@ export class AuthService {
     const ok = await bcrypt.compare(password, user?.passwordHash ?? '$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinva');
     if (!user || !ok) throw new UnauthorizedException('Incorrect email/phone or password');
     if (user.status === 'SUSPENDED') throw new UnauthorizedException('This account is suspended. Please contact support.');
-    return { user: sanitizeUser(user), ...(await this.issueTokens(user)) };
+    return this.db.transaction(async tx => {
+      const [current] = await tx.select().from(users).where(eq(users.id, user.id)).for('update');
+      if (!current || current.status !== 'ACTIVE' || current.passwordHash !== user.passwordHash) {
+        throw new UnauthorizedException('Incorrect email/phone or password');
+      }
+      return { user: sanitizeUser(current), ...(await this.issueTokens(current, new Date(), tx)) };
+    });
   }
 
   async exchangeLenderSupportCode(code: string) {
@@ -125,10 +127,12 @@ export class AuthService {
   async refresh(refreshToken: string) {
     const hash = sha256(refreshToken);
     return this.db.transaction(async tx => {
+      const [session] = await tx.select({ userId: refreshTokens.userId }).from(refreshTokens).where(eq(refreshTokens.tokenHash, hash));
+      if (!session) throw new UnauthorizedException('Refresh token is invalid or expired');
+      const [user] = await tx.select().from(users).where(eq(users.id, session.userId)).for('update');
+      if (!user || user.status !== 'ACTIVE') throw new UnauthorizedException('Account unavailable');
       const [row] = await tx.select().from(refreshTokens).where(and(eq(refreshTokens.tokenHash, hash), gt(refreshTokens.expiresAt, new Date()))).for('update');
       if (!row) throw new UnauthorizedException('Refresh token is invalid or expired');
-      const user = await tx.query.users.findFirst({ where: eq(users.id, row.userId) });
-      if (!user || user.status !== 'ACTIVE') throw new UnauthorizedException('Account unavailable');
       // Parallel requests can arrive on different serverless instances. A short,
       // encrypted replay window returns the SAME replacement, never another session.
       if (row.revokedAt) {
@@ -147,8 +151,8 @@ export class AuthService {
   }
 
   /** Revokes every session for a user (e.g. on suspension or role change). */
-  async revokeAll(userId: string) {
-    await this.db.update(refreshTokens).set({ revokedAt: new Date(), replacementEncrypted: null }).where(eq(refreshTokens.userId, userId));
+  async revokeAll(userId: string, conn: DbOrTx = this.db) {
+    await conn.update(refreshTokens).set({ revokedAt: new Date(), replacementEncrypted: null }).where(eq(refreshTokens.userId, userId));
   }
 
   async issueTokens(user: { id: string; email: string | null; roles: Role[] }, authenticatedAt = new Date(), conn: DbOrTx = this.db) {

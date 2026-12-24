@@ -28,6 +28,7 @@
     "db:migrate": "pnpm --filter @xtra/api db:migrate",
     "db:seed": "pnpm --filter @xtra/api seed",
     "test": "pnpm --filter @xtra/api test",
+    "check:account-clients": "pnpm --filter @xtra/api build && pnpm --filter @xtra/api exec node test/password-reset.cjs && pnpm --filter @xtra/ui --filter @xtra/web --filter @xtra/admin --filter @xtra/mobile typecheck",
     "typecheck": "pnpm -r typecheck"
   }
 }

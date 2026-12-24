@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Alert, Button, Modal, useApi, useAuth } from '@xtra/ui';
 
-export function GoogleAccess({ signup = false, next }: { signup?: boolean; next: string | null }) {
+export function GoogleAccess({ signup = false, next, referralCode }: { signup?: boolean; next: string | null; referralCode?: string }) {
   const { client } = useAuth();
   const availability = useApi(c => c.request<{ google: boolean }>('GET', '/auth/passwordless/configuration'));
   const [confirm, setConfirm] = useState(false);
@@ -20,7 +20,7 @@ export function GoogleAccess({ signup = false, next }: { signup?: boolean; next:
         { client: 'web', intent: signup ? 'signup' : 'login', ...(signup ? { consent: true } : {}) },
       );
       sessionStorage.setItem('xtra-sign-in-' + state, binding);
-      sessionStorage.setItem('xtra-google-return-' + state, JSON.stringify({ signup, next }));
+      sessionStorage.setItem('xtra-google-return-' + state, JSON.stringify({ signup, next, referralCode }));
       window.location.assign(url);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start Google sign-in.');
