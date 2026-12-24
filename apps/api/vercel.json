@@ -55,6 +55,10 @@
       "schedule": "*/2 * * * *"
     },
     {
+      "path": "/jobs/moya-followups",
+      "schedule": "*/15 * * * *"
+    },
+    {
       "path": "/payment-partner-mail/process",
       "schedule": "*/15 * * * *"
     }
