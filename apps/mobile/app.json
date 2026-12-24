@@ -5,12 +5,12 @@
     "scheme": "xtracash",
     "platforms": ["android", "ios"],
     "version": "0.1.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "za.co.xtracash.app",
-      "supportsTablet": false
+      "supportsTablet": true
     },
     "android": {
       "package": "za.co.xtracash.app",
@@ -22,6 +22,8 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withAndroidWindowResizing",
+      "./plugins/withIOSWindowScene",
       "expo-secure-store",
       [
         "expo-splash-screen",

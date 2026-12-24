@@ -1,9 +1,48 @@
 {
-  "cli": { "appVersionSource": "remote" },
+  "cli": {
+    "appVersionSource": "remote"
+  },
   "build": {
-    "development": { "developmentClient": true, "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
-    "preview": { "distribution": "internal", "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } },
-    "production": { "autoIncrement": true, "env": { "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com", "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com" } }
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com",
+        "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com"
+      },
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.1"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com",
+        "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com"
+      },
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.1"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://api.xtra-cash.com",
+        "EXPO_PUBLIC_WEB_URL": "https://xtra-cash.com"
+      },
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.1"
+      }
+    },
+    "foldable-test": {
+      "extends": "preview",
+      "ios": {
+        "simulator": true
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    }
   },
   "submit": {
     "production": {

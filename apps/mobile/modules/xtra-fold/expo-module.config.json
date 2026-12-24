@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["XtraFoldModule"] },
+  "android": { "modules": ["za.co.xtracash.fold.XtraFoldModule"] }
+}
