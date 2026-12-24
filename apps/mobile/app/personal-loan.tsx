@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { formatZAR, type PersonalSettlement } from '@xtra/shared';
+import { describeFundingDestination, describeLoanRequest, formatZAR, type PersonalSettlement } from '@xtra/shared';
 import { errorMessage, useAuth } from '../src/auth';
 import { Button, Card, ErrorText, Field, H1, H2, Muted, Notice, Screen, Status, toCents } from '../src/ui';
+import { useNativeLoanIntake } from '../src/launch-status';
 import { colors } from '../src/theme';
 
 type Pillar = 'ID' | 'RISK' | 'INCOME' | 'FRAUD';
@@ -15,6 +16,7 @@ const PILLARS: Pillar[] = ['ID', 'RISK', 'INCOME', 'FRAUD'];
 export default function PersonalLoan() {
   const { applicationId, amountCents: presetAmountCents, termMonths: presetTermMonths } = useLocalSearchParams<{ applicationId?: string; amountCents?: string; termMonths?: string }>();
   const { client } = useAuth();
+  const intake = useNativeLoanIntake();
   const [amount, setAmount] = useState(() => presetAmountCents && Number.isFinite(Number(presetAmountCents)) ? (Number(presetAmountCents) / 100).toFixed(2) : '3000');
   const [term, setTerm] = useState(() => [3, 6, 9, 12, 18, 24].includes(Number(presetTermMonths)) ? Number(presetTermMonths) : 6);
   const [check, setCheck] = useState<Check | null>(null);
@@ -29,6 +31,7 @@ export default function PersonalLoan() {
   const steps = check?.result?.steps ?? check?.steps ?? [];
 
   const validate = async () => {
+    if (!intake.available) { setError(intake.message); return; }
     if (amountCents == null || amountCents < 50_000) { setError('Enter at least R500.'); return; }
     setBusy(true); setError('');
     try {
@@ -46,6 +49,7 @@ export default function PersonalLoan() {
   };
 
   const submit = async () => {
+    if (!intake.available) { setError(intake.message); return; }
     if (!check || !amountCents || !consent || responses.length !== 4) return;
     setBusy(true); setError('');
     try {
@@ -57,6 +61,7 @@ export default function PersonalLoan() {
   };
 
   if (applicationId) return <ApplicationStatus applicationId={applicationId} />;
+  if (!intake.available) return <Screen><H1>Personal loans</H1><Notice>{intake.message}</Notice><Button title="Refresh availability" variant="secondary" onPress={() => { void intake.reload(); }} /><Button title="Back to loans" onPress={() => router.replace('/(tabs)/loans')} /></Screen>;
 
   return (
     <Screen>
@@ -102,7 +107,7 @@ function ApplicationStatus({ applicationId }: { applicationId: string }) {
   const load = async (quiet = false) => {
     if (quiet) setRefreshing(true); else setLoading(true);
     setError('');
-    try { setApplication(await client.request<PersonalSettlement>('GET', `/personal-loans/applications/${encodeURIComponent(applicationId)}`)); }
+    try { setApplication(await client.consumer.personalApplication(applicationId)); }
     catch (e) { setError(errorMessage(e)); }
     finally { setLoading(false); setRefreshing(false); }
   };
@@ -127,7 +132,7 @@ function ApplicationStatus({ applicationId }: { applicationId: string }) {
   return <>
     <Screen refreshing={refreshing} onRefresh={() => { void load(true); }}>
       <View style={{ gap: 4 }}><Muted style={{ color: colors.brandDark, fontWeight: '800', fontSize: 12, letterSpacing: 1 }}>LOAN REQUEST</Muted><H1>{formatZAR(request.amountCents)} · {request.termMonths} months</H1><Status status={request.status} /></View>
-      <Card><Text style={{ color: colors.ink, fontWeight: '800' }}>Next step</Text><Muted style={{ lineHeight: 20 }}>{request.reviewNotes || nextStep(request.status, agreement?.acceptedAt)}</Muted></Card>
+      <Card><Text style={{ color: colors.ink, fontWeight: '800' }}>Next step</Text><Muted style={{ lineHeight: 20 }}>{request.reviewNotes || describeLoanRequest(request.status).message}</Muted></Card>
       {error ? <ErrorText>{error}</ErrorText> : null}
 
       {request.status === 'ACTION_REQUIRED' ? <Button title="Reply to lender" onPress={() => setReplyOpen(true)} /> : null}
@@ -146,7 +151,7 @@ function ApplicationStatus({ applicationId }: { applicationId: string }) {
       {application.documents.length ? <Card><Text style={{ color: colors.ink, fontWeight: '800' }}>Documents for this request</Text><Muted>These documents are stored in your profile vault.</Muted>{application.documents.map((doc) => <View key={doc.id} style={{ borderTopWidth: 1, borderColor: colors.line, paddingTop: 10, gap: 5 }}><Text style={{ color: colors.ink, fontWeight: '700' }}>{doc.originalName}</Text><Muted style={{ fontSize: 12 }}>{doc.type.replaceAll('_', ' ')} · {new Date(doc.createdAt).toLocaleDateString('en-ZA')}</Muted><Status status={doc.status} />{doc.processingNote ? <Muted style={{ fontSize: 12 }}>{doc.processingNote}</Muted> : null}{doc.reviews.map((review, index) => <Muted key={`${doc.id}-${index}`} style={{ fontSize: 12 }}>{review.status}: {review.comment}</Muted>)}</View>)}</Card> : null}
 
       {application.depositReference ? <Card><Text style={{ color: colors.ink, fontWeight: '800' }}>Funding reference</Text><Text selectable style={{ color: colors.brandDark, fontSize: 18, fontWeight: '900' }}>{application.depositReference}</Text><Muted>Funding is confirmed separately before your wallet balance changes.</Muted></Card> : null}
-      {application.externalPayment ? <Card style={{ backgroundColor: '#effaf5', borderColor: '#b8e3ce' }}><Text style={{ color: colors.ink, fontWeight: '800' }}>Funds added to your wallet</Text><Text style={{ color: colors.ink, fontSize: 18, fontWeight: '900' }}>{formatZAR(application.externalPayment.amountCents)}</Text><Muted>{application.externalPayment.note}</Muted><Button title="View wallet" variant="secondary" onPress={() => router.push('/(tabs)')} /></Card> : null}
+      {application.externalPayment ? <Card style={{ backgroundColor: '#effaf5', borderColor: '#b8e3ce' }}><Text style={{ color: colors.ink, fontWeight: '800' }}>{describeFundingDestination(application.externalPayment.route).title}</Text><Text style={{ color: colors.ink, fontSize: 18, fontWeight: '900' }}>{formatZAR(application.externalPayment.amountCents)}</Text><Muted>{application.externalPayment.note}</Muted>{describeFundingDestination(application.externalPayment.route).wallet && <Button title="View wallet" variant="secondary" onPress={() => router.push('/(tabs)')} />}</Card> : null}
 
       {application.timeline.length ? <Card><Text style={{ color: colors.ink, fontWeight: '800' }}>Progress</Text>{application.timeline.map((event) => <View key={event.id} style={{ borderLeftWidth: 2, borderColor: colors.brand, paddingLeft: 10, paddingVertical: 5, gap: 2 }}><Muted style={{ fontSize: 11 }}>{new Date(event.createdAt).toLocaleString('en-ZA')}</Muted><Text style={{ color: colors.ink, fontWeight: '700' }}>{event.status.replaceAll('_', ' ')}</Text><Muted style={{ fontSize: 12 }}>{event.message}</Muted></View>)}</Card> : null}
       <Button title="Back to loans" variant="secondary" onPress={() => router.replace('/(tabs)/loans')} />
@@ -155,14 +160,4 @@ function ApplicationStatus({ applicationId }: { applicationId: string }) {
     <Modal visible={acceptOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setAcceptOpen(false)}><Screen><H1>Accept this offer?</H1><Muted>Confirm you have read the agreement and want these terms.</Muted>{agreement ? <Card><Text style={{ color: colors.ink, fontWeight: '800' }}>{formatZAR(agreement.terms.principalCents)} · {agreement.terms.termMonths} months</Text><Text style={{ color: colors.ink }}>Total repayment {formatZAR(agreement.terms.totalRepayableCents)}</Text></Card> : null}<Pressable accessibilityRole="checkbox" accessibilityState={{ checked: acknowledged }} onPress={() => setAcknowledged((value) => !value)} style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start', padding: 14, borderRadius: 12, borderWidth: 2, borderColor: acknowledged ? colors.purple : '#756487', backgroundColor: acknowledged ? '#f5effa' : colors.white }}><Text style={{ color: colors.purple, fontWeight: '900', fontSize: 18 }}>{acknowledged ? '☑' : '□'}</Text><Text style={{ flex: 1, color: colors.ink, lineHeight: 20 }}>I have read the quotation and agreement and accept these specific terms.</Text></Pressable><Field label="Confirm your account password" secureTextEntry value={password} onChangeText={setPassword} autoComplete="current-password" /><ErrorText>{error}</ErrorText><Button title="Accept and sign agreement" loading={busy} disabled={!acknowledged || !password} onPress={() => { void accept(); }} /><Button title="Cancel" variant="secondary" onPress={() => setAcceptOpen(false)} /></Screen></Modal>
     <Modal visible={replyOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setReplyOpen(false)}><Screen><H1>Reply to your lender</H1><Field label="Your response" multiline numberOfLines={5} textAlignVertical="top" value={reply} onChangeText={setReply} hint="For documents, upload them to your profile data vault." /><ErrorText>{error}</ErrorText><Button title="Send reply" loading={busy} disabled={reply.trim().length < 3} onPress={() => { void respond(); }} /><Button title="Cancel" variant="secondary" onPress={() => setReplyOpen(false)} /></Screen></Modal>
   </>;
-}
-
-function nextStep(status: string, acceptedAt?: string | null) {
-  if (status === 'OFFERED') return 'A lender has made an offer. Review the repayment terms and agreement, then accept only if you agree.';
-  if (status === 'ACCEPTED' || acceptedAt) return 'Your agreement is accepted. The lender must send the funds, then an administrator confirms receipt into your wallet.';
-  if (status === 'FUNDING_PENDING') return 'Your agreement is accepted. Funding is being arranged.';
-  if (status === 'DISBURSED') return 'Funds have been released. Review your wallet and repayment schedule.';
-  if (status === 'DECLINED') return 'This request was declined. Review the lender’s note or contact support if you need help.';
-  if (status === 'ACTION_REQUIRED') return 'The lender needs more information before continuing.';
-  return 'Your request is with the lending team. We’ll notify you when there is an update.';
 }

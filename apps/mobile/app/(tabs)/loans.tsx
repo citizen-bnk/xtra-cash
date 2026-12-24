@@ -1,13 +1,15 @@
 import { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { formatZAR, LOAN_REQUEST_TABS, type LoanRequestTab } from '@xtra/shared';
+import { describeLoanRequest, formatZAR, LOAN_REQUEST_TABS, type LoanRequestTab } from '@xtra/shared';
 import { useApi, useAuth } from '../../src/auth';
 import { Button, Card, ErrorText, H1, Loading, Muted, Screen, Status } from '../../src/ui';
+import { useNativeLoanIntake } from '../../src/launch-status';
 import { colors } from '../../src/theme';
 
 export default function Loans() {
   const { me } = useAuth();
+  const intake = useNativeLoanIntake();
   const loans = useApi((c) => c.consumer.loans());
   const [tab, setTab] = useState<LoanRequestTab>('recent');
   const [page, setPage] = useState(0);
@@ -20,7 +22,7 @@ export default function Loans() {
   }, [loans.reload, applications.reload]));
   const owed = loans.data?.filter((l) => l.status !== 'SETTLED').reduce((s, l) => s + l.outstandingCents, 0);
   return (
-    <Screen refreshing={loans.loading || applications.loading} onRefresh={() => { void loans.reload(); void applications.reload(); }}>
+    <Screen refreshing={loans.loading || applications.loading} onRefresh={() => { void loans.reload(); void applications.reload(); void intake.reload(); }}>
       <View style={{ gap: 4 }}>
         <H1>Loans</H1>
         <Muted>Applications and repayments in one place.</Muted>
@@ -28,10 +30,11 @@ export default function Loans() {
 
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Text style={{ color: colors.ink, fontSize: 18, fontWeight: '800' }}>Your applications</Text>
-        <Pressable accessibilityRole="button" onPress={() => router.push('/personal-loan')} style={{ minHeight: 44, justifyContent: 'center' }}>
+        {intake.available ? <Pressable accessibilityRole="button" onPress={() => router.push('/personal-loan')} style={{ minHeight: 44, justifyContent: 'center' }}>
           <Text style={{ color: colors.brandDark, fontWeight: '800' }}>Get a new loan +</Text>
-        </Pressable>
+        </Pressable> : <Muted>Paused</Muted>}
       </View>
+      {!intake.available && <Muted>{intake.message}</Muted>}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {LOAN_REQUEST_TABS.map(item => {
           const selected = item.id === tab;
@@ -49,7 +52,7 @@ export default function Loans() {
         <Card style={{ alignItems: 'center', paddingVertical: 22 }}>
           <Text style={{ color: colors.ink, fontWeight: '800', fontSize: 17 }}>Your first loan starts here</Text>
           <Muted style={{ textAlign: 'center' }}>Choose an amount and term. Your applications will appear here.</Muted>
-          <Button title="Take your first loan" onPress={() => router.push('/personal-loan')} />
+          {intake.available && <Button title="Take your first loan" onPress={() => router.push('/personal-loan')} />}
         </Card>
       ) : !requestPage.items.length ? <Card><Muted>{page === 0 ? `No requests in ${tabInfo.label.toLowerCase()}.` : 'No requests on this page.'}</Muted></Card> :
         requestPage.items.map((application) => (
@@ -61,7 +64,7 @@ export default function Loans() {
             </View>
             <Muted style={{ fontSize: 12 }}>{application.purpose} · {new Date(application.createdAt).toLocaleDateString('en-ZA')}</Muted>
             <View style={{ height: 3, backgroundColor: colors.line, borderRadius: 99, overflow: 'hidden', marginTop: 4 }}>
-              <View style={{ width: ['OFFERED', 'ACCEPTED', 'AGREED', 'FUNDING_PENDING', 'DISBURSED'].includes(application.status) ? '82%' : ['UNDER_REVIEW', 'REFERRED', 'ACTION_REQUIRED'].includes(application.status) ? '52%' : '18%', height: '100%', backgroundColor: colors.brand }} />
+              <View style={{ width: `${describeLoanRequest(application.status).progress}%`, height: '100%', backgroundColor: colors.brand }} />
             </View>
             <Text style={{ color: colors.brandDark, fontSize: 12, fontWeight: '700', marginTop: 3 }}>{application.status === 'OFFERED' ? 'Offer ready · Tap to review' : application.status === 'ACTION_REQUIRED' ? 'Action needed · Tap to respond' : 'Tap to view progress'}</Text>
           </Card>

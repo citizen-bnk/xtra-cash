@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Banknote, ChevronRight, CreditCard, Gift, HandCoins, MapPin, Mic, ReceiptText, ShoppingCart, Sparkles, UserRound, Wallet } from 'lucide-react';
-import { formatZAR, type LaunchFeature } from '@xtra/shared';
+import { formatZAR, personalLoanIntake, type LaunchFeature } from '@xtra/shared';
 import { Alert, Button, Modal, useApi, useAuth, useLaunchStatus } from '@xtra/ui';
 import { PAY_EVENT } from '@/lib/pay-event';
 import { CustomerBottomNav } from '@/components/CustomerBottomNav';
@@ -40,7 +40,7 @@ export default function ConsumerHome() {
   }, [router]);
 
   const shortcuts: { label: string; icon: typeof HandCoins; href: string; feature?: LaunchFeature }[] = [
-    { label: 'Get a Loan', icon: HandCoins, href: '/app/loans', feature: 'personalLoans' },
+    { label: 'My Loans', icon: HandCoins, href: '/app/loans' },
     { label: 'BNPL Shop Now', icon: ShoppingCart, href: '/app/bnpl', feature: 'bnplPurchases' },
     { label: 'Pay Bills', icon: ReceiptText, href: '/app/pay-bills', feature: 'billPayments' },
     { label: 'Vouchers & Rewards', icon: Gift, href: '/app/vouchers', feature: 'voucherHub' },
@@ -61,7 +61,7 @@ export default function ConsumerHome() {
       <CustomerHeader />
       <section className="mx-auto w-full max-w-[520px] px-4 py-3" aria-label="Account overview">
         <div className="flex items-center gap-3"><div className="grid h-[50px] w-[50px] shrink-0 place-items-center rounded-full border-[3px] border-white bg-gradient-to-br from-orange-300 via-pink-400 to-purple-700 text-lg font-black text-white shadow-[0_0_18px_rgba(255,95,222,.65)]">{initials}</div><div className="min-w-0 flex-1"><h1 className="truncate text-xl font-black leading-tight">Hi {name} <span aria-hidden>👋</span></h1></div></div>
-        {hasCustomerAccess && <div className="mt-2 flex items-stretch gap-2"><SpendingPowerBreakdown balance={b} className="min-w-0 flex-1 rounded-2xl border border-white/70 bg-white/95 px-2.5 py-2 text-ink shadow-lg shadow-purple-950/25"><span className="flex h-full items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#f1e3fa] text-[#7100ad]"><Wallet size={17} strokeWidth={2.4} aria-hidden /></span><span className="min-w-0 flex-1"><span className="block text-[10px] font-semibold leading-tight text-[#7100ad]">Spending power</span><strong className="block truncate text-[15px] font-black leading-tight">{b ? formatZAR(b.balanceCents ?? b.xtraBalanceCents + (b.pendingWalletCents ?? 0)) : '…'}</strong><span className="mt-0.5 block truncate text-[10px] leading-tight text-muted">Available: <strong className="font-extrabold">{b ? formatZAR(b.xtraBalanceCents) : '…'}</strong></span></span>{b && (b.pendingWalletCents ?? 0) > 0 && <ChevronRight size={15} className="shrink-0 text-[#7100ad]" aria-hidden />}</span></SpendingPowerBreakdown><GetXtraCash onRefreshOffers={async () => { if (!b?.offers.some(offer => (offer.spendableCents ?? 0) > 0)) await balance.reload(); }} onApply={({ amountCents, repaymentDays }) => router.push(`/app/loans?start=apply&amountCents=${amountCents}${repaymentDays ? `&repaymentDays=${repaymentDays}` : ''}`)} /></div>}
+        {hasCustomerAccess && <div className="mt-2 flex items-stretch gap-2"><SpendingPowerBreakdown balance={b} className="min-w-0 flex-1 rounded-2xl border border-white/70 bg-white/95 px-2.5 py-2 text-ink shadow-lg shadow-purple-950/25"><span className="flex h-full items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#f1e3fa] text-[#7100ad]"><Wallet size={17} strokeWidth={2.4} aria-hidden /></span><span className="min-w-0 flex-1"><span className="block text-[10px] font-semibold leading-tight text-[#7100ad]">Spending power</span><strong className="block truncate text-[15px] font-black leading-tight">{b ? formatZAR(b.balanceCents ?? b.xtraBalanceCents + (b.pendingWalletCents ?? 0)) : '…'}</strong><span className="mt-0.5 block truncate text-[10px] leading-tight text-muted">Available: <strong className="font-extrabold">{b ? formatZAR(b.xtraBalanceCents) : '…'}</strong></span></span>{b && (b.pendingWalletCents ?? 0) > 0 && <ChevronRight size={15} className="shrink-0 text-[#7100ad]" aria-hidden />}</span></SpendingPowerBreakdown>{personalLoanIntake(launch?.personalLoans).available && <GetXtraCash onRefreshOffers={async () => { if (!b?.offers.some(offer => (offer.spendableCents ?? 0) > 0)) await balance.reload(); }} onApply={({ amountCents, repaymentDays }) => router.push(`/app/loans?start=apply&amountCents=${amountCents}${repaymentDays ? `&repaymentDays=${repaymentDays}` : ''}`)} />}</div>}
       </section>
     </div>
     <div className="relative mx-auto min-h-[100dvh] w-full max-w-[520px] px-4 pb-[calc(7.25rem+env(safe-area-inset-bottom,0px))] pt-2">
