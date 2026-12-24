@@ -603,6 +603,13 @@
       "when": 1798146000000,
       "tag": "0085_moya_schema_repair",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1798146001000,
+      "tag": "0086_moya_followups",
+      "breakpoints": true
     }
   ]
 }
