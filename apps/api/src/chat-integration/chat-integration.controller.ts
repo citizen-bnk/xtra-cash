@@ -1,5 +1,7 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req, type RawBodyRequest } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, NotFoundException, Param, Post, Query, Req, UnauthorizedException, type RawBodyRequest } from '@nestjs/common';
+import { timingSafeEqual } from 'crypto';
 import type { Request } from 'express';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
 import { ChatIntegrationService } from './chat-integration.service';
 
@@ -42,6 +44,38 @@ export class ChatPartnerWebhookController {
   }
 }
 
+@Roles('CONSUMER', 'AFFILIATE', 'LENDER', 'ADMIN', 'SUPER_ADMIN')
+@Controller('me/chat-links/moya')
+export class MoyaAccountLinkController {
+  constructor(private chat: ChatIntegrationService) {}
+
+  @Get() links(@CurrentUser() actor: AuthUser) { return this.chat.moyaLinks(actor); }
+  @Post('code') @HttpCode(200) @Throttle({ default: { limit: 3, ttl: 600000 } })
+  code(@CurrentUser() actor: AuthUser) { return this.chat.createMoyaLinkCode(actor); }
+  @Post('outreach') @HttpCode(200)
+  outreach(@CurrentUser() actor: AuthUser, @Body() body: { enabled?: boolean }) {
+    if (typeof body?.enabled !== 'boolean') throw new BadRequestException('Choose whether to allow Moya promotions.');
+    return this.chat.setMoyaOutreach(actor, body.enabled);
+  }
+  @Delete() revoke(@CurrentUser() actor: AuthUser) { return this.chat.revokeMoyaLinks(actor); }
+}
+
+@Public()
+@Controller('jobs')
+export class MoyaOutreachJobController {
+  constructor(private chat: ChatIntegrationService) {}
+
+  @Get('moya-outreach')
+  run(@Headers('authorization') authorization?: string) {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) throw new NotFoundException();
+    const supplied = Buffer.from(authorization || '');
+    const expected = Buffer.from(`Bearer ${secret}`);
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new UnauthorizedException();
+    return this.chat.processMoyaOutreach();
+  }
+}
+
 @Roles('ADMIN', 'SUPER_ADMIN')
 @Controller('admin/chat-integrations')
 export class ChatIntegrationAdminController {
@@ -79,5 +113,9 @@ export class ChatIntegrationAdminController {
   @Post('conversations/:id/resume-ai') @HttpCode(200)
   resumeAi(@CurrentUser() actor: AuthUser, @Param('id') id: string) {
     return this.chat.setMoyaConversationMode(actor, id, 'OPEN');
+  }
+  @Post('conversations/:id/insights') @HttpCode(200) @Throttle({ default: { limit: 12, ttl: 60000 } })
+  insights(@CurrentUser() actor: AuthUser, @Param('id') id: string) {
+    return this.chat.moyaAgentInsights(actor, id);
   }
 }

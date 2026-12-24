@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { Activity, Check, ChevronRight, Copy, MessageCircle, MoreHorizontal, Search, Send, ShieldAlert, Wifi } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, Check, ChevronRight, Copy, MessageCircle, MoreHorizontal, Search, Send, ShieldAlert, Sparkles, Wifi } from 'lucide-react';
 import { Alert, Button, Card, Field, Input, Loading, PageHeader, useApi, useClient } from '@xtra/ui';
 
 type ProviderStatus = { provider: string; status: string; statusDetail: string | null; lastStatusAt: string | null; lastInboundAt: string | null; inboundCount: number; failureCount: number; liveConversations: number; messages24h: number; configured: boolean; outboundConfigured?: boolean; autoReplyEnabled?: boolean };
@@ -23,6 +23,9 @@ export default function ChatIntegrationsPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [insights, setInsights] = useState('');
+  const [insightsBusy, setInsightsBusy] = useState(false);
+  const analyzedMessage = useRef('');
   const overview = useApi(c => c.request<ProviderStatus[]>('GET', '/admin/chat-integrations/overview'));
   const conversations = useApi(c => c.request<Conversation[]>('GET', '/admin/chat-integrations/conversations?' + new URLSearchParams({ source, q: search, limit: '100' })), [source, search]);
   const messages = useApi(c => selectedId ? c.request<ChatMessage[]>('GET', `/admin/chat-integrations/conversations/${selectedId}/messages${messageWindow === '24h' ? '?hours=24' : ''}`) : Promise.resolve([]), [selectedId, messageWindow]);
@@ -33,6 +36,30 @@ export default function ChatIntegrationsPage() {
     const timer = window.setInterval(() => { void refresh(); }, 30_000);
     return () => window.clearInterval(timer);
   }, [selectedId, source, search, messageWindow]);
+
+  const latestMessageId = messages.data?.at(-1)?.id;
+  useEffect(() => {
+    setInsights(''); analyzedMessage.current = '';
+  }, [selectedId]);
+  useEffect(() => {
+    if (!selectedId || !latestMessageId || selected?.provider !== 'moya' || selected.source !== 'LIVE' || !['HUMAN_ACTIVE', 'NEEDS_HUMAN'].includes(selected.state) || analyzedMessage.current === latestMessageId) return;
+    let active = true;
+    analyzedMessage.current = latestMessageId;
+    setInsightsBusy(true);
+    client.request<{ insights: string }>('POST', `/admin/chat-integrations/conversations/${selectedId}/insights`, {})
+      .then(result => { if (active) setInsights(result.insights); })
+      .catch(() => { if (active) { analyzedMessage.current = ''; setInsights('Insights are unavailable right now. Review the conversation and try again.'); } })
+      .finally(() => { if (active) setInsightsBusy(false); });
+    return () => { active = false; };
+  }, [client, selectedId, selected?.state, selected?.provider, selected?.source, latestMessageId]);
+
+  async function refreshInsights() {
+    if (!selectedId) return;
+    setInsightsBusy(true);
+    try { const result = await client.request<{ insights: string }>('POST', `/admin/chat-integrations/conversations/${selectedId}/insights`, {}); setInsights(result.insights); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not prepare advice.'); }
+    finally { setInsightsBusy(false); }
+  }
 
   async function copySender(value: string) {
     try { await navigator.clipboard.writeText(value); setCopiedSender(value); window.setTimeout(() => setCopiedSender(''), 1800); }
@@ -82,7 +109,7 @@ export default function ChatIntegrationsPage() {
 
   return <div className="space-y-4">
     <PageHeader title="Chat integrations" subtitle="Monitor partner channels and review customer chat history." actions={<Button variant="secondary" onClick={() => void refresh()}><Activity className="mr-2 h-4 w-4"/>Refresh</Button>} />
-    <Alert tone="amber">The assistant carries recent context for each Moya sender. If it is unsure, it asks the support team to take over; account actions stay inside the signed-in XTRA-CASH app.</Alert>
+    <Alert tone="amber">Moya chat asks one question at a time. Account details are available only after the customer links their signed-in XTRA-CASH account. During human takeover, the staff copilot suggests replies for review.</Alert>
     {notice && <Alert tone="green">{notice}</Alert>}{error && <Alert tone="red">{error}</Alert>}
 
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -108,6 +135,7 @@ export default function ChatIntegrationsPage() {
         </div>
         {!selected ? <div className="grid h-52 place-items-center text-sm text-muted">Choose a sender or use the three-dot menu</div> : <>
           {messages.loading ? <Loading/> : <div className="max-h-[28rem] flex-1 space-y-2 overflow-y-auto p-3">{(messages.data??[]).map(msg=><div key={msg.id} className={`max-w-[90%] rounded-2xl px-3 py-2 text-sm ${msg.direction==='INBOUND'?'bg-slate-100 text-slate-900':'ml-auto bg-violet-100 text-violet-950'}`}><div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase text-muted"><span>{msg.direction}</span>{msg.source==='TEST'&&<span className="text-amber-800">TEST</span>}<span className="ml-auto normal-case">{fmt(msg.occurredAt)}</span></div><p className="whitespace-pre-wrap break-words">{msg.content}</p></div>)}{!messages.data?.length&&<p className="py-10 text-center text-sm text-muted">No messages in this period.</p>}</div>}
+          {selected.provider==='moya'&&selected.source==='LIVE'&&['HUMAN_ACTIVE','NEEDS_HUMAN'].includes(selected.state)&&<div className="border-t border-violet-100 bg-violet-50/70 p-3"><div className="flex items-center gap-2"><Sparkles size={17} className="text-violet-700"/><h3 className="flex-1 text-sm font-bold">AI staff copilot</h3><Button type="button" size="sm" variant="secondary" loading={insightsBusy} onClick={() => void refreshInsights()}>Refresh advice</Button></div><p className="mt-1 text-xs text-muted">Updates when new messages arrive. Check facts and edit the draft before sending.</p><div className="mt-2 whitespace-pre-wrap rounded-lg bg-white p-3 text-sm text-slate-800">{insightsBusy ? 'Reviewing the conversation…' : insights || 'Waiting for conversation context.'}</div>{/Draft reply:/i.test(insights)&&<Button type="button" size="sm" variant="secondary" className="mt-2" onClick={() => setReplyText(insights.split(/Draft reply:/i).at(-1)?.trim() || '')}>Use draft in reply box</Button>}</div>}
           {selected.provider==='moya'&&selected.source==='LIVE'&&<form onSubmit={sendHumanReply} className="flex items-center gap-2 border-t border-line p-3"><Input aria-label="Reply to Moya customer" maxLength={1000} placeholder={selected.state==='HUMAN_ACTIVE'?'Reply as XTRA-CASH support':'Reply and take over this chat'} value={replyText} onChange={e=>setReplyText(e.target.value)}/><Button loading={busy} disabled={!moyaLiveReady||!replyText.trim()}><Send size={15} className="mr-1"/>Send</Button></form>}
         </>}
       </Card>

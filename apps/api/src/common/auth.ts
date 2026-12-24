@@ -70,7 +70,7 @@ export class AuthGuard implements CanActivate {
       const session = await this.db.query.refreshTokens.findFirst({ where: eq(refreshTokens.id, req.user.sessionId) });
       if (!session || session.userId !== account.id || session.revokedAt || session.expiresAt < new Date()) throw new UnauthorizedException('Session ended. Please sign in again.');
     }
-    const profileRoutes = ['/me', '/auth/passwordless/identity', '/auth/passwordless/profile', '/auth/passwordless/profile-prefill', '/auth/logout', '/auth/refresh'];
+    const profileRoutes = ['/me', '/me/chat-links/moya/code', '/me/chat-links/moya', '/me/chat-links/moya/outreach', '/auth/passwordless/identity', '/auth/passwordless/profile', '/auth/passwordless/profile-prefill', '/auth/logout', '/auth/refresh'];
     const browsing = req.method === 'GET';
     const security = req.path.startsWith('/auth/passkeys') || req.path.startsWith('/auth/sessions');
     if (!account.profileComplete && !browsing && !security && !profileRoutes.includes(req.path)) throw new ForbiddenException('Add your name and surname to continue with this service');
