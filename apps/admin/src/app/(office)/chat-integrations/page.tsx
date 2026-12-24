@@ -43,12 +43,14 @@ export default function ChatIntegrationsPage() {
   }, [selectedId]);
   useEffect(() => {
     if (!selectedId || !latestMessageId || selected?.provider !== 'moya' || selected.source !== 'LIVE' || !['HUMAN_ACTIVE', 'NEEDS_HUMAN'].includes(selected.state) || analyzedMessage.current === latestMessageId) return;
+    let active = true;
     analyzedMessage.current = latestMessageId;
     setInsightsBusy(true);
     client.request<{ insights: string }>('POST', `/admin/chat-integrations/conversations/${selectedId}/insights`, {})
-      .then(result => setInsights(result.insights))
-      .catch(() => { analyzedMessage.current = ''; setInsights('Insights are unavailable right now. Review the conversation and try again.'); })
-      .finally(() => setInsightsBusy(false));
+      .then(result => { if (active) setInsights(result.insights); })
+      .catch(() => { if (active) { analyzedMessage.current = ''; setInsights('Insights are unavailable right now. Review the conversation and try again.'); } })
+      .finally(() => { if (active) setInsightsBusy(false); });
+    return () => { active = false; };
   }, [client, selectedId, selected?.state, selected?.provider, selected?.source, latestMessageId]);
 
   async function refreshInsights() {
