@@ -17,6 +17,7 @@ export const moreLinks: { label: string; icon: typeof Wallet; href: string; feat
   { label: 'Vouchers & rewards', icon: Gift, href: '/app/vouchers', feature: 'voucherHub' },
   { label: 'Nearby offers', icon: MapPin, href: '/app/nearby', feature: 'nearbyStores' },
   { label: 'My profile', icon: UserRound, href: '/app/profile' },
+  { label: 'Connected services', icon: ShieldCheck, href: '/app/integrations' },
 ];
 
 export function CustomerMoreMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
