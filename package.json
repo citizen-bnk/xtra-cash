@@ -28,6 +28,8 @@
     "db:migrate": "pnpm --filter @xtra/api db:migrate",
     "db:seed": "pnpm --filter @xtra/api seed",
     "test": "pnpm --filter @xtra/api test",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "test:client-parity": "pnpm --filter @xtra/shared build && node --test packages/shared/test/customer-loans.test.cjs",
+    "check:client-parity": "pnpm test:client-parity && pnpm --filter @xtra/web typecheck && pnpm --filter @xtra/mobile typecheck"
   }
 }

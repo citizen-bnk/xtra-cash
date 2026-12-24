@@ -10,7 +10,7 @@ import { UsageTracker, useLaunchStatus } from '@xtra/ui';
 import type { LaunchFeature } from '@xtra/shared';
 
 function featureForPath(pathname: string): LaunchFeature | undefined {
-  if (pathname === '/app/loans' || pathname.startsWith('/app/loans/') || pathname === '/app/personal-loan') return 'personalLoans';
+  // Loan intake is gated inside the workspace; existing requests and repayment routes must stay reachable.
   if (pathname === '/app/guarantees' || pathname.startsWith('/app/guarantees/')) return 'guarantees';
   if (pathname === '/app/bnpl' || pathname.startsWith('/app/bnpl/')) return 'bnplPurchases';
   if (pathname === '/app/nearby' || pathname.startsWith('/app/nearby/')) return 'nearbyStores';

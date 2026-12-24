@@ -5,9 +5,10 @@ import { BadgeCheck } from "lucide-react";
 import { CandidateOffers, LoanJourney, LoanConversations } from "./loan-competition";
 import { RequestGuarantee } from './personal-guarantees';
 import {
+  describeFundingDestination,
+  describeLoanRequest,
   formatZAR,
   type LoanOffer,
-  type PersonalSettlement,
   type WalletState,
   type MoneyMovement,
   type MoneyConfiguration,
@@ -55,11 +56,7 @@ export function PersonalSettlementView({
   const [successOfferOpen, setSuccessOfferOpen] = useState(false);
   const [decisionOpen, setDecisionOpen] = useState(false), [quickAction, setQuickAction] = useState<null | 'INFO' | 'HOLD' | 'DECLINE'>(null), [decisionNote, setDecisionNote] = useState('');
   const data = useApi(
-    (c) =>
-      c.request<PersonalSettlement>(
-        "GET",
-        `/personal-loans/applications/${applicationId}`,
-      ),
+    (c) => c.consumer.personalApplication(applicationId),
     [applicationId],
   );
   useEffect(() => {
@@ -224,7 +221,7 @@ export function PersonalSettlementView({
       <Modal open={!reviewer && panel === 'journey'} title="Loan journey" onClose={() => setPanel(null)}><LoanJourney status={d.application.status} reviewer={false} externalPayment={!!d.externalPayment} /></Modal>
       {reviewer && (!isOffice || intervening) && <LenderReviewWorkspace applicationId={applicationId} />}
       {d.depositReference && !reviewer && <Card><h2 className="font-semibold">Bank deposit reference</h2><p className="my-2 font-mono text-lg font-bold">{d.depositReference}</p><p className="text-sm text-muted">The lender must use this exact reference when paying the XTRA-CASH settlement account so the deposit can be matched to this loan.</p></Card>}
-      {d.externalPayment && !reviewer && <Card className="overflow-hidden border-emerald-200 p-0"><div className="bg-gradient-to-r from-[#16794b] to-[#2a9d8f] px-4 py-4 text-white"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-full bg-white/15"><BadgeCheck className="h-6 w-6" /></span><div><p className="text-[10px] font-bold uppercase tracking-[.15em] text-white/75">Funds disbursed</p><h2 className="font-bold text-white">{d.externalPayment.route && d.externalPayment.route!=='WALLET_DEPOSIT'?'Payment to your bank recorded':'Money is in your wallet'}</h2></div></div><p className="mt-3 text-2xl font-black">{formatZAR(d.externalPayment.amountCents)}</p></div><div className="space-y-3 p-4"><p className="text-sm">Payment date {new Date(d.externalPayment.paidAt ?? d.externalPayment.confirmedAt).toLocaleString('en-ZA')}. {d.externalPayment.note}</p><p className="text-xs text-muted">Payment reference: <span className="font-mono font-semibold">{d.externalPayment.bankReference ?? d.externalPayment.depositReference}</span>.</p>{!isOffice && <div className="grid grid-cols-2 gap-2"><a href="/app/card" className="inline-flex min-h-10 items-center justify-center rounded-xl border border-brand-purple/30 px-3 text-center text-xs font-bold text-brand-purple">View my card</a><a href="/app/loans" className="inline-flex min-h-10 items-center justify-center rounded-xl bg-gradient-to-r from-[#8c00cf] to-[#d91f63] px-3 text-center text-xs font-bold text-white">Repayment plan</a></div>}</div></Card>}
+      {d.externalPayment && !reviewer && <Card className="overflow-hidden border-emerald-200 p-0"><div className="bg-gradient-to-r from-[#16794b] to-[#2a9d8f] px-4 py-4 text-white"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-full bg-white/15"><BadgeCheck className="h-6 w-6" /></span><div><p className="text-[10px] font-bold uppercase tracking-[.15em] text-white/75">Funds disbursed</p><h2 className="font-bold text-white">{describeFundingDestination(d.externalPayment.route).title}</h2></div></div><p className="mt-3 text-2xl font-black">{formatZAR(d.externalPayment.amountCents)}</p></div><div className="space-y-3 p-4"><p className="text-sm">Payment date {new Date(d.externalPayment.paidAt ?? d.externalPayment.confirmedAt).toLocaleString('en-ZA')}. {d.externalPayment.note}</p><p className="text-xs text-muted">Payment reference: <span className="font-mono font-semibold">{d.externalPayment.bankReference ?? d.externalPayment.depositReference}</span>.</p>{!isOffice && <div className="grid grid-cols-2 gap-2">{describeFundingDestination(d.externalPayment.route).wallet && <a href="/app/card" className="inline-flex min-h-10 items-center justify-center rounded-xl border border-brand-purple/30 px-3 text-center text-xs font-bold text-brand-purple">View my card</a>}<a href="/app/loans" className="inline-flex min-h-10 items-center justify-center rounded-xl bg-gradient-to-r from-[#8c00cf] to-[#d91f63] px-3 text-center text-xs font-bold text-white">Repayment plan</a></div>}</div></Card>}
       {isOffice && !reviewer && <div className="flex items-center justify-between gap-3 rounded-xl border p-3"><p className="text-sm text-muted">Staff oversight · Customer and lender manage this loan.</p><Button variant="secondary" onClick={() => setIntervening(!intervening)}>{intervening ? 'Close intervention' : 'Intervene'}</Button></div>}
       {isOffice && d.application.status === "ACCEPTED" && (
         <Alert tone="blue">The applicant accepted the agreement. Confirm the lender’s settlement deposit below.</Alert>
@@ -237,10 +234,10 @@ export function PersonalSettlementView({
           The lender pays the loan amount into the XTRA-CASH settlement account using the deposit reference. After an administrator confirms receipt, the full loan amount is credited to the applicant’s XTRA-CASH wallet.
         </Alert>
       )}
-      {d.application.reviewNotes && !reviewer && (
+      {!reviewer && (
         <Card>
           <h2 className="font-semibold">Latest update</h2>
-          <p className="mt-2">{d.application.reviewNotes}</p>
+          <p className="mt-2">{d.application.reviewNotes || describeLoanRequest(d.application.status).message}</p>
         </Card>
       )}
       {!reviewer && !ag && reviewStates.includes(d.application.status) && <CandidateOffers applicationId={applicationId} onSelected={data.reload} autoRefresh />}

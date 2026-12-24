@@ -1,3 +1,5 @@
+import type { PersonalSettlement } from './settlement';
+import type { LaunchStatus } from './launch-controls';
 import type { LoanRequestPage, LoanRequestTab } from './loan-request-tabs';
 import type {
   AdminStats,
@@ -117,6 +119,9 @@ export class XtraClient {
   constructor(private opts: ClientOptions) {
     this.fetchImpl = opts.fetchImpl ?? ((...args) => fetch(...args));
   }
+
+  /** Read the same server-controlled feature availability on every client. */
+  launchStatus = () => this.request<LaunchStatus>('GET', '/launch-status');
 
   // ---------- core ----------
   private url(path: string, query?: Query) {
@@ -271,6 +276,7 @@ export class XtraClient {
     submitPersonalVerification: (body: FormData) => this.request<PersonalVerification>('POST', '/personal-loans/verification', body),
     personalMatches: (input: PersonalLoanInput) => this.request<{ locked: boolean; reason: string | null; matches: PersonalLoanMatch[] }>('POST', '/personal-loans/matches', input),
     personalApplications: () => this.request<PersonalLoanApplication[]>('GET', '/personal-loans/applications'),
+    personalApplication: (id: string) => this.request<PersonalSettlement>('GET', `/personal-loans/applications/${encodeURIComponent(id)}`),
     personalApplicationPage: async (tab: LoanRequestTab, page: number) => {
       const result = await this.request<LoanRequestPage>('GET', '/personal-loans/applications?tab=' + encodeURIComponent(tab) + '&page=' + page);
       if (!result || !Array.isArray(result.items) || typeof result.hasNextPage !== 'boolean')

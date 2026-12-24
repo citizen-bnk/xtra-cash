@@ -75,3 +75,10 @@ export interface WalletState {
   }[];
   movements: MoneyMovement[];
 }
+
+/** An external payment record is not evidence that the wallet was credited. */
+export function describeFundingDestination(route: NonNullable<PersonalSettlement['externalPayment']>['route']) {
+  if (route === 'WALLET_DEPOSIT') return { title: 'Money is in your wallet', wallet: true };
+  if (route === 'DIRECT_BANK' || route === 'PLATFORM_BANK') return { title: 'Payment to your bank recorded', wallet: false };
+  return { title: 'Loan payment recorded', wallet: false };
+}

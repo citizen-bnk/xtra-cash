@@ -34,3 +34,17 @@ export type LaunchMode = typeof LAUNCH_MODES[number];
 export type LaunchStatus = Record<LaunchFeature, LaunchMode>;
 export type LaunchRecord = { feature: LaunchFeature; mode: LaunchMode; changedAt: string | null };
 export type LaunchCategoryRecord = { category: LaunchCategory; visible: boolean; changedAt: string | null };
+
+/** Preserve access to existing loans while preventing new intake in non-live modes. */
+export function personalLoanIntake(mode: LaunchMode | undefined): { available: boolean; message: string } {
+  if (mode === 'LIVE') return { available: true, message: '' };
+  if (mode === 'MAINTENANCE') return { available: false, message: 'New loan applications are temporarily unavailable. Try again later.' };
+  if (mode === undefined) return { available: false, message: 'Loan availability could not be confirmed yet. Try again shortly.' };
+  return { available: false, message: 'New loan applications are currently unavailable.' };
+}
+
+/** Mirror the server's super-admin preview behavior without elevating other users. */
+export function effectiveLaunchStatus(status: LaunchStatus | undefined, roles: readonly string[] = []): LaunchStatus | undefined {
+  if (!status || !roles.includes('SUPER_ADMIN')) return status;
+  return Object.fromEntries(Object.keys(status).map(key => [key, 'LIVE'])) as LaunchStatus;
+}

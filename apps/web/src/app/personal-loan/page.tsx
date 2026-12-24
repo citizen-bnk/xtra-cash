@@ -4,11 +4,13 @@ import Link from 'next/link';
 import { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, ArrowRight, LockKeyhole } from 'lucide-react';
+import { personalLoanIntake } from '@xtra/shared';
 import { Alert, Button, Field, Input, Logo, Select, useAuth, useLaunchStatus } from '@xtra/ui';
 import { LoanAmountSlider, LoanTermSlider } from '@/components/LoanSliders';
 
 function LoanStart() {
-  const launch = useLaunchStatus();
+  const launch = useLaunchStatus({ requireFresh: true });
+  const intake = personalLoanIntake(launch?.personalLoans);
   const params = useSearchParams(), { client, me } = useAuth();
   const [step, setStep] = useState(params.get('start') === 'identity' ? 1 : 0);
   const [amount, setAmount] = useState<number | null>(() => { const v = Number(params.get('amountCents')); return Number.isInteger(v) && v >= 50000 && v <= 10000000 ? v : 100000; });
@@ -29,9 +31,9 @@ function LoanStart() {
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not check available loan products'); }
     finally { setBusy(false); }
   }
-  if (launch?.personalLoans === 'OFF' || launch?.personalLoans === 'MAINTENANCE') return <main className="mx-auto max-w-md space-y-4 p-6">
+  if (!intake.available) return <main className="mx-auto max-w-md space-y-4 p-6">
     <h1 className="text-2xl font-bold">Personal loans</h1>
-    <Alert tone="amber">{launch.personalLoans === 'MAINTENANCE' ? 'New loan applications are temporarily unavailable. Try again later.' : 'New loan applications are currently unavailable.'}</Alert>
+    <Alert tone="amber">{intake.message}</Alert>
     <Link href={me ? '/app/loans' : '/'} className="font-semibold text-brand-purple underline">{me ? 'View my loans' : 'Back to home'}</Link>
   </main>;
   return <div className="mx-auto flex min-h-[100dvh] w-full max-w-5xl flex-col bg-[#f6f2f9] md:min-h-0 md:flex-row md:overflow-hidden md:rounded-[32px] md:shadow-[0_24px_90px_rgba(27,16,48,.22)]">
