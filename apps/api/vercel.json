@@ -51,6 +51,10 @@
       "schedule": "*/15 * * * *"
     },
     {
+      "path": "/jobs/moya-health",
+      "schedule": "*/2 * * * *"
+    },
+    {
       "path": "/payment-partner-mail/process",
       "schedule": "*/15 * * * *"
     }

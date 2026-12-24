@@ -94,18 +94,24 @@ export class ChatIntegrationService {
     const stopNudges = provider === 'moya' && /^(STOP|UNSUBSCRIBE|STOP PROMOTIONS|STOP MARKETING)[.! ]*$/i.test(body);
     const storedBody = provider === 'moya' ? redactMoyaContent(body) : body;
     const stored = await this.storeMessage(provider, sender, storedBody, type, eventId, 'LIVE', 'INBOUND');
-    if (provider !== 'moya' || stored.duplicate || (process.env.XTRA_CHAT_MOYA_AUTOREPLY_ENABLED !== 'true' && !linkCode && !stopNudges)) return stored;
+    if (provider !== 'moya' || stored.duplicate) return stored;
+    if (process.env.XTRA_CHAT_MOYA_AUTOREPLY_ENABLED !== 'true' && !linkCode && !stopNudges) return { ...stored, replied: false, reason: 'auto_reply_disabled' };
 
     if (stopNudges) await this.db.execute(sql`UPDATE chat_conversations SET moya_outreach_consent_at=NULL,moya_outreach_opt_out=true,updated_at=now() WHERE id=${stored.conversationId}`);
 
     const conversationState = await this.conversationState(stored.conversationId);
-    if ((conversationState === 'HUMAN_ACTIVE' || conversationState === 'NEEDS_HUMAN') && !linkCode && !stopNudges) return stored;
+    if ((conversationState === 'HUMAN_ACTIVE' || conversationState === 'NEEDS_HUMAN') && !linkCode && !stopNudges) return { ...stored, replied: false, reason: 'human_takeover' };
 
     // Moya chat has no authenticated XTRA-CASH session. Keep replies informational:
     // no account lookup, identity verification, loan decisions or money actions.
     const recipient = sender.replace(/[^\d]/g, '');
     const apiToken = process.env.XTRA_CHAT_MOYA_API_TOKEN?.trim();
-    if (!recipient || recipient.length < 8 || recipient.length > 15 || !apiToken) return stored;
+    if (!recipient || recipient.length < 8 || recipient.length > 15 || !apiToken) {
+      await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,status_detail,last_reply_failure_at,failure_count,updated_at)
+        VALUES('moya','DEGRADED','Outbound recipient or API token unavailable',now(),1,now())
+        ON CONFLICT(provider) DO UPDATE SET status='DEGRADED',status_detail=EXCLUDED.status_detail,last_reply_failure_at=now(),failure_count=chat_channel_status.failure_count+1,updated_at=now()`);
+      return { ...stored, replied: false, reason: 'outbound_unavailable' };
+    }
     try {
       const assistant = stopNudges
         ? { reply: 'Moya promotional nudges are off for this conversation. Account and support messages remain available. You can change this in Connected services after signing in.', needsHuman: false }
@@ -124,15 +130,16 @@ export class ChatIntegrationService {
         await this.notifyMoyaHumanHandoff(stored.conversationId, sender, body).catch(() => this.audit.log(null, 'chat_integration.handoff_notification_failed', 'chat_conversation', stored.conversationId, { provider: 'moya' }).catch(() => undefined));
       }
       await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,last_outbound_at,updated_at) VALUES('moya','UNKNOWN',now(),now())
-        ON CONFLICT(provider) DO UPDATE SET last_outbound_at=now(),updated_at=now()`);
+        ON CONFLICT(provider) DO UPDATE SET last_outbound_at=now(),last_reply_failure_at=NULL,updated_at=now()`);
       return { ...stored, replied: true, escalated: assistant.needsHuman };
     } catch (cause) {
-      await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,failure_count,updated_at) VALUES('moya','DEGRADED',1,now())
-        ON CONFLICT(provider) DO UPDATE SET status='DEGRADED',failure_count=chat_channel_status.failure_count+1,updated_at=now()`);
+      await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,status_detail,last_reply_failure_at,failure_count,updated_at)
+        VALUES('moya','DEGRADED','Automatic reply failed',now(),1,now())
+        ON CONFLICT(provider) DO UPDATE SET status='DEGRADED',status_detail=EXCLUDED.status_detail,last_reply_failure_at=now(),failure_count=chat_channel_status.failure_count+1,updated_at=now()`);
       await this.audit.log(null, 'chat_integration.reply_failed', 'chat_conversation', stored.conversationId, {
         provider: 'moya', errorType: cause instanceof Error ? cause.name : 'Unknown',
       }).catch(() => undefined);
-      return { ...stored, replied: false };
+      return { ...stored, replied: false, reason: 'reply_failed' };
     }
   }
 
@@ -191,6 +198,13 @@ export class ChatIntegrationService {
   }
 
   private async conversationState(conversationId: string) {
+    const expired = await this.db.execute(sql`UPDATE chat_conversations SET state='OPEN',human_takeover_at=NULL,updated_at=now()
+      WHERE id=${conversationId} AND provider='moya' AND state='HUMAN_ACTIVE'
+      AND (human_takeover_at IS NULL OR human_takeover_at<=now()-interval '30 minutes') RETURNING id`);
+    if (expired.rows.length) {
+      await this.audit.log(null, 'chat_integration.human_takeover_expired', 'chat_conversation', conversationId, { provider: 'moya' }).catch(() => undefined);
+      return 'OPEN';
+    }
     const result = await this.db.execute(sql`SELECT state FROM chat_conversations WHERE id=${conversationId} LIMIT 1`);
     return safeText((result.rows[0] as { state?: unknown } | undefined)?.state, 40) || 'OPEN';
   }
@@ -365,6 +379,52 @@ export class ChatIntegrationService {
     return typeof result?.id === 'string' ? safeText(result.id, 160) : null;
   }
 
+  async checkMoyaHealth() {
+    const startedAt = Date.now();
+    let providerHttpStatus: number | null = null;
+    let providerLatencyMs: number | null = null;
+    try {
+      // HEAD sends no customer message and requires no token. Moya currently responds 405.
+      const response = await fetch(MOYA_MESSAGE_ENDPOINT, { method: 'HEAD', signal: AbortSignal.timeout(5000) });
+      providerHttpStatus = response.status;
+      providerLatencyMs = Date.now() - startedAt;
+    } catch { providerLatencyMs = Date.now() - startedAt; }
+    const providerReachable = providerHttpStatus !== null && (providerHttpStatus < 400 || providerHttpStatus === 401 || providerHttpStatus === 405);
+    const configured = Boolean(process.env.XTRA_CHAT_MOYA_API_TOKEN?.trim() &&
+      (process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET || process.env.XTRA_CHAT_MOYA_WEBHOOK_TOKEN) &&
+      process.env.XTRA_CHAT_MOYA_AUTOREPLY_ENABLED === 'true');
+    const pending = await this.db.execute(sql`SELECT count(*)::int AS count FROM chat_messages m
+      JOIN chat_conversations c ON c.id=m.conversation_id
+      WHERE m.provider='moya' AND m.source='LIVE' AND m.direction='INBOUND' AND c.state='OPEN'
+      AND m.occurred_at BETWEEN now()-interval '1 hour' AND now()-interval '2 minutes'
+      AND NOT EXISTS (SELECT 1 FROM chat_messages reply WHERE reply.conversation_id=m.conversation_id
+        AND reply.direction='OUTBOUND' AND reply.source='LIVE' AND reply.occurred_at>=m.occurred_at)`);
+    const unansweredCount = Number((pending.rows[0] as { count: number } | undefined)?.count || 0);
+    const previous = await this.db.execute(sql`SELECT status,last_reply_failure_at AS "lastReplyFailureAt" FROM chat_channel_status WHERE provider='moya'`);
+    const prior = previous.rows[0] as { status: string; lastReplyFailureAt: Date | string | null } | undefined;
+    const recentFailure = Boolean(prior?.lastReplyFailureAt && Date.now() - new Date(prior.lastReplyFailureAt).getTime() < 10 * 60_000);
+    const status = !configured ? 'OFFLINE' : !providerReachable || unansweredCount || recentFailure ? 'DEGRADED' : 'ONLINE';
+    const detail = !configured ? 'Moya inbound, outbound or automatic replies are not configured'
+      : !providerReachable ? `Moya API connectivity failed${providerHttpStatus ? ` (HTTP ${providerHttpStatus})` : ''}`
+      : unansweredCount ? `${unansweredCount} live message${unansweredCount === 1 ? '' : 's'} waiting over 2 minutes without an AI reply`
+      : recentFailure ? 'A recent automatic reply failed' : 'Moya API reachable; automatic reply queue clear';
+    await this.db.execute(sql`INSERT INTO moya_health_checks(status,detail,provider_http_status,provider_latency_ms,unanswered_count)
+      VALUES(${status},${detail},${providerHttpStatus},${providerLatencyMs},${unansweredCount})`);
+    await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,status_detail,last_status_at,updated_at)
+      VALUES('moya',${status},${detail},now(),now())
+      ON CONFLICT(provider) DO UPDATE SET status=EXCLUDED.status,status_detail=EXCLUDED.status_detail,last_status_at=now(),updated_at=now()`);
+    if (status !== prior?.status && (status === 'DEGRADED' || status === 'OFFLINE' || prior?.status === 'DEGRADED' || prior?.status === 'OFFLINE')) {
+      const eventKey = `moya-health:${status}:${new Date().toISOString().slice(0, 13)}`;
+      await this.db.execute(sql`INSERT INTO activity_notifications(user_id,event_key,title,body,path,cta,owner)
+        SELECT id,${eventKey},${status === 'ONLINE' ? 'Moya chat recovered' : 'Moya chat needs attention'},${detail},'/chat-integrations','Check Moya chat','Platform'
+        FROM users WHERE roles @> ARRAY['SUPER_ADMIN']::role[] AND status='ACTIVE'
+        ON CONFLICT(user_id,event_key) DO NOTHING`);
+      await this.audit.log(null, 'chat_integration.moya_health_changed', 'chat_integration', null, { status, detail }).catch(() => undefined);
+    }
+    await this.db.execute(sql`DELETE FROM moya_health_checks WHERE checked_at<now()-interval '30 days'`);
+    return { status, detail, providerHttpStatus, providerLatencyMs, unansweredCount };
+  }
+
   async processMoyaOutreach(now = new Date()) {
     if (quietHours(now)) return { processed: 0, reason: 'quiet_hours' };
     const startedAt = Date.now();
@@ -528,7 +588,7 @@ export class ChatIntegrationService {
     try {
       const eventId = await this.sendMoyaMessage(token, recipient, message);
       await this.storeMessage('moya', conversation.contact, message, 'TEXT', eventId ?? `human-${randomUUID()}`, 'LIVE', 'OUTBOUND', 'SENT');
-      await this.db.execute(sql`UPDATE chat_conversations SET state='HUMAN_ACTIVE',updated_at=now() WHERE id=${conversationId}`);
+      await this.db.execute(sql`UPDATE chat_conversations SET state='HUMAN_ACTIVE',human_takeover_at=now(),updated_at=now() WHERE id=${conversationId}`);
       await this.audit.log(actor, 'chat_integration.human_reply_sent', 'chat_conversation', conversationId, { provider: 'moya' });
       return { sent: true, state: 'HUMAN_ACTIVE' };
     } catch (cause) {
@@ -538,7 +598,7 @@ export class ChatIntegrationService {
   }
 
   async setMoyaConversationMode(actor: AuthUser, conversationId: string, mode: 'HUMAN_ACTIVE' | 'OPEN') {
-    const result = await this.db.execute(sql`UPDATE chat_conversations SET state=${mode},updated_at=now() WHERE id=${conversationId} AND provider='moya' AND source='LIVE' RETURNING id`);
+    const result = await this.db.execute(sql`UPDATE chat_conversations SET state=${mode},human_takeover_at=CASE WHEN ${mode}='HUMAN_ACTIVE' THEN now() ELSE NULL END,updated_at=now() WHERE id=${conversationId} AND provider='moya' AND source='LIVE' RETURNING id`);
     if (!result.rows.length) throw new NotFoundException('Live Moya conversation not found.');
     await this.audit.log(actor, mode === 'HUMAN_ACTIVE' ? 'chat_integration.human_takeover' : 'chat_integration.ai_resumed', 'chat_conversation', conversationId, { provider: 'moya' });
     return { updated: true, state: mode };
@@ -571,6 +631,8 @@ export class ChatIntegrationService {
       SELECT p.provider,COALESCE(s.status,'UNKNOWN') AS status,s.status_detail AS "statusDetail",
         s.last_status_at AS "lastStatusAt",s.last_inbound_at AS "lastInboundAt",s.last_outbound_at AS "lastOutboundAt",
         COALESCE(s.inbound_count,0)::int AS "inboundCount",COALESCE(s.failure_count,0)::int AS "failureCount",
+        (SELECT h.provider_latency_ms FROM moya_health_checks h WHERE p.provider='moya' ORDER BY h.checked_at DESC LIMIT 1) AS "providerLatencyMs",
+        (SELECT h.unanswered_count FROM moya_health_checks h WHERE p.provider='moya' ORDER BY h.checked_at DESC LIMIT 1) AS "unansweredCount",
         (SELECT count(*)::int FROM chat_conversations c WHERE c.provider=p.provider AND c.source='LIVE') AS "liveConversations",
         (SELECT count(*)::int FROM chat_messages m WHERE m.provider=p.provider AND m.source='LIVE' AND m.occurred_at>now()-interval '24 hours') AS "messages24h"
       FROM unnest(ARRAY[${sql.join(CHAT_PROVIDERS.map(provider => sql`${provider}`), sql`, `)}]::text[]) AS p(provider)
