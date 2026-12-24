@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
-import { ChatIntegrationAdminController, ChatPartnerWebhookController } from './chat-integration.controller';
+import { ChatIntegrationAdminController, ChatPartnerWebhookController, MoyaAccountLinkController } from './chat-integration.controller';
 import { ChatIntegrationService } from './chat-integration.service';
 
-@Module({ controllers: [ChatPartnerWebhookController, ChatIntegrationAdminController], providers: [ChatIntegrationService] })
+@Module({ controllers: [ChatPartnerWebhookController, ChatIntegrationAdminController, MoyaAccountLinkController], providers: [ChatIntegrationService] })
 export class ChatIntegrationModule {}
