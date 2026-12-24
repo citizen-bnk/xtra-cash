@@ -11,6 +11,14 @@ export class ActionableErrorsFilter implements ExceptionFilter {
   catch(error:unknown, host:ArgumentsHost) {
     const http=host.switchToHttp(), req=http.getRequest<Request>(), res=http.getResponse<Response>();
     const status=error instanceof HttpException ? error.getStatus() : 500;
+    if (status>=500 && (req.path.startsWith('/webhooks/v1/moya/') || req.path==='/jobs/moya-health')) {
+      const diagnostic=error as {name?:unknown;code?:unknown;constraint?:unknown;table?:unknown;cause?:{code?:unknown;constraint?:unknown;table?:unknown}};
+      console.error(JSON.stringify({event:'moya_integration_unhandled',path:req.path,
+        errorType:typeof diagnostic?.name==='string'?diagnostic.name:'Unknown',
+        code:typeof (diagnostic?.code ?? diagnostic?.cause?.code)==='string'?(diagnostic.code ?? diagnostic.cause?.code):null,
+        constraint:typeof (diagnostic?.constraint ?? diagnostic?.cause?.constraint)==='string'?(diagnostic.constraint ?? diagnostic.cause?.constraint):null,
+        table:typeof (diagnostic?.table ?? diagnostic?.cause?.table)==='string'?(diagnostic.table ?? diagnostic.cause?.table):null}));
+    }
     const raw=error instanceof HttpException ? error.getResponse() : null;
     const payload=typeof raw==='object' && raw ? raw as Record<string,unknown> : {};
     const rawMessage=typeof raw==='string' ? raw : payload.message;
