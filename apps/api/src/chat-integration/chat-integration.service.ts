@@ -133,9 +133,13 @@ export class ChatIntegrationService {
         ON CONFLICT(provider) DO UPDATE SET last_outbound_at=now(),last_reply_failure_at=NULL,updated_at=now()`);
       return { ...stored, replied: true, escalated: assistant.needsHuman };
     } catch (cause) {
-      await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,status_detail,last_reply_failure_at,failure_count,updated_at)
-        VALUES('moya','DEGRADED','Automatic reply failed',now(),1,now())
-        ON CONFLICT(provider) DO UPDATE SET status='DEGRADED',status_detail=EXCLUDED.status_detail,last_reply_failure_at=now(),failure_count=chat_channel_status.failure_count+1,updated_at=now()`);
+      try {
+        await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,status_detail,last_reply_failure_at,failure_count,updated_at)
+          VALUES('moya','DEGRADED','Automatic reply failed',now(),1,now())
+          ON CONFLICT(provider) DO UPDATE SET status='DEGRADED',status_detail=EXCLUDED.status_detail,last_reply_failure_at=now(),failure_count=chat_channel_status.failure_count+1,updated_at=now()`);
+      } catch (statusError) {
+        console.error(JSON.stringify({ event: 'moya_reply_status_write_failed', code: (statusError as {code?: string})?.code ?? null }));
+      }
       await this.audit.log(null, 'chat_integration.reply_failed', 'chat_conversation', stored.conversationId, {
         provider: 'moya', errorType: cause instanceof Error ? cause.name : 'Unknown',
       }).catch(() => undefined);
