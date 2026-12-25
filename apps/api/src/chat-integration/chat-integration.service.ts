@@ -726,10 +726,12 @@ export class ChatIntegrationService {
     const result = await this.db.execute(sql`
       SELECT p.provider,COALESCE(s.status,'UNKNOWN') AS status,s.status_detail AS "statusDetail",
         s.last_status_at AS "lastStatusAt",s.last_inbound_at AS "lastInboundAt",s.last_outbound_at AS "lastOutboundAt",
-        COALESCE(s.inbound_count,0)::int AS "inboundCount",COALESCE(s.failure_count,0)::int AS "failureCount",
+        COALESCE(s.inbound_count,0)::int AS "inboundCount",COALESCE(s.failure_count,0)::int AS "replyFailureCount",
+        (SELECT count(*)::int FROM chat_message_status_events e WHERE e.provider=p.provider AND e.status IN ('sending_failed','delivery_failed','reception_failed_http','reception_failed_encryption')) AS "failureCount",
         (SELECT h.provider_latency_ms FROM moya_health_checks h WHERE p.provider='moya' ORDER BY h.checked_at DESC LIMIT 1) AS "providerLatencyMs",
         (SELECT h.unanswered_count FROM moya_health_checks h WHERE p.provider='moya' ORDER BY h.checked_at DESC LIMIT 1) AS "unansweredCount",
         (SELECT count(*)::int FROM chat_conversations c WHERE c.provider=p.provider AND c.source='LIVE') AS "liveConversations",
+        (SELECT count(DISTINCT c.user_id)::int FROM chat_conversations c WHERE c.provider=p.provider AND c.source='LIVE' AND c.user_id IS NOT NULL AND c.consent_expires_at>now()) AS "linkedUsers",
         (SELECT count(*)::int FROM chat_messages m WHERE m.provider=p.provider AND m.source='LIVE' AND m.occurred_at>now()-interval '24 hours') AS "messages24h"
       FROM unnest(ARRAY[${sql.join(CHAT_PROVIDERS.map(provider => sql`${provider}`), sql`, `)}]::text[]) AS p(provider)
       LEFT JOIN chat_channel_status s ON s.provider=p.provider ORDER BY p.provider`);
@@ -749,6 +751,37 @@ export class ChatIntegrationService {
       FROM chat_conversations c LEFT JOIN chat_messages m ON m.conversation_id=c.id
       WHERE (${source}='ALL' OR c.source=${source}) AND (${search}='' OR c.external_contact ILIKE ${'%' + search + '%'} OR c.provider ILIKE ${'%' + search + '%'})
       GROUP BY c.id ORDER BY c.last_message_at DESC LIMIT ${safeLimit}`);
+    return result.rows;
+  }
+
+  async records(kind: 'messages' | 'senders' | 'failures', provider: string, page = 0) {
+    if (!validProvider(provider)) throw new BadRequestException('Choose a valid chat provider.');
+    const offset = Math.min(10000, Math.max(0, Math.floor(page))) * 50;
+    if (kind === 'senders') {
+      const result = await this.db.execute(sql`SELECT c.id AS "conversationId",c.external_contact AS "sender",c.state,
+        c.last_message_at AS "lastMessageAt",c.user_id AS "userId",c.linked_at AS "linkedAt",c.consent_expires_at AS "linkExpiresAt",
+        CASE WHEN c.user_id IS NOT NULL AND c.consent_expires_at>now() THEN true ELSE false END AS "linked",
+        CASE WHEN c.user_id IS NOT NULL AND c.consent_expires_at>now() THEN u.email END AS "profileEmail",
+        CASE WHEN c.user_id IS NOT NULL AND c.consent_expires_at>now() THEN u.phone END AS "profileMobile",
+        CASE WHEN c.user_id IS NOT NULL AND c.consent_expires_at>now() THEN trim(concat_ws(' ',u.first_name,u.last_name)) END AS "profileName",
+        (SELECT count(*)::int FROM chat_messages m WHERE m.conversation_id=c.id AND m.source='LIVE') AS "messageCount"
+        FROM chat_conversations c LEFT JOIN users u ON u.id=c.user_id
+        WHERE c.provider=${provider} AND c.source='LIVE' ORDER BY c.last_message_at DESC LIMIT 50 OFFSET ${offset}`);
+      return result.rows;
+    }
+    if (kind === 'messages') {
+      const result = await this.db.execute(sql`SELECT m.id,m.conversation_id AS "conversationId",c.external_contact AS "sender",m.direction,m.content,
+        m.delivery_status AS "deliveryStatus",m.occurred_at AS "occurredAt"
+        FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+        WHERE m.provider=${provider} AND m.source='LIVE' AND m.occurred_at>now()-interval '24 hours'
+        ORDER BY m.occurred_at DESC LIMIT 50 OFFSET ${offset}`);
+      return result.rows;
+    }
+    const result = await this.db.execute(sql`SELECT e.event_id AS id,e.recipient_id AS "sender",e.status,e.received_at AS "occurredAt",
+      m.conversation_id AS "conversationId",m.content
+      FROM chat_message_status_events e LEFT JOIN chat_messages m ON m.provider=e.provider AND m.provider_event_id=e.event_id
+      WHERE e.provider=${provider} AND e.status IN ('sending_failed','delivery_failed','reception_failed_http','reception_failed_encryption')
+      ORDER BY e.received_at DESC LIMIT 50 OFFSET ${offset}`);
     return result.rows;
   }
 

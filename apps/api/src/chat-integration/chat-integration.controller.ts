@@ -102,6 +102,10 @@ export class ChatIntegrationAdminController {
   constructor(private chat: ChatIntegrationService) {}
 
   @Get('overview') overview() { return this.chat.overview(); }
+  @Get('records/:kind') records(@Param('kind') kind: string, @Query('provider') provider = 'moya', @Query('page') page = '0') {
+    if (!['messages', 'senders', 'failures'].includes(kind) || !/^\d{1,4}$/.test(page)) throw new BadRequestException('Choose a valid record type and page.');
+    return this.chat.records(kind as 'messages' | 'senders' | 'failures', provider, Number(page));
+  }
   @Get('conversations') conversations(@Query('q') q = '', @Query('source') source: 'LIVE' | 'TEST' | 'ALL' = 'ALL', @Query('limit') limit = '50') {
     const validSource = ['LIVE', 'TEST', 'ALL'].includes(source) ? source : 'ALL';
     return this.chat.conversations(q.slice(0, 100), validSource, Number(limit));
