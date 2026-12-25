@@ -42,7 +42,7 @@ export default function ConsumerLayout({ children }: { children: React.ReactNode
   const immersiveAssistant = pathname === '/app/assistant';
 
   return (
-    <RequireRole roles={['CONSUMER', 'AFFILIATE', 'LENDER', 'ADMIN', 'SUPER_ADMIN']} signedOutRoute={pathname.startsWith("/app/applications/") || ["/app/partner-inbox", "/app/pay", "/app/wallet"].includes(pathname) ? "/login" : "/onboarding"}>
+    <RequireRole roles={['CONSUMER', 'AFFILIATE', 'LENDER', 'ADMIN', 'SUPER_ADMIN']} signedOutRoute={pathname.startsWith("/app/applications/") || ["/app/partner-inbox", "/app/pay", "/app/wallet", "/app/pay-bills"].includes(pathname) ? "/login" : "/onboarding"}>
       <InboxReminder />
       <MarketingLocationObserver />
       <UsageTracker area="CUSTOMER" screen={`app.${pathname.split('/').filter(Boolean)[1] ?? 'home'}`} />

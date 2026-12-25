@@ -2,25 +2,28 @@
 import Link from 'next/link';
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Banknote, CreditCard, FireExtinguisher, Flame, ReceiptText, ShieldCheck, Siren, Snowflake, Store, Users, Zap } from 'lucide-react';
-import { Button, Logo, useAuth, XtraCard } from '@xtra/ui';
+import { ArrowRight, Banknote, FireExtinguisher, Flame, ReceiptText, ShieldCheck, Siren, Snowflake, Sparkles, Store, Users } from 'lucide-react';
+import { Button, Logo, useAuth, useLaunchStatus } from '@xtra/ui';
 import { homeFor } from '@/lib/config';
 import { MobileWelcome } from '@/components/MobileWelcome';
 import { GetAppAction, StoreBadges } from '@/components/StoreBadges';
 import { usePwa } from '@/components/pwa';
+import { useSeasonalCampaign } from '@/lib/seasonal-home';
 
 /** The four beats of the "Put out the fire" story (docs/MESSAGING.md). */
 const BEATS = [
   { icon: Flame, title: 'The spark', line: 'It starts with one bill.', text: 'Short at the till, school fees due, taxi fare gone, the fridge breaks. Money trouble spreads fast.' },
-  { icon: FireExtinguisher, title: 'Put it out', line: 'Tap. Covered. Fire out.', text: 'Your XTRA-CASH card pays from your own money first, then covers the rest with your best matched lender offer, in seconds.' },
+  { icon: FireExtinguisher, title: 'Put it out', line: 'Find a way forward.', text: 'Explore cash options from lenders who match your profile, and tell us which bills you need to pay.' },
   { icon: ShieldCheck, title: 'Cool down', line: 'No smoke. No hidden fees.', text: 'See the full cost before you pay. Fixed installments over 1–24 months, and settle early any time with no penalty.' },
-  { icon: Snowflake, title: 'Fireproof', line: 'Stay cool. Stay in control.', text: 'We only offer what you can afford. Build up your wallet, and freeze your card in one tap whenever you want.' },
+  { icon: Snowflake, title: 'Fireproof', line: 'Stay cool. Stay in control.', text: 'We only present credit you can afford. Keep track of your wallet, applications and biller requests.' },
 ];
 
 export default function Landing() {
   const { me, loading } = useAuth();
   const router = useRouter();
   const pwa = usePwa();
+  const campaign = useSeasonalCampaign();
+  const launch = useLaunchStatus();
   useEffect(() => {
     if (me) router.replace(homeFor(me));
     // Opened from the home-screen icon: go straight into the app (sign-in if needed).
@@ -48,6 +51,8 @@ export default function Landing() {
           <source src="/brand/xtra-cash-wallet-burning.mp4" type="video/mp4" />
         </video>
         <div className="absolute inset-0 -z-10 bg-gradient-to-t from-ink/75 via-ink/35 to-ink/20" />
+        {campaign.festive&&<div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_78%_24%,rgba(251,211,92,.28),transparent_20%),radial-gradient(circle_at_18%_75%,rgba(255,121,170,.25),transparent_26%)]" />}
+        {campaign.festive&&<div aria-hidden="true" className="pointer-events-none absolute right-[9%] top-[22%] rotate-12 text-7xl text-amber-200/80 drop-shadow-[0_0_24px_rgba(255,221,140,.7)]">✦ <span className="text-3xl">✧</span></div>}
 
         <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-5 sm:px-6">
           <Logo light size={36} className="text-base sm:text-lg" />
@@ -62,19 +67,18 @@ export default function Landing() {
         </header>
 
         <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-end px-4 pb-16 pt-24 sm:px-6 md:justify-center md:pb-40">
-          <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold backdrop-blur">
-            <Zap className="h-3.5 w-3.5 text-brand-orange" /> Credit at the point of payment
+          <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-amber-200/40 bg-white/10 px-3 py-1 text-xs font-bold backdrop-blur">
+            <Sparkles className="h-3.5 w-3.5 text-amber-200" /> {campaign.eyebrow}
           </span>
-          <h1 className="mt-5 text-5xl font-bold uppercase leading-[0.95] drop-shadow-lg sm:text-7xl">
-            <span className="bg-gradient-to-r from-[#ff529c] via-[#ff8c23] to-[#ffe257] bg-clip-text text-transparent">Put out the</span> <span className="text-white">fire.</span>
+          <h1 className="mt-5 max-w-4xl text-5xl font-bold leading-[0.98] drop-shadow-lg sm:text-7xl">
+            <span className="bg-gradient-to-r from-[#ff529c] via-[#ff8c23] to-[#ffe257] bg-clip-text text-transparent">{campaign.title}</span>
           </h1>
           <p className="mt-5 max-w-xl text-lg text-white/80 sm:text-xl">
-            Money trouble spreads fast. XTRA-CASH stops it at the till, in seconds.
+            {campaign.subtitle}
           </p>
           <div className="mt-8 flex flex-wrap gap-3" aria-label="Quick actions">
             <Link href="/personal-loan?start=amount"><Button size="lg" variant="accent"><Banknote className="h-4 w-4" />Get Cash</Button></Link>
-            <Link href="/scanqr/"><Button size="lg" variant="accent"><ReceiptText className="h-4 w-4" />Pay Bill</Button></Link>
-            <Link href="/register?type=CONSUMER"><Button size="lg" variant="accent"><CreditCard className="h-4 w-4" />Get Card</Button></Link>
+            {launch?.billPayments==='LIVE'&&<Link href="/app/pay-bills"><Button size="lg" variant="accent"><ReceiptText className="h-4 w-4" />Pay Bills</Button></Link>}
           </div>
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <GetAppAction />
@@ -89,32 +93,22 @@ export default function Landing() {
 
       <section className="relative z-10 mx-auto grid max-w-6xl items-start gap-8 px-4 pb-16 sm:px-6 md:grid-cols-2 md:gap-10 md:pb-24">
         <div className="order-2 md:order-1 md:pt-14">
-          <h2 className="text-3xl font-bold sm:text-4xl">
-            Tap. Covered. <span className="text-brand-gradient">Fire out.</span>
-          </h2>
+          <h2 className="text-3xl font-bold sm:text-4xl">{campaign.sectionTitle}</h2>
           <p className="mt-4 max-w-md text-lg text-muted">
-            Your XTRA-CASH card pays from your own money first, and tops up the rest instantly with the cheapest offer from accredited micro-lenders who match your profile.
+            {campaign.sectionSubtitle}
           </p>
-          <Link href="/register?type=CONSUMER" className="mt-6 inline-block">
+          <Link href="/app/pay-bills" className="mt-6 inline-block">
             <Button size="lg">
-              Get my card <ArrowRight className="h-4 w-4" />
+              Find your biller <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>
         </div>
         <div className="relative isolate order-1 mx-auto -mt-10 w-full max-w-sm md:order-2 md:-mt-20">
           <div className="absolute -inset-4 -z-10 rounded-[3rem] bg-gradient-to-br from-brand/25 to-brand-orange/25 blur-2xl sm:-inset-8" />
-          <XtraCard name="NALEDI KHUMALO" maskedPan="5399 99•• •••• 4821" expiry="09/30" />
+          <div className="rounded-[2rem] bg-gradient-to-br from-[#5c2394] via-[#a617d3] to-[#d91f63] p-6 text-white shadow-xl"><div className="flex items-center gap-3"><span className="grid size-12 place-items-center rounded-2xl bg-white/20"><ReceiptText size={27}/></span><div><b className="block text-xl">Pay Bills</b><span className="text-sm text-white/80">Your biller request, in one place</span></div></div><div className="mt-6 space-y-3 rounded-2xl bg-white/95 p-4 text-[#32144e]"><p className="text-sm font-bold">Name your biller</p><p className="text-xs text-muted">Check search results and add the reference on your invoice.</p><div className="rounded-xl bg-[#f3e7f8] px-3 py-2 text-xs font-semibold">Track research → Partner contact → Payment ready</div></div></div>
           <div className="relative z-10 -mt-3 ml-6 rounded-2xl border border-line bg-white p-4 shadow-xl sm:ml-10">
-            <div className="text-xs font-medium text-muted">Shoprite Soweto · R1 850.00</div>
-            <div className="mt-2 flex items-center justify-between text-sm">
-              <span>From wallet</span>
-              <span className="font-semibold">R500.00</span>
-            </div>
-            <div className="flex items-center justify-between text-sm">
-              <span>XTRA-CASH · Kasi Capital</span>
-              <span className="font-semibold text-emerald-700">R1 350.00</span>
-            </div>
-            <div className="mt-2 rounded-lg bg-surface px-2 py-1 text-xs text-muted">3 × R519.95 · approved in 0.4s</div>
+            <div className="text-sm font-bold text-[#32144e]">Clear updates at every stage</div>
+            <p className="mt-1 text-xs text-muted">We aim to start outreach within 24 hours. We confirm the bill and payment connection before taking funds.</p>
           </div>
         </div>
       </section>
