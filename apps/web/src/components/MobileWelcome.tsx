@@ -5,15 +5,14 @@ import { Banknote, ReceiptText, Sparkles } from 'lucide-react';
 import { Logo } from '@xtra/ui';
 import { GetAppAction, StoreBadges } from './StoreBadges';
 import { useLaunchStatus } from '@xtra/ui';
-import { useSeasonalCampaign } from '@/lib/seasonal-home';
+import type { Campaign } from '@/lib/seasonal-home';
 
 const actions = [
   { label: 'Get Cash', href: '/personal-loan?start=amount', icon: Banknote },
   { label: 'Pay Bills', href: '/app/pay-bills', icon: ReceiptText },
 ];
 
-export function MobileWelcome() {
-  const campaign = useSeasonalCampaign();
+export function MobileWelcome({ campaign }: { campaign: Campaign }) {
   const launch = useLaunchStatus();
   return (
     <section className="relative isolate flex min-h-[86svh] flex-col overflow-hidden bg-ink text-white md:hidden">

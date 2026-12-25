@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react';
-
-type Campaign = { key: string; eyebrow: string; title: string; subtitle: string; sectionTitle: string; sectionSubtitle: string; festive: boolean };
+export type Campaign = { key: string; eyebrow: string; title: string; subtitle: string; sectionTitle: string; sectionSubtitle: string; festive: boolean };
 
 /** Calendar dates are evaluated in South African time so every channel changes on the same local day. */
 export function campaignFor(date: Date): Campaign {
@@ -39,13 +37,3 @@ export function campaignFor(date: Date): Campaign {
   };
 }
 
-export function useSeasonalCampaign() {
-  const [campaign,setCampaign] = useState(() => campaignFor(new Date()));
-  useEffect(() => {
-    const refresh = () => setCampaign(campaignFor(new Date()));
-    const timer = window.setInterval(refresh,60*60*1000);
-    document.addEventListener('visibilitychange',refresh);
-    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange',refresh); };
-  },[]);
-  return campaign;
-}
