@@ -79,5 +79,6 @@ import { WalletTransfersController, WalletTransfersService } from './wallet-tran
     WorkAssistantModel,
     VaultService,
   ],
+  exports: [PersonalLoanService],
 })
 export class PersonalLoanModule {}
