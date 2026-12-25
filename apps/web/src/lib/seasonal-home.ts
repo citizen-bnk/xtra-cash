@@ -36,4 +36,3 @@ export function campaignFor(date: Date): Campaign {
     sectionTitle:'Keep your plans in view.',sectionSubtitle:'Know your options before you commit.',festive:false,
   };
 }
-
