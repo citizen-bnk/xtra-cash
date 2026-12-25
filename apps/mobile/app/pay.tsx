@@ -6,6 +6,7 @@ import { errorMessage, useApi, useAuth } from '../src/auth';
 import { Button, Card, Chip, ErrorText, Field, H1, Loading, Muted, Row, Screen, toCents } from '../src/ui';
 import { colors } from '../src/theme';
 import { SpendingPowerDetails } from '../src/SpendingPowerDetails';
+import { useLiveFeature } from '../src/launch';
 
 type DepositInfo = { id?: string; amount_cents: number; reference: string; status?: string; bankDetails?: string | null };
 type WalletDepositData = { bankDetails: string | null; deposits: { id: string; amount_cents: number; reference: string; status: string }[] };
@@ -16,6 +17,7 @@ const CUSTOMER_PHOTO = require('../assets/customer-phone.png');
 
 /** Pay (in-app / marketplace / demo swipe) or top up the wallet. */
 export default function Pay() {
+  const cardLive = useLiveFeature('cardPayments');
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const { client, refreshMe } = useAuth();
   const balance = useApi((c) => c.consumer.balance());
@@ -126,8 +128,8 @@ export default function Pay() {
     {topUpInfo ? <Card>{!depositData.data?.bankDetails ? <><Muted>{depositData.loading ? 'Loading deposit instructions…' : 'XTRA-CASH is setting up its bank deposit account.'}</Muted><Button title="Refresh" variant="secondary" onPress={() => depositData.reload()} /></> : <><Muted>Enter an amount to create an EFT deposit invoice. The amount stays pending until XTRA-CASH confirms receipt.</Muted><Field label="Amount (R)" keyboardType="decimal-pad" value={topUpAmount} onChangeText={value => { setTopUpAmount(value); topUpKey.current = ''; }} placeholder="0.00" /><ErrorText>{error}</ErrorText>{deposit ? <><Text selectable style={{ color: colors.ink, fontWeight: '900' }}>{deposit.reference}</Text><Text selectable style={{ color: colors.ink }}>{deposit.bankDetails || depositData.data.bankDetails}</Text><Muted>A branded invoice is sent to your registered email.</Muted></> : <Button title="Create deposit invoice" loading={topUpBusy} disabled={!toCents(topUpAmount) || (toCents(topUpAmount) ?? 0) < 100} onPress={requestTopUp} />}</>}</Card> : null}
     <Button title="Scan a restaurant bill · Preview" onPress={openRestaurantCheckout} />
     <Button title="Get a loan" variant="secondary" onPress={() => router.push('/(tabs)/loans')} />
-    <Button title="Pay a merchant" variant="secondary" onPress={() => setView('merchant')} />
-    <Button title="My card" variant="secondary" onPress={() => router.push('/(tabs)/card')} />
+    {cardLive && <Button title="Pay a merchant" variant="secondary" onPress={() => setView('merchant')} />}
+    {cardLive && <Button title="My card" variant="secondary" onPress={() => router.push('/(tabs)/card')} />}
   </Screen>;
   const pay = async () => {
     if (!card) { setError('Activate your XTRA-CASH card before paying a merchant.'); return; }
@@ -152,6 +154,7 @@ export default function Pay() {
   return (
     <Screen>
       <Button title="← Back to Pay" variant="secondary" onPress={() => setView('home')} />
+      {!cardLive ? <><H1>Card payments unavailable</H1><Muted>Card services are not available right now.</Muted></> : <>
       <H1>Pay a merchant</H1>
       <Muted>XTRA-Balance {formatZAR(b.xtraBalanceCents)}</Muted>
       <Field label="Merchant" value={merchant} onChangeText={setMerchant} placeholder="e.g. Shoprite Soweto" />
@@ -172,6 +175,7 @@ export default function Pay() {
       <ErrorText>{error}</ErrorText>
       <Button title={`Pay ${amount ? formatZAR(amount) : ''}`} onPress={pay} loading={loading} disabled={!card || card.status !== 'ACTIVE' || !merchant || amount < 100 || amount > b.xtraBalanceCents} />
       <Muted style={{ textAlign: 'center', fontSize: 12 }}>Credit comes from accredited lenders and is only offered when affordable.</Muted>
+      </>}
     </Screen>
   );
 }

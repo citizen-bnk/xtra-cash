@@ -1,11 +1,13 @@
 import { router } from 'expo-router';
 import { Linking } from 'react-native';
 import { Button, H1, Screen } from '../../src/ui';
+import { useLiveFeature } from '../../src/launch';
 
 export default function More() {
+  const cardLive = useLiveFeature('cardPayments');
   return <Screen>
     <H1>More services</H1>
-    <Button title="My wallet and card" variant="secondary" onPress={() => router.push('/(tabs)/card')} />
+    {cardLive && <Button title="My card" variant="secondary" onPress={() => router.push('/(tabs)/card')} />}
     <Button title="Transactions" variant="secondary" onPress={() => router.push('/(tabs)/activity')} />
     <Button title="My documents" variant="secondary" onPress={() => router.push('/data-vault')} />
     <Button title="Profile and settings" variant="secondary" onPress={() => router.push('/(tabs)/profile')} />

@@ -32,7 +32,7 @@ export default function Home() {
       <Button title="My data vault" variant="secondary" onPress={() => router.push('/data-vault')} />
       {(!kyc || kyc.status !== 'VERIFIED') && (
         <Notice title={kyc?.status === 'PENDING' ? 'Verification in progress' : 'Unlock XTRA-CASH credit'}>
-          <Text style={{ color: colors.ink }}>{kyc?.status === 'PENDING' ? "We're reviewing your details." : kyc?.status === 'REJECTED' ? kyc.rejectionReason : 'Verify your ID, income and expenses to get your card and matched offers.'}</Text>
+              <Text style={{ color: colors.ink }}>{kyc?.status === 'PENDING' ? "We're reviewing your details." : kyc?.status === 'REJECTED' ? kyc.rejectionReason : 'Verify your ID, income and expenses to see matched offers.'}</Text>
           {kyc?.status !== 'PENDING' && (
             <Pressable onPress={() => router.push('/kyc')}>
               <Text style={{ fontWeight: '700', marginTop: 6, color: colors.ink }}>Verify now →</Text>

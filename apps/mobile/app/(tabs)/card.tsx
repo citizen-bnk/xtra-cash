@@ -4,12 +4,15 @@ import { useApi, useAuth } from '../../src/auth';
 import { Button, Card, H1, Loading, Muted, Row, Screen, Status } from '../../src/ui';
 import { XtraCard } from '../../src/XtraCard';
 import { SpendingPowerDetails } from '../../src/SpendingPowerDetails';
+import { useLiveFeature } from '../../src/launch';
 
 export default function CardScreen() {
+  const cardLive = useLiveFeature('cardPayments');
   const { me, client } = useAuth();
   const cards = useApi((c) => c.consumer.cards());
   const balance = useApi((c) => c.consumer.balance());
   const [busy, setBusy] = useState(false);
+  if (!cardLive) return <Screen><H1>Card services unavailable</H1><Muted>Card services are not available right now.</Muted></Screen>;
   if (!cards.data) return <Loading />;
   const card = cards.data[0];
   if (!card)
