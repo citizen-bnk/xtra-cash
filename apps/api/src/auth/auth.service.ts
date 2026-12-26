@@ -112,20 +112,32 @@ export class AuthService {
       payload: encryptIdentity(JSON.stringify({ userId: user?.id ?? null })),
       expiresAt: new Date(Date.now() + 10 * 60_000),
     }).returning({ id: authChallenges.id });
-    if (user?.status === 'ACTIVE' && user.passwordHash && process.env.RESEND_API_KEY && process.env.NOTIFICATION_FROM_EMAIL) {
+    if (user?.status === 'ACTIVE' && user.passwordHash) {
+      const apiKey = process.env.RESEND_API_KEY?.trim();
+      const from = process.env.NOTIFICATION_FROM_EMAIL?.trim();
+      let providerStatus: number | null = null;
+      if (!apiKey || !from) {
+        await this.audit.log(null, 'auth.password_reset_email_failed', 'auth_challenge', challenge.id, {
+          errorType: 'EmailConfigurationMissing', apiKeyConfigured: Boolean(apiKey), senderConfigured: Boolean(from),
+        }).catch(() => undefined);
+        return { ok: true, challengeId: challenge.id };
+      }
       try {
         const response = await fetch('https://api.resend.com/emails', {
           method: 'POST', redirect: 'error',
-          headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'content-type': 'application/json', 'Idempotency-Key': `password-reset/${challenge.id}` },
+          headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', 'Idempotency-Key': `password-reset/${challenge.id}` },
           body: JSON.stringify({
-            from: process.env.NOTIFICATION_FROM_EMAIL, to: [email], subject: 'Your XTRA-CASH password reset code',
+            from, to: [email], subject: 'Your XTRA-CASH password reset code',
             text: `Your XTRA-CASH password reset code is ${code}. It expires in 10 minutes and works once. If you did not request this, ignore this message. Never share this code.`,
             html: `<div style="font-family:Arial,sans-serif;color:#241039;max-width:520px;margin:auto"><div style="background:#5b087e;color:#fff;padding:22px;border-radius:16px 16px 0 0;font-weight:bold">XTRA-CASH</div><div style="padding:24px;border:1px solid #eadcf2;border-radius:0 0 16px 16px"><h2>Reset your password</h2><p>Enter this six-digit code in XTRA-CASH:</p><p style="font-size:34px;font-weight:bold;letter-spacing:9px;color:#7900bd">${code}</p><p>This code expires in 10 minutes and works once. If you did not request it, ignore this message. Never share your code.</p></div></div>`,
           }), signal: AbortSignal.timeout(12_000),
         });
-        if (!response.ok) throw new Error(`Resend rejected password reset (${response.status}).`);
+        providerStatus = response.status;
+        if (!response.ok) throw new Error('Resend rejected the password reset request.');
       } catch (cause) {
-        await this.audit.log(null, 'auth.password_reset_email_failed', 'auth_challenge', challenge.id, { errorType: cause instanceof Error ? cause.name : 'Unknown' }).catch(() => undefined);
+        await this.audit.log(null, 'auth.password_reset_email_failed', 'auth_challenge', challenge.id, {
+          errorType: cause instanceof Error ? cause.name : 'Unknown', providerStatus,
+        }).catch(() => undefined);
       }
     }
     return { ok: true, challengeId: challenge.id };
