@@ -35,7 +35,7 @@ export function MobileWelcome({ campaign }: { campaign: Campaign }) {
 
       <div className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-end px-5 pb-10 pt-16">
         <div className="inline-flex w-fit items-center gap-2 rounded-full border border-amber-200/40 bg-white/10 px-3 py-1 text-xs font-bold backdrop-blur"><Sparkles size={14} className="text-amber-200" />{campaign.eyebrow}</div>
-        <h1 className="mt-4 max-w-lg text-[clamp(2.1rem,10vw,3.7rem)] font-black leading-[1.04] tracking-tight drop-shadow-lg"><span className="bg-gradient-to-r from-[#ff529c] via-[#ff8c23] to-[#ffe257] bg-clip-text text-transparent">{campaign.title}</span></h1>
+        <h1 className="mt-4 max-w-lg text-[clamp(2.1rem,10vw,3.7rem)] font-black leading-[1.04] tracking-tight drop-shadow-lg">{campaign.key==='standard'?<><span className="bg-gradient-to-r from-[#ff529c] via-[#ff8c23] to-[#ffe257] bg-clip-text text-transparent">Put out the</span> <span className="text-white">fire.</span></>:<span className="bg-gradient-to-r from-[#ff529c] via-[#ff8c23] to-[#ffe257] bg-clip-text text-transparent">{campaign.title}</span>}</h1>
         <p className="mt-3 max-w-md text-sm text-white/90">{campaign.subtitle}</p>
         <div className="mt-5 grid grid-cols-2 gap-2.5" aria-label="Quick actions">
           {actions.filter(action=>action.label!=='Pay Bills'||launch?.billPayments==='LIVE').map(({ label, href, icon: Icon }) => (
