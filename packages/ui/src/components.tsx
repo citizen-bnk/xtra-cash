@@ -1,4 +1,5 @@
 'use client';
+import { useAuth } from './api';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, ChevronDown, Loader2, X } from 'lucide-react';
@@ -384,17 +385,52 @@ export function BottomSheet({ open, onClose, title, children, footer }: { open: 
   );
 }
 
-export function PasswordResetLink({ staff = false }: { staff?: boolean }) {
+export function PasswordResetLink({ staff = false, email: initialEmail = '' }: { staff?: boolean; email?: string }) {
+  const { client } = useAuth();
   const [open, setOpen] = React.useState(false);
+  const [email, setEmail] = React.useState(initialEmail);
+  const [challengeId, setChallengeId] = React.useState('');
+  const [digits, setDigits] = React.useState(['', '', '', '', '', '']);
+  const [password, setPassword] = React.useState('');
+  const [confirm, setConfirm] = React.useState('');
+  const [showPassword, setShowPassword] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [notice, setNotice] = React.useState('');
+  const [error, setError] = React.useState('');
+  const digitRefs = React.useRef<Array<HTMLInputElement | null>>([]);
+  async function start() {
+    setBusy(true); setError('');
+    try {
+      const result = await client.request<{ challengeId: string }>('POST', '/auth/password-reset/start', { email: email.trim() });
+      setChallengeId(result.challengeId); setNotice('If an active account uses this email, a six-digit code has been sent. It expires in 10 minutes and works once.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not request a reset code.'); }
+    finally { setBusy(false); }
+  }
+  async function finish() {
+    setBusy(true); setError('');
+    try {
+      await client.request('POST', '/auth/password-reset/finish', { challengeId, code: digits.join(''), password });
+      setNotice('Password updated. Sign in with your new password.');
+      setChallengeId(''); setDigits(['', '', '', '', '', '']); setPassword(''); setConfirm('');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not update your password.'); }
+    finally { setBusy(false); }
+  }
   return <>
-    <button type="button" onClick={() => setOpen(true)} className="text-xs font-semibold text-brand-purple underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-purple">Reset password</button>
+    <button type="button" onClick={() => { setEmail(initialEmail); setNotice(''); setError(''); setChallengeId(''); setOpen(true); }} className="text-xs font-semibold text-brand-purple underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-purple">Reset password</button>
     <Modal open={open} onClose={() => setOpen(false)} title="Reset your password">
-      <p className="text-sm leading-relaxed text-muted">{staff ? 'Self-service staff password reset is not enabled. Ask your system administrator to reset your account.' : 'Self-service password reset is not enabled yet. Please contact XTRA-CASH support to restore access.'}</p>
-      <div className="mt-4 flex justify-end"><Button onClick={() => setOpen(false)}>Close</Button></div>
+      {staff ? <p className="text-sm leading-relaxed text-muted">Staff password reset is managed by a system administrator.</p> : <>
+        <p className="text-sm leading-relaxed text-muted">Enter the email on your XTRA-CASH account. We’ll send a one-use code if the account is active.</p>
+        {!challengeId && <div className="mt-4 space-y-3"><Field label="Email address"><Input type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} /></Field><Button className="w-full" loading={busy} disabled={!email.trim()} onClick={() => void start()}>Send reset code</Button></div>}
+        {challengeId && <div className="mt-4 space-y-3"><p className="text-sm text-ink">{notice}</p><Field label="Six-digit code"><div className="flex gap-2" onPaste={event => { const pasted = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6); if (!pasted) return; event.preventDefault(); setDigits(Array.from({ length: 6 }, (_, i) => pasted[i] ?? '')); digitRefs.current[Math.min(pasted.length, 5)]?.focus(); }}>
+          {digits.map((digit, index) => <input key={index} ref={element => { digitRefs.current[index] = element; }} aria-label={`Code digit ${index + 1}`} inputMode="numeric" autoComplete={index === 0 ? 'one-time-code' : 'off'} maxLength={1} value={digit} onChange={event => { const next = event.target.value.replace(/\D/g, '').slice(-1); setDigits(current => current.map((value, i) => i === index ? next : value)); if (next && index < 5) digitRefs.current[index + 1]?.focus(); }} onKeyDown={event => { if (event.key === 'Backspace' && !digit && index > 0) digitRefs.current[index - 1]?.focus(); }} className="h-12 min-w-0 flex-1 rounded-xl border border-line bg-white text-center text-lg font-bold text-ink focus:border-brand-purple focus:outline-none focus:ring-2 focus:ring-brand-purple/20" />)}
+        </div></Field><Field label="New password"><div className="flex gap-2"><Input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /><button type="button" onClick={() => setShowPassword(value => !value)} className="shrink-0 rounded-xl border border-line px-3 text-xs font-bold text-brand-purple">{showPassword ? 'Hide' : 'Show'}</button></div></Field><Field label="Confirm new password"><Input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirm} onChange={event => setConfirm(event.target.value)} /></Field><Button className="w-full" loading={busy} disabled={digits.some(value => !value) || password.length < 12 || password !== confirm} onClick={() => void finish()}>Update password</Button><button type="button" onClick={() => { setChallengeId(''); setDigits(['', '', '', '', '', '']); setNotice(''); }} className="w-full text-center text-xs font-semibold text-brand-purple underline">Send another code</button></div>}
+        {notice && !challengeId && <p className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
+        {error && <Alert tone="red">{error}</Alert>}
+      </>}
+      <div className="mt-4 flex justify-end"><Button variant="secondary" onClick={() => setOpen(false)}>Close</Button></div>
     </Modal>
   </>;
 }
-
 export function Tabs<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; count?: number }[] }) {
   return (
     <div className="mb-4 inline-flex flex-wrap gap-1 rounded-xl border border-line bg-white p-1">

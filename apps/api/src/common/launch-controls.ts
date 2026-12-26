@@ -41,7 +41,7 @@ const categoryChangeSchema = z.object({
 function readMode(feature: LaunchFeature, value: unknown, walletTopupsConfigured = false): LaunchMode {
   if (value === undefined) return feature === 'bnplPurchases' ? 'OFF'
     : feature === 'wholesaleLending' || feature === 'investmentProducts' ? 'HIDDEN'
-    : feature === 'billPayments' || feature === 'voucherHub' || feature === 'walletTransfers' || (feature === 'walletTopups' && !walletTopupsConfigured) ? 'OFF' : 'LIVE';
+    : feature === 'billPayments' || feature === 'voucherHub' || feature === 'walletTransfers' || feature === 'cardServices' || feature === 'developerApi' || (feature === 'walletTopups' && !walletTopupsConfigured) ? 'OFF' : 'LIVE';
   const stored = modeSchema.safeParse(value);
   if (!stored.success) throw new ServiceUnavailableException('Feature availability could not be verified.');
   return feature === 'walletTopups' && !walletTopupsConfigured && stored.data === 'LIVE' ? 'OFF' : stored.data;

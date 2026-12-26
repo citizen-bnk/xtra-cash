@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
 import { AuditService } from '../common/audit.service';
+import { RequiresLiveFeature } from '../common/launch-controls';
 import { InjectDb } from '../common/db.module';
 import type { Db } from '../db/client';
 import { parse } from '../payday/payday.dto';
@@ -83,7 +84,7 @@ export class DeveloperOperationsService {
 export class DeveloperOperationsController {
   constructor(private service: DeveloperOperationsService) {}
   @Get() list(@Query('q') q?: string, @Query('after') after?: string) { return this.service.list(q, after); }
-  @Post() create(@CurrentUser() actor: AuthUser, @Body() body: unknown) { return this.service.create(actor, body); }
+  @RequiresLiveFeature('developerApi') @Post() create(@CurrentUser() actor: AuthUser, @Body() body: unknown) { return this.service.create(actor, body); }
   @Get(':id') detail(@Param('id', ParseUUIDPipe) id: string) { return this.service.detail(id); }
   @Post(':id') command(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     if (actor.supportSessionId) throw new ForbiddenException('Use your own staff session for developer operations.');

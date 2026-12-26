@@ -16,7 +16,7 @@ function featureForPath(pathname: string): LaunchFeature | undefined {
   if (pathname === '/app/nearby' || pathname.startsWith('/app/nearby/')) return 'nearbyStores';
   if (pathname === '/app/vouchers' || pathname.startsWith('/app/vouchers/')) return 'voucherHub';
   if (pathname === '/app/pay-bills' || pathname.startsWith('/app/pay-bills/')) return 'billPayments';
-  if (pathname === '/app/card' || pathname.startsWith('/app/card/')) return 'cardPayments';
+  if (pathname === '/app/card' || pathname.startsWith('/app/card/')) return 'cardServices';
   if (pathname === '/app/activity' || pathname.startsWith('/app/activity/')) return 'accountActivity';
   if (pathname === '/app/receipts' || pathname.startsWith('/app/receipts/')) return 'restaurantBills';
   if (pathname === '/app/wallet/send' || pathname === '/app/wallet/scan') return 'walletTransfers';
