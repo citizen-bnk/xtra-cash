@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, P
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { CurrentUser, Roles, type AuthUser } from '../common/auth';
+import { RequiresLiveFeature } from '../common/launch-controls';
 import { LoansService } from '../consumer/loans.service';
 import { documentMime, LenderService } from './lender.service';
 import { LenderCapacityDto } from './lender.dto';
@@ -150,12 +151,12 @@ export class LenderController {
     return this.lender.listOffers(org.id);
   }
 
-  @Post('offers')
+  @RequiresLiveFeature('lenderOffers') @Post('offers')
   createOffer(@CurrentUser() u: AuthUser, @Body() dto: OfferDto) {
     return this.lender.createOffer(u, dto);
   }
 
-  @Put('offers/:id')
+  @RequiresLiveFeature('lenderOffers') @Put('offers/:id')
   updateOffer(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: UpdateOfferDto) {
     return this.lender.updateOffer(u, id, dto);
   }

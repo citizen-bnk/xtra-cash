@@ -1,13 +1,13 @@
 import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { createHash, randomBytes } from 'crypto';
-import { and, eq, gt, isNull, or } from 'drizzle-orm';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'crypto';
+import { and, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { Role } from '@xtra/shared';
 import { InjectDb } from '../common/db.module';
 import { Db, DbOrTx } from '../db/client';
-import { decryptIdentity, encryptIdentity } from './identity-crypto';
-import { affiliateProfiles, lenderOrgs, refreshTokens, users, lenderSupportSessions } from '../db/schema';
+import { decryptIdentity, encryptIdentity, secretHash } from './identity-crypto';
+import { affiliateProfiles, authChallenges, lenderOrgs, refreshTokens, users, lenderSupportSessions } from '../db/schema';
 import { sanitizeUser } from '../common/pagination';
 import { AuditService } from '../common/audit.service';
 import { QuickRegisterDto, RegisterDto } from './auth.dto';
@@ -100,6 +100,62 @@ export class AuthService {
     if (!user || !ok) throw new UnauthorizedException('Incorrect email/phone or password');
     if (user.status === 'SUSPENDED') throw new UnauthorizedException('This account is suspended. Please contact support.');
     return { user: sanitizeUser(user), ...(await this.issueTokens(user)) };
+  }
+
+  async startPasswordReset(rawEmail: string) {
+    const email = rawEmail.trim().toLowerCase();
+    const user = await this.db.query.users.findFirst({ where: sql`lower(${users.email})=${email}` });
+    const code = String(randomInt(100000, 1000000));
+    const [challenge] = await this.db.insert(authChallenges).values({
+      provider: 'password_reset', secretHash: secretHash('password-reset-id:' + randomBytes(32).toString('base64url')),
+      bindingHash: secretHash('password-reset-code:' + code),
+      payload: encryptIdentity(JSON.stringify({ userId: user?.id ?? null })),
+      expiresAt: new Date(Date.now() + 10 * 60_000),
+    }).returning({ id: authChallenges.id });
+    if (user?.status === 'ACTIVE' && user.passwordHash && process.env.RESEND_API_KEY && process.env.NOTIFICATION_FROM_EMAIL) {
+      try {
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST', redirect: 'error',
+          headers: { authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'content-type': 'application/json', 'Idempotency-Key': `password-reset/${challenge.id}` },
+          body: JSON.stringify({
+            from: process.env.NOTIFICATION_FROM_EMAIL, to: [email], subject: 'Your XTRA-CASH password reset code',
+            text: `Your XTRA-CASH password reset code is ${code}. It expires in 10 minutes and works once. If you did not request this, ignore this message. Never share this code.`,
+            html: `<div style="font-family:Arial,sans-serif;color:#241039;max-width:520px;margin:auto"><div style="background:#5b087e;color:#fff;padding:22px;border-radius:16px 16px 0 0;font-weight:bold">XTRA-CASH</div><div style="padding:24px;border:1px solid #eadcf2;border-radius:0 0 16px 16px"><h2>Reset your password</h2><p>Enter this six-digit code in XTRA-CASH:</p><p style="font-size:34px;font-weight:bold;letter-spacing:9px;color:#7900bd">${code}</p><p>This code expires in 10 minutes and works once. If you did not request it, ignore this message. Never share your code.</p></div></div>`,
+          }), signal: AbortSignal.timeout(12_000),
+        });
+        if (!response.ok) throw new Error(`Resend rejected password reset (${response.status}).`);
+      } catch (cause) {
+        await this.audit.log(null, 'auth.password_reset_email_failed', 'auth_challenge', challenge.id, { errorType: cause instanceof Error ? cause.name : 'Unknown' }).catch(() => undefined);
+      }
+    }
+    return { ok: true, challengeId: challenge.id };
+  }
+
+  async finishPasswordReset(challengeId: string, code: string, password: string) {
+    if (Buffer.byteLength(password, 'utf8') > 72) throw new BadRequestException('Use a password of at most 72 UTF-8 bytes.');
+    const passwordHash = await bcrypt.hash(password, 12);
+    const outcome = await this.db.transaction(async tx => {
+      const [challenge] = await tx.select().from(authChallenges).where(and(eq(authChallenges.id, challengeId), eq(authChallenges.provider, 'password_reset'))).for('update');
+      if (!challenge || challenge.consumedAt || challenge.expiresAt <= new Date() || challenge.attempts >= 5) return 'invalid' as const;
+      const submitted = Buffer.from(secretHash('password-reset-code:' + code), 'hex');
+      const expected = Buffer.from(challenge.bindingHash, 'hex');
+      const matches = submitted.length === expected.length && timingSafeEqual(submitted, expected);
+      if (!matches) {
+        const attempts = challenge.attempts + 1;
+        await tx.update(authChallenges).set({ attempts, consumedAt: attempts >= 5 ? new Date() : null }).where(eq(authChallenges.id, challenge.id));
+        return 'invalid' as const;
+      }
+      const payload = JSON.parse(decryptIdentity(challenge.payload)) as { userId: string | null };
+      const [user] = payload.userId ? await tx.select().from(users).where(eq(users.id, payload.userId)).for('update') : [];
+      await tx.update(authChallenges).set({ consumedAt: new Date() }).where(eq(authChallenges.id, challenge.id));
+      if (!user || user.status !== 'ACTIVE' || !user.passwordHash) return 'invalid' as const;
+      await tx.update(users).set({ passwordHash }).where(eq(users.id, user.id));
+      await tx.update(refreshTokens).set({ revokedAt: new Date(), replacementEncrypted: null }).where(eq(refreshTokens.userId, user.id));
+      await this.audit.log({ id: user.id, email: user.email, roles: user.roles }, 'auth.password_reset_completed', 'user', user.id, { sessionsRevoked: true }, tx);
+      return 'ok' as const;
+    });
+    if (outcome !== 'ok') throw new UnauthorizedException('That code is incorrect, expired or already used. Request a new code and try again.');
+    return { ok: true };
   }
 
   async exchangeLenderSupportCode(code: string) {

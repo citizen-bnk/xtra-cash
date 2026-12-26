@@ -41,7 +41,9 @@ export default function AuthCallback() {
     client.auth.finishSocial({ state, binding, code }).then(async (result) => {
       if ('signupRequired' in result) {
         if (result.existingAccount || !result.signupToken) {
-          setError('This Google email already has an XTRA-CASH account. Sign in using your original method, then connect Google from your profile.');
+          const login = new URLSearchParams({ email: result.email, notice: 'google-existing' });
+          if (typeof details.next === 'string') login.set('next', details.next);
+          router.replace('/login?' + login.toString());
           return;
         }
         setFirstName(result.firstName);

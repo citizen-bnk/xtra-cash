@@ -67,7 +67,7 @@ type MoyaAccountSnapshot = { profileComplete: boolean; kyc: string; identity: st
 const MOYA_ACTIONS = [
   { label: 'Get Cash', feature: 'personalLoans', url: 'https://xtra-cash.com/app/loans' },
   { label: 'Pay Bills', feature: 'billPayments', url: 'https://xtra-cash.com/app/pay-bills' },
-  { label: 'Get a Card', feature: 'cardPayments', url: 'https://xtra-cash.com/app/card' },
+  { label: 'Get a Card', feature: 'cardServices', url: 'https://xtra-cash.com/app/card' },
 ] as const;
 
 @Injectable()
@@ -268,7 +268,8 @@ export class ChatIntegrationService {
     const storedBody = provider === 'moya' ? redactMoyaContent(body) : body;
     const stored = await this.storeMessage(provider, sender, storedBody, type, eventId, 'LIVE', 'INBOUND');
     if (provider !== 'moya' || stored.duplicate) return stored;
-    if (process.env.XTRA_CHAT_MOYA_AUTOREPLY_ENABLED !== 'true' && !linkCode && !stopNudges) return { ...stored, replied: false, reason: 'auto_reply_disabled' };
+    const automationLive = await this.launchControls.assertLive('moyaAutomation').then(() => true).catch(() => false);
+    if ((!automationLive || process.env.XTRA_CHAT_MOYA_AUTOREPLY_ENABLED !== 'true') && !linkCode && !stopNudges) return { ...stored, replied: false, reason: 'auto_reply_disabled' };
 
     if (stopNudges) await this.db.execute(sql`UPDATE chat_conversations SET moya_outreach_consent_at=NULL,moya_outreach_opt_out=true,updated_at=now() WHERE id=${stored.conversationId}`);
 
@@ -748,6 +749,8 @@ export class ChatIntegrationService {
   }
 
   async processMoyaOutreach(now = new Date()) {
+    const outreachLive = await this.launchControls.assertLive('moyaCampaignOutreach').then(() => true).catch(() => false);
+    if (!outreachLive) return { processed: 0, reason: 'outreach_disabled' };
     if (quietHours(now)) return { processed: 0, reason: 'quiet_hours' };
     const startedAt = Date.now();
     const token = process.env.XTRA_CHAT_MOYA_API_TOKEN?.trim();
@@ -996,15 +999,29 @@ export class ChatIntegrationService {
       FROM moya_service_drafts d JOIN personal_loan_applications a ON a.id=d.application_id
       WHERE d.service='LOAN' AND d.application_id IS NOT NULL
       ON CONFLICT(application_id,conversation_id) DO NOTHING`);
-    const result = await this.db.execute(sql`SELECT c.id AS "conversationId",c.external_contact AS "sender",c.state,
+    const result = await this.db.execute(sql`SELECT c.id AS "conversationId",c.provider,c.external_contact AS "sender",c.state,
       d.step,d.claimed_email AS email,d.claimed_mobile AS mobile,d.amount_cents AS "amountCents",d.term_months AS "termMonths",
-      d.purpose,d.application_id AS "applicationId",d.submitted_at AS "submittedAt",d.updated_at AS "updatedAt",
-      a.status AS "applicationStatus"
+      d.purpose,d.application_id AS "applicationId",d.submitted_at AS "submittedAt",d.created_at AS "createdAt",d.updated_at AS "updatedAt",
+      a.status AS "applicationStatus",CASE WHEN c.user_id IS NOT NULL AND c.consent_expires_at>now() THEN 'LINKED' ELSE 'NOT_LINKED' END AS "linkStatus",
+      c.consent_expires_at AS "linkExpiresAt"
       FROM moya_service_drafts d JOIN chat_conversations c ON c.id=d.conversation_id
       LEFT JOIN personal_loan_applications a ON a.id=d.application_id
       WHERE d.service='LOAN' AND c.provider='moya' AND c.source='LIVE'
       ORDER BY d.updated_at DESC LIMIT ${safeLimit}`);
-    return result.rows;
+    const otherBots = await this.db.execute(sql`SELECT c.id AS "conversationId",c.provider,c.external_contact AS "sender",c.state,
+      'CHAT_REVIEW' AS step,NULL::text AS email,NULL::text AS mobile,NULL::integer AS "amountCents",NULL::integer AS "termMonths",
+      NULL::text AS purpose,NULL::text AS "applicationId",NULL::timestamptz AS "submittedAt",
+      (SELECT min(m.occurred_at) FROM chat_messages m WHERE m.conversation_id=c.id AND m.direction='INBOUND' AND m.source='LIVE') AS "createdAt",
+      c.last_message_at AS "updatedAt",NULL::text AS "applicationStatus",
+      CASE WHEN c.user_id IS NOT NULL AND c.consent_expires_at>now() THEN 'LINKED' ELSE 'NOT_LINKED' END AS "linkStatus",
+      c.consent_expires_at AS "linkExpiresAt"
+      FROM chat_conversations c
+      WHERE c.source='LIVE' AND c.provider<>'moya'
+        AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id=c.id AND m.source='LIVE'
+          AND lower(m.content) ~ '(loan|borrow|borrowing|application|get cash)')
+        AND NOT EXISTS (SELECT 1 FROM moya_service_drafts d WHERE d.conversation_id=c.id)
+      ORDER BY c.last_message_at DESC LIMIT ${safeLimit}`);
+    return [...result.rows, ...otherBots.rows].sort((a,b)=>new Date(String((b as any).updatedAt)).getTime()-new Date(String((a as any).updatedAt)).getTime()).slice(0,safeLimit);
   }
 
   async records(kind: 'messages' | 'senders' | 'failures', provider: string, page = 0) {

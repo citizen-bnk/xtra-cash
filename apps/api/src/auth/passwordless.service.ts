@@ -295,7 +295,7 @@ export class PasswordlessService {
       const existing = await tx.query.users.findFirst({ where: sql`lower(${users.email}) = ${email}` });
       if (existing) {
         if (!consentAt) return { signupRequired: true as const, signupToken: null, email, firstName, lastName, existingAccount: true as const };
-        throw new ConflictException('This email belongs to an existing account. Sign in using your original method.');
+        return { signupRequired: true as const, signupToken: null, email, firstName, lastName, existingAccount: true as const };
       }
       if (!consentAt) {
         const signupToken = nonce();
@@ -312,10 +312,7 @@ export class PasswordlessService {
       await this.audit.log({ id: created.id, email, roles: created.roles }, 'auth.passwordless_registered', 'user', created.id, { provider: 'google', consentAt }, tx);
       return created;
     });
-    if ('signupRequired' in user) {
-      if (user.existingAccount) throw new ConflictException('That Google email is already registered. Sign in with your original method, then link Google from your profile.');
-      return user;
-    }
+    if ('signupRequired' in user) return user;
     return { user: sanitizeUser(user), ...(await this.auth.issueTokens(user)) };
   }
 

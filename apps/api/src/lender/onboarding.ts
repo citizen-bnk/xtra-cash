@@ -6,6 +6,7 @@ import { hash } from 'bcryptjs';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { CurrentUser, Public, Roles, type AuthUser } from '../common/auth';
+import { RequiresLiveFeature } from '../common/launch-controls';
 import { InjectDb } from '../common/db.module';
 import type { Db, DbOrTx } from '../db/client';
 import { lenderOrgs, users } from '../db/schema';
@@ -190,7 +191,7 @@ export class LenderOnboardingController {
     return { enabled: !actor.supportSessionId && process.env.LENDER_AGENCY_ESIGN_ENABLED === 'true' };
   }
   @Get('invitations') @Header('Cache-Control','private, no-store') list(@CurrentUser() actor:AuthUser) { return this.onboarding.list(actor); }
-  @Post('invitations') @Throttle({ default:{ limit:12,ttl:60000 } })
+  @RequiresLiveFeature('lenderOnboarding') @Post('invitations') @Throttle({ default:{ limit:12,ttl:60000 } })
   provision(@CurrentUser() actor:AuthUser,@Body() body:unknown) { return this.onboarding.provision(actor,parse(invitation,body)); }
   @Roles('ADMIN','SUPER_ADMIN') @Get('organisations/:id/invitation-delivery')
   @Header('Cache-Control','private, no-store')

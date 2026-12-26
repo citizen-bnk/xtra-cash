@@ -12,7 +12,7 @@ const NAV: NavItem[] = [
   { href: '/lender/inbox', label: 'Partner inbox', short: 'Inbox', icon: Inbox },
   { href: '/lender/contact', label: 'Contact XTRA-CASH', short: 'Contact', icon: CircleHelp },
   { href: '/lender/funds', label: 'Funds', icon: Banknote, feature: 'personalLoans' },
-  { href: '/lender/offers', label: 'Offers & criteria', short: 'Offers', icon: Tags, feature: 'personalLoans' },
+  { href: '/lender/offers', label: 'Offers & criteria', short: 'Offers', icon: Tags, feature: 'lenderOffers' },
   { href: '/lender/campaigns', label: 'Nearby campaigns', short: 'Campaigns', icon: Tags, feature: 'nearbyStores' },
   { href: '/lender/loans', label: 'Loan book', short: 'Loans', icon: FileStack, feature: 'personalLoans' },
   { href: '/lender/applications', label: 'Loan applications', short: 'Applications', icon: FileStack, feature: 'personalLoans' },

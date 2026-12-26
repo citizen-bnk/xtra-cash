@@ -95,7 +95,7 @@ export class SettlementController {
   ) {
     return this.service.cancel(a, id);
   }
-  @Roles("ADMIN", "SUPER_ADMIN") @Post("applications/:id/fund") fund(
+  @RequiresLiveFeature('loanDisbursements') @Roles("ADMIN", "SUPER_ADMIN") @Post("applications/:id/fund") fund(
     @CurrentUser() a: AuthUser,
     @Param("id") id: string,
   ) {

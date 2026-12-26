@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, Put } from '@nestjs/common';
 import { CurrentUser, type AuthUser } from '../common/auth';
+import { RequiresLiveFeature } from '../common/launch-controls';
 import { AffiliateService, BankDto, PayoutDto } from './affiliate.service';
 
 /** Any signed-in user can join the affiliate programme; endpoints check for an affiliate profile. */
@@ -7,7 +8,7 @@ import { AffiliateService, BankDto, PayoutDto } from './affiliate.service';
 export class AffiliateController {
   constructor(private affiliates: AffiliateService) {}
 
-  @Post('join')
+  @RequiresLiveFeature('affiliateProgramme') @Post('join')
   join(@CurrentUser() u: AuthUser) {
     return this.affiliates.join(u);
   }

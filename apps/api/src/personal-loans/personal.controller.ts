@@ -19,7 +19,7 @@ export class PersonalLoanController {
   @Public() @RequiresLiveFeature('personalLoans') @Post('precheck') @HttpCode(200) @Throttle({ default: { limit: 10, ttl: 60000 } })
   precheck(@Body() dto: PrecheckDto) { return this.personal.precheck(dto); }
   @Get('verification') verification(@CurrentUser() u: AuthUser) { return this.personal.verification(u.id); }
-  @Post('verification')
+  @RequiresLiveFeature('profileVerification') @Post('verification')
   @UseInterceptors(FileFieldsInterceptor([{ name: 'identity', maxCount: 1 }, { name: 'address', maxCount: 1 }], { limits: { fileSize: 1900000, files: 2, fieldSize: 2000 } }))
   submitVerification(@CurrentUser() u: AuthUser, @Body() dto: VerificationDto, @UploadedFiles() files: { identity?: Express.Multer.File[]; address?: Express.Multer.File[] }) { return this.personal.submitVerification(u, dto, files); }
   @RequiresLiveFeature('personalLoans') @Post('matches') @HttpCode(200) matches(@CurrentUser() u: AuthUser, @Body() dto: PersonalApplicationDto) { return this.personal.matches(u.id, dto); }

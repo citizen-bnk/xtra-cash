@@ -9,7 +9,7 @@ import { Logo, useAuth, useLaunchStatus } from '@xtra/ui';
 
 export const moreLinks: { label: string; icon: typeof Wallet; href: string; feature?: LaunchFeature }[] = [
   { label: 'My wallet', icon: Wallet, href: '/app/wallet' },
-  { label: 'My card', icon: CreditCard, href: '/app/card', feature: 'cardPayments' },
+  { label: 'My card', icon: CreditCard, href: '/app/card', feature: 'cardServices' },
   { label: 'My guarantees', icon: ShieldCheck, href: '/app/guarantees', feature: 'guarantees' },
   { label: 'Transactions', icon: ArrowLeftRight, href: '/app/activity', feature: 'accountActivity' },
   { label: 'Loan repayments', icon: ReceiptText, href: '/app/bills', feature: 'personalLoans' },

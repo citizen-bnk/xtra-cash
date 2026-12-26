@@ -17,6 +17,7 @@ import { AmountDto, RepayDto, KycDto, PurchaseDto, QuoteDto } from './consumer.d
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { and, sql } from 'drizzle-orm';
 import { isSimulationEnabled } from '../integrations/simulation';
+import { RequiresLiveFeature } from '../common/launch-controls';
 
 @Controller('me')
 export class ConsumerController {
@@ -96,7 +97,7 @@ export class ConsumerController {
     return { ...rest, kyc: kyc ?? null, walletBalanceCents, lender: lender ?? null, affiliate, supportSession: u.supportSessionId ? { adminEmail: u.supportAdminEmail ?? null } : null };
   }
 
-  @Put('kyc')
+  @RequiresLiveFeature('profileVerification') @Put('kyc')
   submitKyc(@CurrentUser() u: AuthUser, @Body() dto: KycDto) {
     return this.kyc.submit(u.id, dto);
   }
@@ -117,7 +118,7 @@ export class ConsumerController {
     return this.cards.list(u.id);
   }
 
-  @Post('cards')
+  @RequiresLiveFeature('cardServices') @Post('cards')
   issueCard(@CurrentUser() u: AuthUser) {
     return this.cards.issue(u.id);
   }

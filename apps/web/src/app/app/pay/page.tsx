@@ -64,7 +64,7 @@ export default function PayPage() {
       {sheet === 'more' && <nav aria-label="More payment options" className="grid gap-2 pb-2">
         {extraAction(<ArrowUpRight size={18} />, 'Send to a person', '/app/wallet/send', 'walletTransfers')}
         {extraAction(<Banknote size={18} />, 'Loans & repayments', '/app/loans', 'personalLoans')}
-        {extraAction(<CreditCard size={18} />, 'My card', '/app/card', 'cardPayments')}
+        {extraAction(<CreditCard size={18} />, 'My card', '/app/card', 'cardServices')}
         {extraAction(<ReceiptText size={18} />, 'Receipts', '/app/receipts', 'restaurantBills')}
         <Button variant="secondary" onClick={() => { setSheet(null); void balance.reload(); }}>Done</Button>
       </nav>}

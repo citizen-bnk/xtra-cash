@@ -7,11 +7,19 @@ import { DemoService } from './demo.service';
 import { DemoLoginDto, LoginDto, QuickRegisterDto, RefreshDto, RegisterDto } from './auth.dto';
 
 class SupportExchangeDto { @IsString() @MinLength(32) @MaxLength(100) code: string; }
+class PasswordResetStartDto { @IsString() @MinLength(3) @MaxLength(254) email: string; }
+class PasswordResetFinishDto { @IsString() @MinLength(36) @MaxLength(36) challengeId: string; @IsString() @MinLength(6) @MaxLength(6) code: string; @IsString() @MinLength(12) @MaxLength(72) password: string; }
 
 @Public()
 @Controller('auth')
 export class AuthController {
   constructor(private auth: AuthService, private demo: DemoService) {}
+
+  @Throttle({ default: { limit: 3, ttl: 300000 } }) @HttpCode(200) @Post('password-reset/start')
+  startPasswordReset(@Body() dto: PasswordResetStartDto) { return this.auth.startPasswordReset(dto.email); }
+
+  @Throttle({ default: { limit: 10, ttl: 300000 } }) @HttpCode(200) @Post('password-reset/finish')
+  finishPasswordReset(@Body() dto: PasswordResetFinishDto) { return this.auth.finishPasswordReset(dto.challengeId, dto.code, dto.password); }
 
   /** Hosted sample accounts require ENABLE_DEMO_LOGIN=true; staff require normal sign-in. */
   @Get('demo')

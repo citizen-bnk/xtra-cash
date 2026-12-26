@@ -14,7 +14,6 @@ class RequestBillerDto { @IsString() @MinLength(3) @MaxLength(100) name:string; 
 class SearchBillerDto { @IsString() @MinLength(3) @MaxLength(100) name:string; }
 class UpdateLeadDto { @IsOptional() @IsString() @MaxLength(500) website?:string; @IsOptional() @IsString() @MaxLength(254) contactEmail?:string; @IsOptional() @IsIn(['NEW','RESEARCHING','CONTACTED','ONBOARDING','CONNECTED','CLOSED']) status?:string; }
 
-@RequiresLiveFeature('billPayments')
 @Roles('CONSUMER')
 @Controller('bill-payments')
 export class CustomerBillerController {
@@ -23,11 +22,11 @@ export class CustomerBillerController {
   @Get('accounts') accounts(@CurrentUser() u:AuthUser){return this.service.accounts(u.id);}
   @Get('requests') requests(@CurrentUser() u:AuthUser){return this.intake.customerRequests(u.id);}
   @Post('search') @Throttle({default:{limit:5,ttl:60000}}) search(@Body() d:SearchBillerDto){return this.intake.search(d.name);}
-  @Post('requests') @Throttle({default:{limit:5,ttl:600000}}) request(@CurrentUser() u:AuthUser,@Body() d:RequestBillerDto){return this.intake.request(u,d);}
-  @Post('accounts') link(@CurrentUser() u:AuthUser,@Body() d:LinkAccountDto){return this.service.addAccount(u,d);}
-  @Post('accounts/:id/refresh') refresh(@CurrentUser() u:AuthUser,@Param('id') id:string){return this.service.refresh(u,id);}
-  @Put('accounts/:id/auto-pay') autoPay(@CurrentUser() u:AuthUser,@Param('id') id:string,@Body() d:AutoPayDto){return this.service.autoPayRule(u,id,d);}
-  @Post('bills/:id/pay-wallet') pay(@CurrentUser() u:AuthUser,@Param('id') id:string,@Body() d:PayDto){return this.service.payFromWallet(u,id,d.idempotencyKey);}
+  @RequiresLiveFeature('billerDiscovery') @Post('requests') @Throttle({default:{limit:5,ttl:600000}}) request(@CurrentUser() u:AuthUser,@Body() d:RequestBillerDto){return this.intake.request(u,d);}
+  @RequiresLiveFeature('billPayments') @Post('accounts') link(@CurrentUser() u:AuthUser,@Body() d:LinkAccountDto){return this.service.addAccount(u,d);}
+  @RequiresLiveFeature('billPayments') @Post('accounts/:id/refresh') refresh(@CurrentUser() u:AuthUser,@Param('id') id:string){return this.service.refresh(u,id);}
+  @RequiresLiveFeature('billPayments') @Put('accounts/:id/auto-pay') autoPay(@CurrentUser() u:AuthUser,@Param('id') id:string,@Body() d:AutoPayDto){return this.service.autoPayRule(u,id,d);}
+  @RequiresLiveFeature('billPayments') @Post('bills/:id/pay-wallet') pay(@CurrentUser() u:AuthUser,@Param('id') id:string,@Body() d:PayDto){return this.service.payFromWallet(u,id,d.idempotencyKey);}
 }
 
 @Roles('ADMIN','SUPER_ADMIN')
