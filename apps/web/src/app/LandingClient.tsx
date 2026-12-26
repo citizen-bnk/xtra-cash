@@ -72,7 +72,7 @@ export default function Landing({ initialCampaign }: { initialCampaign: Campaign
             <Sparkles className="h-3.5 w-3.5 text-amber-200" /> {campaign.eyebrow}
           </span>
           <h1 className="mt-5 max-w-4xl text-5xl font-bold leading-[0.98] drop-shadow-lg sm:text-7xl">
-            <span className="bg-gradient-to-r from-[#ff529c] via-[#ff8c23] to-[#ffe257] bg-clip-text text-transparent">{campaign.title}</span>
+            {campaign.key==='standard'?<><span className="bg-gradient-to-r from-[#ff529c] via-[#ff8c23] to-[#ffe257] bg-clip-text text-transparent">Put out the</span> <span className="text-white">fire.</span></>:<span className="bg-gradient-to-r from-[#ff529c] via-[#ff8c23] to-[#ffe257] bg-clip-text text-transparent">{campaign.title}</span>}
           </h1>
           <p className="mt-5 max-w-xl text-lg text-white/80 sm:text-xl">
             {campaign.subtitle}
