@@ -94,6 +94,16 @@ export class MoyaOutreachJobController {
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new UnauthorizedException();
     return this.chat.processMoyaFollowups();
   }
+
+  @Get('moya-application-updates')
+  applicationUpdates(@Headers('authorization') authorization?: string) {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) throw new NotFoundException();
+    const supplied = Buffer.from(authorization || '');
+    const expected = Buffer.from(`Bearer ${secret}`);
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new UnauthorizedException();
+    return this.chat.processMoyaApplicationUpdates();
+  }
 }
 
 @Roles('ADMIN', 'SUPER_ADMIN')
@@ -110,6 +120,7 @@ export class ChatIntegrationAdminController {
     const validSource = ['LIVE', 'TEST', 'ALL'].includes(source) ? source : 'ALL';
     return this.chat.conversations(q.slice(0, 100), validSource, Number(limit));
   }
+  @Get('moya-loan-drafts') moyaLoanDrafts(@Query('limit') limit = '100') { return this.chat.moyaLoanDrafts(Number(limit)); }
   @Get('conversations/:id/messages') messages(@Param('id') id: string, @Query('hours') hours?: string) {
     const parsed = hours === undefined ? null : Number(hours);
     return this.chat.messages(id, parsed === 24 ? 24 : null);

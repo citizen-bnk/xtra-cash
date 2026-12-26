@@ -631,6 +631,13 @@
       "when": 1798146004000,
       "tag": "0089_bill_intake_launch",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1798262400000,
+      "tag": "0090_moya_loan_status_feedback",
+      "breakpoints": true
     }
   ]
 }
