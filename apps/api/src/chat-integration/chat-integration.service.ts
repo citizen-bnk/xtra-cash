@@ -69,6 +69,31 @@ const MOYA_ACTIONS = [
   { label: 'Pay Bills', feature: 'billPayments', url: 'https://xtra-cash.com/app/pay-bills' },
   { label: 'Get a Card', feature: 'cardServices', url: 'https://xtra-cash.com/app/card' },
 ] as const;
+const MOYA_BANNERS = {
+  restaurant: 'https://xtra-cash.com/brand/moya/restaurant.webp',
+  bills: 'https://xtra-cash.com/brand/moya/bills.webp',
+  loan: 'https://xtra-cash.com/brand/moya/loan.webp',
+  wallet: 'https://xtra-cash.com/brand/moya/wallet.webp',
+  documents: 'https://xtra-cash.com/brand/moya/documents.webp',
+  linking: 'https://xtra-cash.com/brand/moya/linking.webp',
+  app: 'https://xtra-cash.com/brand/moya/app.webp',
+  repayment: 'https://xtra-cash.com/brand/moya/repayment.webp',
+  offers: 'https://xtra-cash.com/brand/moya/offers.webp',
+  support: 'https://xtra-cash.com/brand/moya/support.webp',
+} as const;
+type MoyaBanner = keyof typeof MOYA_BANNERS;
+const moyaBannerFor = (text: string): MoyaBanner => {
+  if (/restaurant|scan(?:ning)?\s+(?:a\s+)?qr|qr\s+code/i.test(text)) return 'restaurant';
+  if (/link|connect|pair|connected services/i.test(text)) return 'linking';
+  if (/download|install|app store|huawei store/i.test(text)) return 'app';
+  if (/repay|repayment|arrears|settled|settlement/i.test(text)) return 'repayment';
+  if (/campaign|promotion|promo|offer|discount|special/i.test(text)) return 'offers';
+  if (/bill|electricity|water|prepaid|biller|utility/i.test(text)) return 'bills';
+  if (/loan|borrow|application|repay|lender|cash request/i.test(text)) return 'loan';
+  if (/wallet|balance|top.?up|funds|payment/i.test(text)) return 'wallet';
+  if (/document|upload|identity|verify|verification|profile|kyc/i.test(text)) return 'documents';
+  return 'support';
+};
 
 @Injectable()
 export class ChatIntegrationService {
@@ -86,9 +111,12 @@ export class ChatIntegrationService {
     const answer = input.trim();
     const action = actions.find(item => item.label.toLowerCase() === answer.toLowerCase());
     const reply = (body: string, responses: string[] = []) => ({ reply: body, needsHuman: false, responses });
-    if (/^(cancel|menu)$/i.test(answer)) {
+    if (/^cancel$/i.test(answer)) {
       await this.db.execute(sql`DELETE FROM moya_service_drafts WHERE conversation_id=${conversationId}`);
-      return answer.toLowerCase() === 'cancel' ? reply('I cancelled this draft. Send MENU to see available services.') : null;
+      return reply('I cancelled this draft. What would you like to do next?', actions.filter(item => item.mode === 'LIVE').map(item => item.label));
+    }
+    if (/^(menu|home)$/i.test(answer)) {
+      return reply('Your current draft is saved. Choose an available service below, or ask me a question.', actions.filter(item => item.mode === 'LIVE').map(item => item.label));
     }
     if (action && action.mode === 'LIVE' && (action.feature === 'personalLoans' || action.feature === 'billPayments')) {
       const service = action.feature === 'personalLoans' ? 'LOAN' : 'BILL';
@@ -117,6 +145,8 @@ export class ChatIntegrationService {
       }
     }
     if (!draft) return null;
+    const asksToSwitch = /\?|\b(menu|home|help|sign in|login|link(?:ing)? (?:my |this )?(?:moya |xtra.?cash )?account|connect(?:ing)? (?:moya|my account)|password reset|forgot password|wallet|balance|documents|verification|kyc|pay bills|bill payment|loan application|check status)\b/i.test(answer);
+    if (asksToSwitch) return null;
     if (draft.service === 'LOAN' && draft.applicationId && /^(status|check status)$/i.test(answer)) {
       const status = await this.db.execute(sql`SELECT status FROM personal_loan_applications WHERE id=${draft.applicationId} LIMIT 1`);
       const current = (status.rows[0] as {status:string}|undefined)?.status;
@@ -308,12 +338,13 @@ export class ChatIntegrationService {
         ? selectedReply
         : type !== 'TEXT'
         ? { reply: 'Thanks for sharing. To protect your privacy, please upload documents or images through the signed-in XTRA-CASH app so they can be saved securely to your vault.', needsHuman: false }
-        : await this.generateMoyaReply(body, await this.moyaContext(stored.conversationId, stored.messageId), await this.moyaAccountContext(stored.conversationId), await this.moyaCampaignContext(stored.conversationId), actions.find(action => action.feature === 'personalLoans')?.mode);
+        : await this.generateMoyaReply(body, await this.moyaContext(stored.conversationId, stored.messageId), await this.moyaAccountContext(stored.conversationId), await this.moyaCampaignContext(stored.conversationId), actions.find(action => action.feature === 'personalLoans')?.mode, actions);
       const reply = assistant.needsHuman
         ? 'I’m connecting you with the XTRA-CASH support team. They’ll continue here shortly.'
         : assistant.reply;
       const showMenu = !assistant.needsHuman && !stopNudges && !linkCode && type === 'TEXT' && /^(hi|hello|hey|good (morning|afternoon|evening)|start|help|menu)[!. ]*$/i.test(body.trim());
-      const messageId = await this.sendMoyaMessage(apiToken, recipient, reply, guided?.responses ?? (showMenu ? actions.filter(action => action.mode === 'LIVE').map(action => action.label) : []), showMenu);
+      const responses = (assistant as { responses?: string[] }).responses;
+      const messageId = await this.sendMoyaMessage(apiToken, recipient, reply, guided?.responses ?? responses ?? (showMenu ? actions.filter(action => action.mode === 'LIVE').map(action => action.label) : []), true);
       await this.storeMessage('moya', sender, reply, 'TEXT', messageId, 'LIVE', 'OUTBOUND', 'SENT');
       if (assistant.needsHuman) {
         await this.db.execute(sql`UPDATE chat_conversations SET state='NEEDS_HUMAN',updated_at=now() WHERE id=${stored.conversationId}`);
@@ -337,13 +368,33 @@ export class ChatIntegrationService {
     }
   }
 
-  private async generateMoyaReply(incomingText: string, conversationContext: Array<{ direction: string; content: string }> = [], accountContext: MoyaAccountSnapshot | null = null, campaignContext: string | null = null, cashMode: LaunchMode = 'HIDDEN') {
+  private async generateMoyaReply(incomingText: string, conversationContext: Array<{ direction: string; content: string }> = [], accountContext: MoyaAccountSnapshot | null = null, campaignContext: string | null = null, cashMode: LaunchMode = 'HIDDEN', actions: Awaited<ReturnType<ChatIntegrationService['moyaActions']>> = []) {
     const text = safeText(incomingText, 1200);
     if (/\b(human|agent|operator|representative|speak to someone|real person|support team)\b/i.test(text)) return { reply: '', needsHuman: true };
     if (hasSensitiveMoyaContent(text)) return { reply: `Please do not send ID, password, OTP, card or bank details here. To discuss your account, sign in at ${moyaSignInUrl()} and link Moya chat securely. What would you like help with?`, needsHuman: false };
     if (/^(hi|hello|hey|good (morning|afternoon|evening)|start|help|menu)[!. ]*$/i.test(text)) return {
       reply: `Hi! Choose an available option below, or tell me what you need help with.${accountContext ? ' Your account is linked, so I can check its current status.' : ''}`,
       needsHuman: false,
+    };
+    if (/\b(link|connect|pair)\b.{0,35}\b(moya|account|profile|xtra.?cash)\b|\b(moya|chat)\b.{0,25}\b(link|connect|pair)\b/i.test(text)) return {
+      reply: accountContext
+        ? 'This Moya chat is already linked to your XTRA-CASH account. What would you like me to check: your application, documents or wallet?'
+        : `To link this chat, sign in to XTRA-CASH at ${moyaSignInUrl()}. Open Connected services, choose Moya chat, create a one-time code, then send the exact LINK code here. It expires after 10 minutes.`,
+      needsHuman: false,
+      responses: accountContext ? [...actions.filter(item => item.mode === 'LIVE').slice(0, 2).map(item => item.label), 'MENU'] : ['OPEN SIGN IN', 'CREATE ACCOUNT', 'MENU'],
+    };
+    if (/\b(reset|forgot|change)\b.{0,20}\b(password|passcode)\b|\bpassword\b.{0,20}\b(reset|forgot)\b/i.test(text)) return {
+      reply: `Open XTRA-CASH sign in at ${moyaSignInUrl()}. Choose “Forgot password” and enter the six-digit code emailed to your account. If the email does not arrive, check spam and contact XTRA-CASH support.`,
+      needsHuman: false,
+      responses: ['OPEN SIGN IN', 'MENU'],
+    };
+    if (/^(open sign in|sign in & link|sign in)$/i.test(text)) return {
+      reply: `Sign in here: ${moyaSignInUrl()}. Then open Connected services, choose Moya chat, create a one-time code and send its exact LINK code in this chat.`, needsHuman: false,
+      responses: ['CREATE ACCOUNT', 'MENU'],
+    };
+    if (/^(create account|register)$/i.test(text)) return {
+      reply: `Create your XTRA-CASH account here: https://xtra-cash.com/register?${new URLSearchParams({ next: '/app/integrations' })}. After registration, open Connected services to link this Moya chat.`, needsHuman: false,
+      responses: ['OPEN SIGN IN', 'MENU'],
     };
     if (/\b(download|install|get)\b.{0,25}\b(xtra.?cash )?app\b|\bapp store\b/i.test(text)) return {
       reply: 'Open the XTRA-CASH app page here: https://xtra-cash.com/get-app. It will use a verified store listing for your device when available, or open the web app.',
@@ -389,7 +440,7 @@ export class ChatIntegrationService {
       return { reply: reply || 'Which XTRA-CASH service can I help you with: a loan, wallet, documents or an application?', needsHuman: false };
     } catch (cause) {
       await this.audit.log(null, 'chat_integration.ai_generation_failed', 'chat_integration', null, { provider: 'moya', errorType: cause instanceof Error ? cause.name : 'Unknown' }).catch(() => undefined);
-      return { reply: `I can help with a loan, wallet, documents or an application. Which one are you asking about? If it is about your account, sign in and link Moya chat at ${moyaSignInUrl()}.`, needsHuman: false };
+      return { reply: 'I can help with an available service, your wallet or account linking. Which would you like to do?', needsHuman: false, responses: [...actions.filter(item => item.mode === 'LIVE').slice(0, 2).map(item => item.label), 'LINK MY ACCOUNT'] };
     }
   }
 
@@ -568,6 +619,22 @@ export class ChatIntegrationService {
     await this.audit.log(null, 'chat_integration.human_handoff', 'chat_conversation', conversationId, { provider: 'moya', notifiedSuperAdmins: rows.length });
   }
 
+  private async moyaImageAsset(token: string, topic: MoyaBanner) {
+    const key = `moya.banner.${topic}`;
+    const cached = await this.db.execute(sql`SELECT value->>'url' AS url FROM platform_settings WHERE key=${key} AND updated_at>now()-interval '20 days'`);
+    const current = (cached.rows[0] as { url?: string } | undefined)?.url;
+    if (current?.startsWith('https://')) return current;
+    const form = new FormData();
+    form.set('url', MOYA_BANNERS[topic]);
+    const uploaded = await fetch('https://api.moya.app/v1/upload_image', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form, signal: AbortSignal.timeout(10000) });
+    if (!uploaded.ok) throw new Error(`Moya banner upload rejected (${uploaded.status}).`);
+    const asset = await uploaded.json() as { url?: string };
+    if (!asset.url?.startsWith('https://')) throw new Error('Moya banner upload returned no secure URL.');
+    await this.db.execute(sql`INSERT INTO platform_settings(key,value,updated_at) VALUES(${key},${JSON.stringify({ url: asset.url })}::jsonb,now())
+      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()`);
+    return asset.url;
+  }
+
   private async moyaLogoUrl(token: string) {
     const cached = await this.db.execute(sql`SELECT value->>'url' AS url FROM platform_settings WHERE key='moya.logo_asset' AND updated_at>now()-interval '20 days'`);
     const current = (cached.rows[0] as { url?: string } | undefined)?.url;
@@ -583,12 +650,12 @@ export class ChatIntegrationService {
     return asset.url;
   }
 
-  private async sendMoyaMessage(token: string, to: string, body: string, responses: string[] = [], branded = false) {
-    const logo = branded ? await this.moyaLogoUrl(token).catch(() => null) : null;
+  private async sendMoyaMessage(token: string, to: string, body: string, responses: string[] = [], branded = true) {
+    const banner = branded ? await this.moyaImageAsset(token, moyaBannerFor(body)).catch(() => this.moyaLogoUrl(token).catch(() => null)) : null;
     const response = await fetch(MOYA_MESSAGE_ENDPOINT, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ to, recipient_type: 'individual', type: logo ? 'image_text' : 'text', ...(logo ? { image: { url: logo } } : {}), priority: 'high', text: { body, ...(responses.length ? { responses: responses.map(response => ({ response })) } : {}) } }),
+      body: JSON.stringify({ to, recipient_type: 'individual', type: banner ? 'image_text' : 'text', ...(banner ? { image: { url: banner } } : {}), priority: 'high', text: { body, ...(responses.length ? { responses: responses.map(response => ({ response })) } : {}) } }),
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) throw new Error(`Moya message rejected (${response.status}).`);
