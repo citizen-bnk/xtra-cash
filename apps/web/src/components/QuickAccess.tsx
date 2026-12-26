@@ -20,7 +20,8 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
   });
   const register = initialRegister;
   const [stage, setStage] = useState(register ? 0 : 1);
-  const [identifier, setIdentifier] = useState(''), [fullName, setFullName] = useState(''), [idNumber, setIdNumber] = useState(''), [mobile, setMobile] = useState(''), [email, setEmail] = useState('');
+  const prefilledEmail = params.get('email')?.trim() ?? '';
+  const [identifier, setIdentifier] = useState(prefilledEmail), [fullName, setFullName] = useState(''), [idNumber, setIdNumber] = useState(''), [mobile, setMobile] = useState(''), [email, setEmail] = useState(prefilledEmail);
   const [password, setPassword] = useState(''), [confirmPassword, setConfirmPassword] = useState(''), [agree, setAgree] = useState(false);
   const [showPassword, setShowPassword] = useState(false), [showConfirm, setShowConfirm] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   async function submit(event: FormEvent) {
@@ -67,7 +68,7 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
     <div className="mb-6 text-center"><p className="text-[11px] font-extrabold uppercase tracking-[.16em] text-[#9b14bc]">Welcome to XTRA-CASH</p><h1 className="mt-2 text-3xl font-extrabold tracking-tight text-[#28133b]">A simpler way to get started</h1><p className="mt-2 text-sm leading-relaxed text-slate-600">Create your customer account in a few quick steps.</p></div>
     <button type="button" onClick={() => setStage(1)} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#7500bb] via-[#a600d4] to-[#d91f63] px-5 text-left font-extrabold text-white shadow-[0_10px_26px_rgba(117,0,187,.2)] transition hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7500bb]">Create customer account <ArrowRight className="h-5 w-5" /></button>
     <GoogleAccess signup next={params.get('next')} />
-    <p className="mt-5 text-center text-sm text-slate-600">Already have an account? <Link className="font-extrabold text-[#7906b5] underline underline-offset-2" href={`/login${params.get('next') ? `?next=${encodeURIComponent(params.get('next')!)}` : ''}`}>Log in</Link></p>
+    <p className="mt-5 text-center text-sm text-slate-600">Already have an account? <Link className="font-extrabold text-[#7906b5] underline underline-offset-2" href={`/login?${new URLSearchParams({ ...(params.get('email') ? { email: params.get('email')! } : {}), ...(params.get('next') ? { next: params.get('next')! } : {}) }).toString()}`}>Log in</Link></p>
     <div className="mt-4 flex justify-center"><Link href="/" className="text-xs font-semibold text-slate-500 underline underline-offset-2">Home</Link></div>
   </div>;
 
@@ -103,7 +104,7 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
         </form>
       </section>}
       {(!register || stage === 1) && <GoogleAccess signup={register} next={params.get('next')} />}
-      {register ? <div className="mt-6 text-center text-sm text-muted">Already have an account? <Link href={`/login${params.get('next') ? `?next=${encodeURIComponent(params.get('next')!)}` : ''}`} className="font-bold text-brand-purple underline">Log in</Link></div> : <nav aria-label="Sign-in links" className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] sm:gap-x-6 sm:text-xs"><Link href="/" className="font-semibold text-muted underline underline-offset-2">Home</Link><PasswordResetLink /><Link href="/register" className="font-semibold text-brand-purple underline underline-offset-2">Register</Link><Link href={`${ADMIN_URL}/login`} className="font-semibold text-brand-purple underline underline-offset-2">Back office</Link></nav>}
+      {register ? <div className="mt-6 text-center text-sm text-muted">Already have an account? <Link href={`/login?${new URLSearchParams({ ...(params.get('email') ? { email: params.get('email')! } : {}), ...(params.get('next') ? { next: params.get('next')! } : {}) }).toString()}`} className="font-bold text-brand-purple underline">Log in</Link></div> : <nav aria-label="Sign-in links" className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] sm:gap-x-6 sm:text-xs"><Link href="/" className="font-semibold text-muted underline underline-offset-2">Home</Link><PasswordResetLink /><Link href={`/register?${new URLSearchParams({ ...(params.get('email') ? { email: params.get('email')! } : {}), ...(params.get('next') ? { next: params.get('next')! } : {}) }).toString()}`} className="font-semibold text-brand-purple underline underline-offset-2">Register</Link><Link href={`${ADMIN_URL}/login`} className="font-semibold text-brand-purple underline underline-offset-2">Back office</Link></nav>}
   </div>;
 }
 

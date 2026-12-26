@@ -38,6 +38,10 @@ export const CHAT_PROVIDERS = ['moya', 'whatsapp', 'rapidpro', 'infobip', 'turn'
 export type ChatProvider = typeof CHAT_PROVIDERS[number];
 const validProvider = (provider: string): provider is ChatProvider => (CHAT_PROVIDERS as readonly string[]).includes(provider);
 const safeText = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+const moyaSignInUrl = (email?: string | null) => {
+  const params = new URLSearchParams({ next: '/app/integrations', ...(email ? { email } : {}) });
+  return `https://xtra-cash.com/login?${params.toString()}`;
+};
 export function extractMoyaInbound(payload: unknown) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const event = payload as Record<string, unknown>;
@@ -90,14 +94,34 @@ export class ChatIntegrationService {
       const service = action.feature === 'personalLoans' ? 'LOAN' : 'BILL';
       await this.db.execute(sql`INSERT INTO moya_service_drafts(conversation_id,service,step) VALUES(${conversationId},${service},${service === 'LOAN' ? 'CONTACT_CONSENT' : 'BILL_SELECT'})
         ON CONFLICT(conversation_id) DO UPDATE SET service=EXCLUDED.service,step=EXCLUDED.step,application_key=gen_random_uuid()::text,
-          claimed_email=NULL,claimed_mobile=NULL,amount_cents=NULL,term_months=NULL,purpose=NULL,bill_id=NULL,consent_at=NULL,submitted_at=NULL,updated_at=now()`);
+          claimed_email=NULL,claimed_mobile=NULL,amount_cents=NULL,term_months=NULL,purpose=NULL,bill_id=NULL,application_id=NULL,
+          last_status_notified=NULL,status_feedback_sent_at=NULL,consent_at=NULL,submitted_at=NULL,updated_at=now()`);
       return service === 'LOAN' ? reply('Let’s prepare your loan request here in Moya, one question at a time. May I save the email and mobile number you give for this enquiry? Reply YES to continue.', ['YES', 'CANCEL'])
         : this.moyaBillChoices(conversationId);
     }
     const found = await this.db.execute(sql`SELECT service,step,application_key AS "applicationKey",claimed_email AS "claimedEmail",claimed_mobile AS "claimedMobile",
-      amount_cents AS "amountCents",term_months AS "termMonths",purpose,bill_id AS "billId" FROM moya_service_drafts WHERE conversation_id=${conversationId}`);
-    const draft = found.rows[0] as { service: 'LOAN' | 'BILL'; step: string; applicationKey: string; claimedEmail: string | null; claimedMobile: string | null; amountCents: number | null; termMonths: number | null; purpose: string | null; billId: string | null } | undefined;
+      amount_cents AS "amountCents",term_months AS "termMonths",purpose,bill_id AS "billId",application_id AS "applicationId",
+      status_feedback_sent_at AS "statusFeedbackSentAt" FROM moya_service_drafts WHERE conversation_id=${conversationId}`);
+    const draft = found.rows[0] as { service: 'LOAN' | 'BILL'; step: string; applicationKey: string; claimedEmail: string | null; claimedMobile: string | null; amountCents: number | null; termMonths: number | null; purpose: string | null; billId: string | null; applicationId: string | null; statusFeedbackSentAt: Date | string | null } | undefined;
+    const surveyRating = /^[1-5]$/.exec(answer)?.[0];
+    if (surveyRating) {
+      const eligible = await this.db.execute(sql`SELECT application_id AS "applicationId" FROM moya_application_status_tracking t
+        WHERE conversation_id=${conversationId} AND status_feedback_sent_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM moya_application_feedback f WHERE f.application_id=t.application_id AND f.conversation_id=t.conversation_id)
+        ORDER BY submitted_at DESC LIMIT 1`);
+      const feedbackApplicationId = (eligible.rows[0] as {applicationId:string}|undefined)?.applicationId;
+      if (feedbackApplicationId) {
+        await this.db.execute(sql`INSERT INTO moya_application_feedback(application_id,conversation_id,rating)
+          VALUES(${feedbackApplicationId},${conversationId},${Number(surveyRating)}) ON CONFLICT(application_id,conversation_id) DO NOTHING`);
+        return reply('Thanks for the feedback. Your rating does not affect the loan review. Send STATUS if you want me to check the latest recorded update.');
+      }
+    }
     if (!draft) return null;
+    if (draft.service === 'LOAN' && draft.applicationId && /^(status|check status)$/i.test(answer)) {
+      const status = await this.db.execute(sql`SELECT status FROM personal_loan_applications WHERE id=${draft.applicationId} LIMIT 1`);
+      const current = (status.rows[0] as {status:string}|undefined)?.status;
+      return current ? reply(`Latest recorded status for ${draft.applicationId}: ${current.replaceAll('_',' ').toLowerCase()}. Lender response times vary; there is no confirmed decision time yet. This status is not a loan approval.`) : reply('I could not find a current application status. Please sign in to XTRA-CASH or ask for a support person.');
+    }
     const active = actions.find(item => item.feature === (draft.service === 'LOAN' ? 'personalLoans' : 'billPayments'))?.mode === 'LIVE';
     if (!active) return reply('This service is unavailable right now. Your draft is saved; no application or payment was submitted.');
     if (draft.service === 'BILL') return this.moyaBillStep(conversationId, answer, draft);
@@ -138,17 +162,28 @@ export class ChatIntegrationService {
       return reply(`Draft: R${((draft.amountCents ?? 0) / 100).toFixed(2)} over ${draft.termMonths} months for ${purpose}. This is a request, not approval or an offer. By replying SUBMIT, you consent to send this request and your verified profile to XTRA-CASH's accredited lenders for review. Your XTRA-CASH account must be linked and its profile complete. Reply SUBMIT or CANCEL.`, ['SUBMIT', 'CANCEL']);
     }
     if (draft.step === 'REVIEW') {
+      if (/^create account$/i.test(answer)) {
+        const params = new URLSearchParams({ ...(draft.claimedEmail ? { email: draft.claimedEmail } : {}), next: '/app/integrations' });
+        return reply(`Create your XTRA-CASH account and set a password here: https://xtra-cash.com/register?${params}. Your saved Moya request will be here when you return.`, ['SIGN IN', 'DOWNLOAD APP']);
+      }
+      if (/^sign in$/i.test(answer)) {
+        const params = new URLSearchParams({ ...(draft.claimedEmail ? { email: draft.claimedEmail } : {}), next: '/app/integrations' });
+        return reply(`Sign in with the email from your request: https://xtra-cash.com/login?${params}. Then link Moya chat and return here to submit your saved request.`, ['CREATE ACCOUNT', 'DOWNLOAD APP']);
+      }
+      if (/^download app$/i.test(answer)) return reply('Download XTRA-CASH for your device here: https://xtra-cash.com/get-app. After installing, sign in with the email from your request, link Moya chat, then return here and reply SUBMIT.', ['CREATE ACCOUNT', 'SIGN IN']);
       if (!/^submit$/i.test(answer)) return reply('Reply SUBMIT to send this request for review, or CANCEL to stop.', ['SUBMIT', 'CANCEL']);
       const linked = await this.moyaLinkedUser(conversationId);
-      if (!linked) return reply('Your draft is saved. First sign in and link this Moya conversation at https://xtra-cash.com/app/integrations, then return here and reply SUBMIT. No request has been submitted.');
+      if (!linked) return reply(`Your loan request draft is saved, but it has not been submitted yet. Create an XTRA-CASH account and set a password, or sign in with the email you gave me.\nCreate account: https://xtra-cash.com/register?${new URLSearchParams({ ...(draft.claimedEmail ? { email: draft.claimedEmail } : {}), next: '/app/integrations' })}\nAlready have an account: ${moyaSignInUrl(draft.claimedEmail)}\nDownload the app: https://xtra-cash.com/get-app\nAfter signing in, open Connected services, link Moya chat, return here and reply SUBMIT. The application will then appear in the back office and eligible lenders’ open application queue.`, ['CREATE ACCOUNT', 'SIGN IN', 'DOWNLOAD APP']);
       if (linked.email?.toLowerCase() !== draft.claimedEmail?.toLowerCase()) return reply('The email in this draft differs from your linked XTRA-CASH account. Reply CANCEL and start again with the email on your account. No request was submitted.');
       if (!this.personalLoans || !draft.amountCents || !draft.termMonths) return reply('Your request is saved, but submission is temporarily unavailable. No request was submitted.');
-      let application: { id: string };
+      let application: { id: string; status?: string };
       try {
         application = await this.personalLoans.apply(linked, { amountCents: draft.amountCents, termMonths: draft.termMonths, purpose: draft.purpose ?? 'Other', consent: true, idempotencyKey: `moya-${draft.applicationKey}` });
       } catch { return reply('Your request is saved, but could not be submitted. Complete your verified profile, income, expenses and required documents in XTRA-CASH, then return and reply SUBMIT. No new request was confirmed.'); }
-      await this.db.execute(sql`UPDATE moya_service_drafts SET step='SUBMITTED',submitted_at=now(),updated_at=now() WHERE conversation_id=${conversationId}`).catch(() => undefined);
-      return reply(`Your loan request was submitted for review. Reference: ${application.id}. Lenders may make offers after review; no loan has been approved or paid out.`);
+      await this.db.execute(sql`UPDATE moya_service_drafts SET step='SUBMITTED',application_id=${application.id},last_status_notified=${application.status ?? 'SUBMITTED'},status_feedback_sent_at=NULL,submitted_at=now(),updated_at=now() WHERE conversation_id=${conversationId}`);
+      await this.db.execute(sql`INSERT INTO moya_application_status_tracking(application_id,conversation_id,last_status_notified)
+        VALUES(${application.id},${conversationId},${application.status ?? 'SUBMITTED'}) ON CONFLICT(application_id,conversation_id) DO NOTHING`);
+      return reply(`Your loan request was submitted. Reference: ${application.id}. Current status: SUBMITTED. I’ll check for a status update within 5 minutes. Lender response times vary, so I can’t promise a decision time. No loan has been approved or paid out.`);
     }
     return reply('This request has already been submitted. Send Get Cash to start another request, or MENU to see services.');
   }
@@ -163,7 +198,7 @@ export class ChatIntegrationService {
   private async moyaBillChoices(conversationId: string) {
     const reply = (body: string, responses: string[] = []) => ({ reply: body, needsHuman: false, responses });
     const linked = await this.moyaLinkedUser(conversationId);
-    if (!linked) return reply('To see your bills in Moya, first sign in and link this chat at https://xtra-cash.com/app/integrations. Then reply PAY BILLS again. No payment has been made.');
+    if (!linked) return reply(`To see your bills in Moya, first sign in and link this chat: ${moyaSignInUrl()}. Then reply PAY BILLS again. No payment has been made.`);
     const accounts = (await this.billers?.accounts(linked.id) ?? []) as Array<{ bill_id: string | null; biller_name: string; account_reference_masked: string; outstanding_cents: number | null; bill_status: string | null }>;
     const due = accounts.filter(item => item.bill_id && ['DUE','OVERDUE'].includes(item.bill_status ?? '') && Number(item.outstanding_cents) > 0).slice(0, 3);
     if (!due.length) return reply('I cannot find a payable bill on your linked account. You can manage biller accounts in XTRA-CASH: https://xtra-cash.com/app/pay-bills. No payment has been made.');
@@ -173,7 +208,7 @@ export class ChatIntegrationService {
   private async moyaBillStep(conversationId: string, answer: string, draft: { step: string; billId: string | null }) {
     const reply = (body: string, responses: string[] = []) => ({ reply: body, needsHuman: false, responses });
     const linked = await this.moyaLinkedUser(conversationId);
-    if (!linked) return reply('Link your signed-in XTRA-CASH account at https://xtra-cash.com/app/integrations, then reply PAY BILLS. No payment has been made.');
+    if (!linked) return reply(`Link your signed-in XTRA-CASH account at ${moyaSignInUrl()}, then reply PAY BILLS. No payment has been made.`);
     const accounts = (await this.billers?.accounts(linked.id) ?? []) as Array<{ bill_id: string | null; biller_name: string; account_reference_masked: string; outstanding_cents: number | null; bill_status: string | null }>;
     const due = accounts.filter(item => item.bill_id && ['DUE','OVERDUE'].includes(item.bill_status ?? '') && Number(item.outstanding_cents) > 0).slice(0, 3);
     if (draft.step === 'BILL_SELECT') {
@@ -304,7 +339,7 @@ export class ChatIntegrationService {
   private async generateMoyaReply(incomingText: string, conversationContext: Array<{ direction: string; content: string }> = [], accountContext: MoyaAccountSnapshot | null = null, campaignContext: string | null = null, cashMode: LaunchMode = 'HIDDEN') {
     const text = safeText(incomingText, 1200);
     if (/\b(human|agent|operator|representative|speak to someone|real person|support team)\b/i.test(text)) return { reply: '', needsHuman: true };
-    if (hasSensitiveMoyaContent(text)) return { reply: 'Please do not send ID, password, OTP, card or bank details here. To discuss your account, sign in at https://xtra-cash.com/app/integrations and link Moya chat securely. What would you like help with?', needsHuman: false };
+    if (hasSensitiveMoyaContent(text)) return { reply: `Please do not send ID, password, OTP, card or bank details here. To discuss your account, sign in at ${moyaSignInUrl()} and link Moya chat securely. What would you like help with?`, needsHuman: false };
     if (/^(hi|hello|hey|good (morning|afternoon|evening)|start|help|menu)[!. ]*$/i.test(text)) return {
       reply: `Hi! Choose an available option below, or tell me what you need help with.${accountContext ? ' Your account is linked, so I can check its current status.' : ''}`,
       needsHuman: false,
@@ -318,7 +353,7 @@ export class ChatIntegrationService {
       needsHuman: false,
     };
     if (/\b(my|mine|i|account|status|balance|application|documents|verified|kyc)\b/i.test(text) && /\b(status|balance|application|documents|verified|kyc|account|loan|wallet|bill|bills|repayment)\b/i.test(text)) {
-      if (!accountContext) return { reply: 'I can check your XTRA-CASH account after you link this chat. Sign in at https://xtra-cash.com/app/integrations, choose Moya chat and send the one-time LINK code here. Which part should I check: your application, documents, verification or wallet?', needsHuman: false };
+      if (!accountContext) return { reply: `I can check your XTRA-CASH account after you link this chat. Sign in at ${moyaSignInUrl()}, choose Moya chat and send the one-time LINK code here. Which part should I check: your application, documents, verification or wallet?`, needsHuman: false };
       return { reply: `${this.formatMoyaAccount(accountContext, text)} Which part would you like to explore next: your application, documents, verification or wallet?`, needsHuman: false };
     }
     if (/\b(send|sending|sent|share)\b.{0,32}\b(money|cash|funds)\b|\b(money|cash|funds)\b.{0,32}\b(send|share|transfer)\b/i.test(text)) return {
@@ -353,7 +388,7 @@ export class ChatIntegrationService {
       return { reply: reply || 'Which XTRA-CASH service can I help you with: a loan, wallet, documents or an application?', needsHuman: false };
     } catch (cause) {
       await this.audit.log(null, 'chat_integration.ai_generation_failed', 'chat_integration', null, { provider: 'moya', errorType: cause instanceof Error ? cause.name : 'Unknown' }).catch(() => undefined);
-      return { reply: 'I can help with a loan, wallet, documents or an application. Which one are you asking about? If it is about your account, please link Moya chat at https://xtra-cash.com/app/integrations.', needsHuman: false };
+      return { reply: `I can help with a loan, wallet, documents or an application. Which one are you asking about? If it is about your account, sign in and link Moya chat at ${moyaSignInUrl()}.`, needsHuman: false };
     }
   }
 
@@ -430,7 +465,7 @@ export class ChatIntegrationService {
         WHERE id=${conversationId} AND provider='moya' AND source='LIVE'`);
       return userId;
     });
-    if (!linked) return 'That link code is invalid or expired. Sign in at https://xtra-cash.com/app/integrations to create a new code. Please do not share the code with anyone else.';
+    if (!linked) return `That link code is invalid or expired. Sign in at ${moyaSignInUrl()} to create a new code. Please do not share the code with anyone else.`;
     await this.audit.log(null, 'chat_integration.moya_account_linked', 'chat_conversation', conversationId, { provider: 'moya', userId: linked, expiresDays: 30 });
     return 'Your XTRA-CASH account is linked to this Moya conversation for 30 days. I can check basic status, such as verification, documents, applications and wallet. What would you like me to check? You can revoke access in Connected services.';
   }
@@ -604,6 +639,51 @@ export class ChatIntegrationService {
     }
     await this.db.execute(sql`DELETE FROM moya_health_checks WHERE checked_at<now()-interval '30 days'`);
     return { status, detail, providerHttpStatus, providerLatencyMs, unansweredCount };
+  }
+
+  async processMoyaApplicationUpdates() {
+    const token = process.env.XTRA_CHAT_MOYA_API_TOKEN?.trim();
+    if (!token) return { processed: 0, reason: 'outbound_unavailable' };
+    const pending = await this.db.execute(sql`SELECT t.conversation_id AS "conversationId",c.external_contact AS "externalContact",
+      t.application_id AS "applicationId",t.last_status_notified AS "lastStatusNotified",t.status_feedback_sent_at AS "statusFeedbackSentAt",
+      t.submitted_at AS "submittedAt",a.status
+      FROM moya_application_status_tracking t JOIN chat_conversations c ON c.id=t.conversation_id
+      JOIN personal_loan_applications a ON a.id=t.application_id
+      WHERE c.provider='moya' AND c.source='LIVE'
+        AND (t.last_status_notified IS DISTINCT FROM a.status OR (t.status_feedback_sent_at IS NULL AND t.submitted_at<=now()-interval '5 minutes'))
+      ORDER BY t.submitted_at ASC LIMIT 100`);
+    const statusText: Record<string,string> = {
+      SUBMITTED: 'Your request is submitted and waiting for review.',
+      REFERRED: 'Your request has been sent to a lender for review.',
+      UNDER_REVIEW: 'Your request is under review.',
+      ACTION_REQUIRED: 'More information is needed. Sign in to XTRA-CASH to see what to provide.',
+      OFFERS_AVAILABLE: 'A lender has responded. Sign in to review the available offer and its full terms.',
+      ACCEPTED: 'Your offer was accepted. Check XTRA-CASH for the next steps.',
+      DECLINED: 'A decision has been recorded. Sign in to review the details or contact support.',
+      DISBURSED: 'The lender recorded a disbursement. Check your XTRA-CASH account for the details.',
+      CANCELLED: 'This application was cancelled.',
+    };
+    let processed = 0;
+    for (const row of pending.rows as Array<{conversationId:string;externalContact:string;applicationId:string;lastStatusNotified:string|null;statusFeedbackSentAt:Date|string|null;submittedAt:Date|string;status:string}>) {
+      const recipient = row.externalContact.replace(/[^\d]/g, '');
+      if (recipient.length < 8 || recipient.length > 15) continue;
+      const changed = row.lastStatusNotified !== row.status;
+      const lead = changed ? 'XTRA-CASH application update' : 'Your 5-minute application check';
+      const surveyPrompt = !row.statusFeedbackSentAt;
+      const message = `${lead} · ${row.applicationId}\n${statusText[row.status] ?? `Latest recorded status: ${row.status.replaceAll('_', ' ').toLowerCase()}.`}\nLender response times vary. There is no confirmed decision time yet; I’ll message you when the recorded status changes. This update is not a loan approval.${surveyPrompt?'\nWas this update clear? Rate it from 1 (not clear) to 5 (very clear).':''}\nOpen XTRA-CASH: ${moyaSignInUrl()}`;
+      try {
+        const eventId = await this.sendMoyaMessage(token, recipient, message, surveyPrompt ? ['1','2','3','4','5'] : []);
+        await this.storeMessage('moya', row.externalContact, message, 'TEXT', eventId ?? `application-status-${row.applicationId}-${row.status}`, 'LIVE', 'OUTBOUND', 'SENT');
+        await this.db.execute(sql`UPDATE moya_application_status_tracking SET last_status_notified=${row.status},status_feedback_sent_at=COALESCE(status_feedback_sent_at,now())
+          WHERE conversation_id=${row.conversationId} AND application_id=${row.applicationId}`);
+        await this.db.execute(sql`UPDATE moya_service_drafts SET last_status_notified=${row.status},status_feedback_sent_at=COALESCE(status_feedback_sent_at,now()),updated_at=now()
+          WHERE conversation_id=${row.conversationId} AND application_id=${row.applicationId}`);
+        processed++;
+      } catch (cause) {
+        await this.audit.log(null, 'chat_integration.moya_application_update_failed', 'personal_loan_application', row.applicationId, { errorType: cause instanceof Error ? cause.name : 'Unknown' }).catch(() => undefined);
+      }
+    }
+    return { processed };
   }
 
   async processMoyaFollowups(now = new Date()) {
@@ -894,10 +974,36 @@ export class ChatIntegrationService {
     const safeLimit = Math.min(100, Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 50));
     const result = await this.db.execute(sql`
       SELECT c.id,c.provider,c.external_contact AS "externalContact",c.source,c.state,c.last_message_at AS "lastMessageAt",
-        count(m.id)::int AS "messageCount",(array_agg(m.content ORDER BY m.occurred_at DESC) FILTER (WHERE m.id IS NOT NULL))[1] AS "lastMessage"
+        count(m.id)::int AS "messageCount",(array_agg(m.content ORDER BY m.occurred_at DESC) FILTER (WHERE m.id IS NOT NULL))[1] AS "lastMessage",
+        d.service AS "draftService",d.step AS "draftStep",d.claimed_email AS "draftEmail",d.amount_cents AS "draftAmountCents",
+        d.term_months AS "draftTermMonths",d.purpose AS "draftPurpose",COALESCE(d.application_id,a.id) AS "applicationId"
       FROM chat_conversations c LEFT JOIN chat_messages m ON m.conversation_id=c.id
+      LEFT JOIN moya_service_drafts d ON d.conversation_id=c.id
+      LEFT JOIN personal_loan_applications a ON a.user_id=c.user_id AND a.idempotency_key='moya-'||d.application_key
       WHERE (${source}='ALL' OR c.source=${source}) AND (${search}='' OR c.external_contact ILIKE ${'%' + search + '%'} OR c.provider ILIKE ${'%' + search + '%'})
-      GROUP BY c.id ORDER BY c.last_message_at DESC LIMIT ${safeLimit}`);
+      GROUP BY c.id,d.service,d.step,d.claimed_email,d.amount_cents,d.term_months,d.purpose,d.application_id,a.id ORDER BY c.last_message_at DESC LIMIT ${safeLimit}`);
+    return result.rows;
+  }
+
+  async moyaLoanDrafts(limit = 100) {
+    const safeLimit = Math.min(200, Math.max(1, Math.floor(limit)));
+    await this.db.execute(sql`UPDATE moya_service_drafts d SET application_id=a.id,step='SUBMITTED',submitted_at=COALESCE(d.submitted_at,a.created_at),updated_at=now()
+      FROM chat_conversations c,personal_loan_applications a
+      WHERE c.id=d.conversation_id AND a.user_id=c.user_id AND a.idempotency_key='moya-'||d.application_key
+        AND c.provider='moya' AND c.source='LIVE' AND d.service='LOAN' AND d.application_id IS NULL`);
+    await this.db.execute(sql`INSERT INTO moya_application_status_tracking(application_id,conversation_id,submitted_at,last_status_notified)
+      SELECT d.application_id,d.conversation_id,COALESCE(d.submitted_at,a.created_at),a.status
+      FROM moya_service_drafts d JOIN personal_loan_applications a ON a.id=d.application_id
+      WHERE d.service='LOAN' AND d.application_id IS NOT NULL
+      ON CONFLICT(application_id,conversation_id) DO NOTHING`);
+    const result = await this.db.execute(sql`SELECT c.id AS "conversationId",c.external_contact AS "sender",c.state,
+      d.step,d.claimed_email AS email,d.claimed_mobile AS mobile,d.amount_cents AS "amountCents",d.term_months AS "termMonths",
+      d.purpose,d.application_id AS "applicationId",d.submitted_at AS "submittedAt",d.updated_at AS "updatedAt",
+      a.status AS "applicationStatus"
+      FROM moya_service_drafts d JOIN chat_conversations c ON c.id=d.conversation_id
+      LEFT JOIN personal_loan_applications a ON a.id=d.application_id
+      WHERE d.service='LOAN' AND c.provider='moya' AND c.source='LIVE'
+      ORDER BY d.updated_at DESC LIMIT ${safeLimit}`);
     return result.rows;
   }
 
