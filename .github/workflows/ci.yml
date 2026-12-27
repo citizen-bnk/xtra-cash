@@ -47,16 +47,20 @@ jobs:
           npm install --global pnpm@10.18.0
           pnpm install --frozen-lockfile
       - name: Compile API and shared package
+        id: compile
         run: pnpm --filter @xtra/api build
       - name: Run API unit tests
         run: pnpm --filter @xtra/api test
       - name: Run isolated Moya regression
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: node apps/api/test/moya-account-chat.cjs
       - name: Check customer and admin types
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           pnpm --filter @xtra/web typecheck
           pnpm --filter @xtra/admin typecheck
       - name: Build customer and admin applications
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           pnpm --filter @xtra/web build
           pnpm --filter @xtra/admin build
