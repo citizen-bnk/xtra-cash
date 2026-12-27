@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ActivityInterceptor } from './common/activity.interceptor';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
+import { isIndependentDevTarget } from './integrations/independent-dev';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { DbModule } from './common/db.module';
 import { CommonModule } from './common/common.module';
@@ -31,7 +32,7 @@ import { CompanyContactController } from './common/company-contact.controller';
 
 @Module({
   imports: [
-    ScheduleModule.forRoot(),
+    ScheduleModule.forRoot(isIndependentDevTarget() ? { cronJobs: false, intervals: false, timeouts: false } : {}),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN ?? 300) }]),
     DbModule,
     CommonModule,

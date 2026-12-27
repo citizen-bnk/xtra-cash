@@ -8,7 +8,7 @@ type Biller={id:string;slug:string;name:string;category:string;provider_key:stri
 export default function BillersPage(){
  const {client}=useAuth(),toast=useToast(),list=useApi(c=>c.request<Biller[]>('GET','/admin/billers'));
  const [open,setOpen]=useState(false),[name,setName]=useState(''),[slug,setSlug]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const uat=process.env.NEXT_PUBLIC_XTRA_ENVIRONMENT==='uat'||(typeof window!=='undefined'&&window.location.hostname.includes('uat'));
+ const uat=(process.env.NEXT_PUBLIC_XTRA_ENVIRONMENT==='uat'||process.env.NEXT_PUBLIC_XTRA_ENVIRONMENT==='dev')||(typeof window!=='undefined'&&window.location.hostname.includes('uat'));
  async function register(){setBusy(true);setError('');try{await client.request('POST','/admin/billers',{name,slug,category:'UTILITIES',providerKey:'MEERKAT_UTILITIES'});setOpen(false);await list.reload();toast('Biller registered for onboarding');}catch(e){setError(e instanceof Error?e.message:'Could not register biller.');}finally{setBusy(false);}}
  async function activateUat(){setBusy(true);setError('');try{await client.request('POST','/admin/billers/activate-uat');await list.reload();toast('UAT simulator enabled');}catch(e){setError(e instanceof Error?e.message:'Could not enable UAT simulator.');}finally{setBusy(false);}}
  if(!list.data)return list.error?<Alert tone="red">{list.error}</Alert>:<Loading/>;

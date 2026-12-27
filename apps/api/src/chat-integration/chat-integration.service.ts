@@ -44,7 +44,7 @@ const moyaWebUrl = (path: string) => {
   const explicit = process.env.CUSTOMER_APP_URL?.trim();
   const origin = new URL(explicit || 'https://xtra-cash.com');
   if (origin.protocol !== 'https:' || origin.username || origin.password) throw new Error('Moya requires a secure customer web origin.');
-  if (process.env.XTRA_ENVIRONMENT === 'uat' && (!explicit || ['xtra-cash.com','www.xtra-cash.com'].includes(origin.hostname))) {
+  if (['uat', 'dev'].includes(process.env.XTRA_ENVIRONMENT ?? '') && (!explicit || ['xtra-cash.com','www.xtra-cash.com'].includes(origin.hostname))) {
     throw new Error('Moya UAT requires an explicitly isolated customer web origin.');
   }
   return new URL(path, origin.origin).toString();

@@ -12,7 +12,7 @@ type Account={id:string;account_reference_masked:string;nickname:string;biller_n
 
 export default function PayBillsPage(){
   const {client}=useAuth(), toast=useToast();
-  const uat=process.env.NEXT_PUBLIC_XTRA_ENVIRONMENT==='uat'||(typeof window!=='undefined'&&window.location.hostname.includes('uat'));
+  const uat=(process.env.NEXT_PUBLIC_XTRA_ENVIRONMENT==='uat'||process.env.NEXT_PUBLIC_XTRA_ENVIRONMENT==='dev')||(typeof window!=='undefined'&&window.location.hostname.includes('uat'));
   const billers=useApi(c=>c.request<Biller[]>('GET','/bill-payments/billers'));
   const accounts=useApi(c=>c.request<Account[]>('GET','/bill-payments/accounts'));
   const [linkOpen,setLinkOpen]=useState(false),[billerId,setBillerId]=useState(''),[reference,setReference]=useState(''),[nickname,setNickname]=useState('');

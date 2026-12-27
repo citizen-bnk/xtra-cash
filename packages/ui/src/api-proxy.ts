@@ -1,6 +1,9 @@
+import { independentDevGatewayHeaders, isDevFrontend, isAllowedDevApi } from './independent-dev-access';
 /** Same-origin backend-for-frontend. Tokens never reach browser JavaScript. */
 export function apiBaseUrl(): string {
-  return (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+  const url = (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+  if (isDevFrontend() && (!isAllowedDevApi(url) || url !== process.env.API_URL?.replace(/\/$/, ''))) throw new Error('DEV API origin required');
+  return url;
 }
 const sessions = new Map<string, Promise<{ accessToken: string; refreshToken: string } | null>>();
 const name = (kind: string) => `${process.env.NODE_ENV === 'production' ? '__Host-' : ''}xtra-${kind}`;
@@ -15,7 +18,7 @@ function setSession(headers: Headers, tokens: { accessToken: string; refreshToke
 async function refresh(token: string) {
   let work = sessions.get(token);
   if (!work) {
-    work = fetch(`${apiBaseUrl()}/auth/refresh`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refreshToken: token }), cache: 'no-store', signal: AbortSignal.timeout(15000) })
+    work = fetch(`${apiBaseUrl()}/auth/refresh`, { method: 'POST', headers: { 'content-type': 'application/json', ...independentDevGatewayHeaders() }, body: JSON.stringify({ refreshToken: token }), cache: 'no-store', signal: AbortSignal.timeout(15000) })
       .then(async r => r.ok ? r.json() : null).catch(() => null);
     sessions.set(token, work!);
     setTimeout(() => sessions.delete(token), 10000);
@@ -31,7 +34,7 @@ export async function proxy(req: Request, ctx: { params: Promise<{ path?: string
     return Response.json({ message: 'Please use XTRA-CASH in its own browser tab.' }, { status: 403 });
   }
   const target = `${apiBaseUrl()}/${path.map(encodeURIComponent).join('/')}${url.search}`;
-  const headers = new Headers();
+  const headers = new Headers(independentDevGatewayHeaders());
   for (const key of ['content-type', 'accept', 'x-forwarded-for', 'user-agent']) {
     const v = req.headers.get(key); if (v) headers.set(key, v);
   }
