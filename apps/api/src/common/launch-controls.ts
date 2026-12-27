@@ -39,7 +39,7 @@ const categoryChangeSchema = z.object({
 }).strict();
 
 function readMode(feature: LaunchFeature, value: unknown, walletTopupsConfigured = false): LaunchMode {
-  if (value === undefined) return feature === 'bnplPurchases' ? 'OFF'
+  if (value === undefined) return feature === 'bnplPurchases' || feature === 'moyaCampaignOutreach' ? 'OFF'
     : feature === 'wholesaleLending' || feature === 'investmentProducts' ? 'HIDDEN'
     : feature === 'billPayments' || feature === 'voucherHub' || feature === 'walletTransfers' || feature === 'cardServices' || feature === 'developerApi' || (feature === 'walletTopups' && !walletTopupsConfigured) ? 'OFF' : 'LIVE';
   const stored = modeSchema.safeParse(value);
@@ -135,7 +135,7 @@ export class LaunchControlsService {
       if (previous !== input.expectedMode || changedAt !== input.expectedChangedAt) {
         throw new ConflictException('Another administrator changed this feature. Refresh and try again.');
       }
-      if (previous === input.mode) throw new BadRequestException('Choose a different status.');
+      if (previous === input.mode && !initial) throw new BadRequestException('Choose a different status.');
       const [saved] = await tx.update(platformSettings).set({ value: input.mode, updatedAt: new Date() })
         .where(eq(platformSettings.key, key)).returning();
       await this.audit.log(actor, 'launch_feature.changed', 'launch_feature', feature, {
