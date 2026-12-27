@@ -67,18 +67,23 @@ export class BillerService {
     return {saved:true,walletOnly:true};
   }
 
-  async payFromWallet(user: AuthUser, billId: string, idempotencyKey: string) {
+  async payFromWallet(user: AuthUser, billId: string, idempotencyKey: string, expectedAmountCents?: number) {
+    if(expectedAmountCents !== undefined && (!Number.isSafeInteger(expectedAmountCents) || expectedAmountCents <= 0)) throw new BadRequestException('Confirm the current bill amount.');
     if(!/^[a-zA-Z0-9-]{8,80}$/.test(idempotencyKey)) throw new BadRequestException('Refresh and try again.');
     const db=await this.pool.connect();
     try {
       await db.query('BEGIN');
       const prior=await db.query(`SELECT * FROM utility_bill_payments WHERE user_id=$1 AND idempotency_key=$2`,[user.id,idempotencyKey]);
-      if(prior.rows[0]) { await db.query('COMMIT'); return prior.rows[0]; }
-      const bill=await db.query(`SELECT b.*,a.user_id,p.slug,p.connection_status FROM utility_bills b JOIN utility_biller_accounts a ON a.id=b.account_id JOIN utility_billers p ON p.id=a.biller_id WHERE b.id=$1 AND a.user_id=$2 FOR UPDATE OF b`,[billId,user.id]);
+      if(prior.rows[0]) {
+        if(prior.rows[0].bill_id !== billId || (expectedAmountCents !== undefined && Number(prior.rows[0].amount_cents) !== expectedAmountCents)) throw new ConflictException('This payment reference belongs to a different bill or amount.');
+        await db.query('COMMIT'); return prior.rows[0];
+      }
+      const bill=await db.query(`SELECT b.*,a.user_id,p.slug,p.connection_status FROM utility_bills b JOIN utility_biller_accounts a ON a.id=b.account_id JOIN utility_billers p ON p.id=a.biller_id WHERE b.id=$1 AND a.user_id=$2 AND a.status='ACTIVE' FOR UPDATE OF b`,[billId,user.id]);
       const b=bill.rows[0]; if(!b) throw new NotFoundException('Bill not found.');
       if(!['DUE','OVERDUE'].includes(b.status)) throw new ConflictException('This bill is no longer payable.');
       if(b.slug!=='meerkat-uat'||b.connection_status!=='SANDBOX'||!isSimulationEnabled()) throw new ServiceUnavailableException('The live payment connection is not ready. No wallet funds were taken.');
       const amount=Number(b.outstanding_cents), journal=randomUUID(), payment=randomUUID();
+      if(!Number.isSafeInteger(amount) || amount<=0 || (expectedAmountCents !== undefined && amount !== expectedAmountCents)) throw new ConflictException('The bill amount changed. Review and confirm the updated amount before paying.');
       const debit=await db.query(`UPDATE users SET wallet_balance_cents=wallet_balance_cents-$1 WHERE id=$2 AND status='ACTIVE' AND wallet_balance_cents >= $1 RETURNING id`,[amount,user.id]);
       if(!debit.rowCount) throw new ConflictException('Add available wallet funds before paying this bill.');
       await db.query(`INSERT INTO ledger_journals(id,type,ref_type,ref_id,memo) VALUES($1,'UTILITY_BILL_PAYMENT','utility_bill',$2,$3)`,[journal,b.id,`Utility bill ${b.provider_reference}`]);
