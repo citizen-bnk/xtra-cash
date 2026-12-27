@@ -645,6 +645,13 @@
       "when": 1798262500000,
       "tag": "0091_chat_loan_draft_created_at",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1798334000000,
+      "tag": "0092_moya_application_update_attempts",
+      "breakpoints": true
     }
   ]
 }

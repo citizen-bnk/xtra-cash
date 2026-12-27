@@ -1,0 +1,66 @@
+name: XTRA-CASH independent CI
+
+'on':
+  pull_request:
+    branches: [develop, uat, main]
+  push:
+    branches: [develop, uat, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xtra-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build and test (no deployments)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      API_URL: http://127.0.0.1:4000
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:4000
+      NEXT_PUBLIC_XTRA_ENVIRONMENT: uat
+      NEXT_PUBLIC_WEB_URL: https://web.example.invalid
+      NEXT_PUBLIC_ADMIN_URL: https://admin.example.invalid
+      NEXT_PUBLIC_API_ORIGIN: https://api.example.invalid
+      NEXT_PUBLIC_XTRA_API_URL: https://operations.example.invalid
+      CUSTOMER_APP_URL: https://web.example.invalid
+      ADMIN_APP_URL: https://admin.example.invalid
+      LENDER_APP_URL: https://web.example.invalid
+    steps:
+      - name: Check out tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: |
+          npm install --global pnpm@10.18.0
+          pnpm install --frozen-lockfile
+      - name: Compile API and shared package
+        id: compile
+        run: pnpm --filter @xtra/api build
+      - name: Run API unit tests
+        run: pnpm --filter @xtra/api test
+      - name: Run isolated Moya regression
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: node apps/api/test/moya-account-chat.cjs
+      - name: Check customer and admin types
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          pnpm --filter @xtra/web typecheck
+          pnpm --filter @xtra/admin typecheck
+      - name: Build customer and admin applications
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          pnpm --filter @xtra/web build
+          pnpm --filter @xtra/admin build

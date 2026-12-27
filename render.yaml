@@ -1,0 +1,175 @@
+# Independent XTRA-CASH DEV ONLY. Never apply this Blueprint to UAT/production.
+# Initial sync creates free resources. Only approve after reviewing the actual plan.
+# Future publishing uses an explicit CI-gated deploy (not Vercel checks).
+previews:
+  generation: "off"
+envVarGroups:
+  - name: xtra-cash-dev-access
+    envVars:
+      - key: XTRA_DEV_ACCESS_KEY
+        generateValue: true
+      - key: XTRA_DEV_GATEWAY_KEY
+        generateValue: true
+projects:
+  - name: XTRA-CASH DEV
+    environments:
+      - name: Development
+        databases:
+          - name: xtra-cash-dev-db
+            databaseName: xtracash_dev
+            user: xtracash_dev
+            plan: free
+            region: frankfurt
+            postgresMajorVersion: "16"
+            ipAllowList: []
+        services:
+          - name: xtra-cash-dev-api
+            type: web
+            runtime: node
+            branch: develop
+            plan: free
+            region: frankfurt
+            autoDeployTrigger: "off"
+            buildCommand: npm install -g pnpm@10.18.0 && pnpm install --frozen-lockfile --prod=false && pnpm --filter @xtra/api build
+            # One free instance only. Migrations are guarded and idempotent; move to a
+            # separately executed migration step before scaling up production compute.
+            startCommand: pnpm --filter @xtra/api start:prod
+            healthCheckPath: /health
+            envVars:
+              - fromGroup: xtra-cash-dev-access
+              - key: NODE_VERSION
+                value: "22.24.0"
+              - key: SKIP_INSTALL_DEPS
+                value: "true"
+              - key: NODE_ENV
+                value: production
+              - key: XTRA_ENVIRONMENT
+                value: dev
+              - key: ENABLE_SIMULATION
+                value: "true"
+              - key: ENABLE_DEMO_LOGIN
+                value: "false"
+              - key: DB_POOL_SIZE
+                value: "3"
+              - key: DATABASE_URL
+                fromDatabase:
+                  name: xtra-cash-dev-db
+                  property: connectionString
+              - key: XTRA_DEV_DB_HOST
+                fromDatabase:
+                  name: xtra-cash-dev-db
+                  property: host
+              - key: JWT_SECRET
+                generateValue: true
+              - key: ADMIN_EMAIL
+                value: dev-admin@example.test
+              - key: ADMIN_PASSWORD
+                generateValue: true
+              - key: PUBLIC_URL
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-api
+                  envVarKey: RENDER_EXTERNAL_URL
+              - key: CUSTOMER_APP_URL
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-web
+                  envVarKey: RENDER_EXTERNAL_URL
+              - key: LENDER_APP_URL
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-web
+                  envVarKey: RENDER_EXTERNAL_URL
+              - key: CORS_ORIGINS
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-web
+                  envVarKey: RENDER_EXTERNAL_URL
+              - key: ADMIN_APP_URL
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-admin
+                  envVarKey: RENDER_EXTERNAL_URL
+              - key: ADDITIONAL_CORS_ORIGINS
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-admin
+                  envVarKey: RENDER_EXTERNAL_URL
+          - name: xtra-cash-dev-web
+            type: web
+            runtime: node
+            branch: develop
+            plan: free
+            region: frankfurt
+            autoDeployTrigger: "off"
+            buildCommand: npm install -g pnpm@10.18.0 && pnpm install --frozen-lockfile --prod=false && pnpm --filter @xtra/web build
+            startCommand: pnpm --filter @xtra/web exec next start -H 0.0.0.0 -p "$PORT"
+            healthCheckPath: /_dev-health
+            envVars:
+              - fromGroup: xtra-cash-dev-access
+              - key: NODE_VERSION
+                value: "22.24.0"
+              - key: SKIP_INSTALL_DEPS
+                value: "true"
+              - key: NODE_ENV
+                value: production
+              - key: XTRA_ENVIRONMENT
+                value: dev
+              - key: NEXT_PUBLIC_XTRA_ENVIRONMENT
+                value: dev
+              - key: NEXT_PUBLIC_DEMO_MODE
+                value: "false"
+              - key: API_URL
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-api
+                  envVarKey: RENDER_EXTERNAL_URL
+              - key: NEXT_PUBLIC_API_ORIGIN
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-api
+                  envVarKey: RENDER_EXTERNAL_URL
+              - key: NEXT_PUBLIC_XTRA_API_URL
+                value: https://operations.example.invalid
+              - key: NEXT_PUBLIC_WEB_URL
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-web
+                  envVarKey: RENDER_EXTERNAL_URL
+              - key: NEXT_PUBLIC_ADMIN_URL
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-admin
+                  envVarKey: RENDER_EXTERNAL_URL
+          - name: xtra-cash-dev-admin
+            type: web
+            runtime: node
+            branch: develop
+            plan: free
+            region: frankfurt
+            autoDeployTrigger: "off"
+            buildCommand: npm install -g pnpm@10.18.0 && pnpm install --frozen-lockfile --prod=false && pnpm --filter @xtra/admin build
+            startCommand: pnpm --filter @xtra/admin exec next start -H 0.0.0.0 -p "$PORT"
+            healthCheckPath: /_dev-health
+            envVars:
+              - fromGroup: xtra-cash-dev-access
+              - key: NODE_VERSION
+                value: "22.24.0"
+              - key: SKIP_INSTALL_DEPS
+                value: "true"
+              - key: NODE_ENV
+                value: production
+              - key: XTRA_ENVIRONMENT
+                value: dev
+              - key: NEXT_PUBLIC_XTRA_ENVIRONMENT
+                value: dev
+              - key: API_URL
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-api
+                  envVarKey: RENDER_EXTERNAL_URL
+              - key: NEXT_PUBLIC_WEB_URL
+                fromService:
+                  type: web
+                  name: xtra-cash-dev-web
+                  envVarKey: RENDER_EXTERNAL_URL

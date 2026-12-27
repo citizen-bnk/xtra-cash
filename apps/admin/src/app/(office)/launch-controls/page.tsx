@@ -108,7 +108,7 @@ export default function LaunchControlsPage() {
               const Icon = row.mode === 'LIVE' ? Rocket : row.mode === 'MAINTENANCE' ? Wrench : row.mode === 'OFF' ? CirclePause : EyeOff;
               return <div key={row.feature} className="flex min-h-[68px] items-center gap-3 px-4 py-2.5 sm:pl-[4.25rem]">
                 <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${row.mode === 'LIVE' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700'}`}><Icon className="h-4 w-4" /></span>
-                <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-x-2"><h3 className="text-sm font-bold text-ink">{LAUNCH_FEATURES[row.feature].label}</h3><span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">{labels[row.mode]}</span></div><p className="truncate text-xs text-muted">{LAUNCH_FEATURES[row.feature].scope}</p></div>
+                <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-x-2"><h3 className="text-sm font-bold text-ink">{LAUNCH_FEATURES[row.feature].label}</h3><span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">{labels[row.mode]}</span>{row.changedAt === null && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">Default · unconfirmed</span>}</div><p className="truncate text-xs text-muted">{LAUNCH_FEATURES[row.feature].scope}</p></div>
                 <div className="relative flex items-center gap-1" onClick={event => event.stopPropagation()}>
                   <span className="sr-only">Visible</span>
                   <Switch checked={visible} disabled={busy} label={`${visible ? 'Hide' : 'Show'} ${LAUNCH_FEATURES[row.feature].label}`} onChange={() => void save(row, visible ? 'HIDDEN' : 'OFF', visible ? 'RETIRED' : 'NOT_LAUNCHED')} />
@@ -127,6 +127,7 @@ export default function LaunchControlsPage() {
     <Modal open={!!selected} onClose={() => { if (!busy) setSelected(null); }} title={selected ? `Availability · ${LAUNCH_FEATURES[selected.feature].label}` : 'Feature availability'}>
       {selected && <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save(selected, mode, reasonCode); }}>
         <p className="text-sm text-muted">{LAUNCH_FEATURES[selected.feature].scope}</p>
+        {selected.changedAt === null && <Alert tone="amber">This status is a default, not an explicit launch decision. Save the approved status and reason to record it. Moya requires explicit enablement for loan, card and bill intake.</Alert>}
         <fieldset className="space-y-2"><legend className="mb-2 text-sm font-bold text-ink">Choose status</legend>
           {LAUNCH_MODES.filter(value => value !== 'HIDDEN').map(value => <label key={value} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${mode === value ? 'border-violet-500 bg-violet-50' : 'border-slate-200'}`}>
             <input type="radio" name="feature-mode" value={value} checked={mode === value} onChange={() => setMode(value)} className="mt-0.5 h-4 w-4 accent-violet-700" />
@@ -138,7 +139,7 @@ export default function LaunchControlsPage() {
           {reasons.map(item => <label key={item.id} className="flex cursor-pointer items-center gap-2 text-sm text-ink"><input type="radio" name="reason-code" checked={reasonCode === item.id} onChange={() => setReasonCode(item.id)} className="h-4 w-4 accent-violet-700" />{item.label}</label>)}
         </fieldset>
         {error && <Alert tone="red">{error}</Alert>}
-        <Button type="submit" loading={busy} disabled={!selected || (mode === selected.mode && selected.mode !== 'HIDDEN')}>Save</Button>
+        <Button type="submit" loading={busy} disabled={!selected || (selected.changedAt !== null && mode === selected.mode && selected.mode !== 'HIDDEN')}>Save</Button>
       </form>}
     </Modal>
   </div>;
