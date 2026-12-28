@@ -70,22 +70,44 @@ const MOYA_ACTIONS = [
   { label: 'Get a Card', feature: 'cardServices', url: 'https://xtra-cash.com/app/card' },
 ] as const;
 const MOYA_BANNERS = {
-  restaurant: 'https://xtra-cash.com/brand/moya/restaurant.webp',
-  bills: 'https://xtra-cash.com/brand/moya/bills.webp',
-  loan: 'https://xtra-cash.com/brand/moya/loan.webp',
-  wallet: 'https://xtra-cash.com/brand/moya/wallet.webp',
-  documents: 'https://xtra-cash.com/brand/moya/documents.webp',
-  linking: 'https://xtra-cash.com/brand/moya/linking.webp',
-  app: 'https://xtra-cash.com/brand/moya/app.webp',
-  repayment: 'https://xtra-cash.com/brand/moya/repayment.webp',
-  offers: 'https://xtra-cash.com/brand/moya/offers.webp',
-  support: 'https://xtra-cash.com/brand/moya/support.webp',
+  restaurant: 'https://xtra-cash.com/brand/moya/restaurant.jpg',
+  bills: 'https://xtra-cash.com/brand/moya/bills.jpg',
+  loan: 'https://xtra-cash.com/brand/moya/loan.jpg',
+  wallet: 'https://xtra-cash.com/brand/moya/wallet.jpg',
+  documents: 'https://xtra-cash.com/brand/moya/documents.jpg',
+  linking: 'https://xtra-cash.com/brand/moya/linking.jpg',
+  app: 'https://xtra-cash.com/brand/moya/app.jpg',
+  repayment: 'https://xtra-cash.com/brand/moya/repayment.jpg',
+  offers: 'https://xtra-cash.com/brand/moya/offers.jpg',
+  billerSearch: 'https://xtra-cash.com/brand/moya/billerSearch.jpg',
+  appExperience: 'https://xtra-cash.com/brand/moya/appExperience.jpg',
+  walletFunding: 'https://xtra-cash.com/brand/moya/walletFunding.jpg',
+  affiliateInvite: 'https://xtra-cash.com/brand/moya/affiliateInvite.jpg',
+  contactDetails: 'https://xtra-cash.com/brand/moya/contactDetails.jpg',
+  accountSecurity: 'https://xtra-cash.com/brand/moya/accountSecurity.jpg',
+  applicationStatus: 'https://xtra-cash.com/brand/moya/applicationStatus.jpg',
+  prepaidElectricity: 'https://xtra-cash.com/brand/moya/prepaidElectricity.jpg',
+  paymentRecords: 'https://xtra-cash.com/brand/moya/paymentRecords.jpg',
+  loanNextSteps: 'https://xtra-cash.com/brand/moya/loanNextSteps.jpg',
+  billsDue: 'https://xtra-cash.com/brand/moya/billsDue.jpg',
+  support: 'https://xtra-cash.com/brand/moya/support.jpg',
 } as const;
 type MoyaBanner = keyof typeof MOYA_BANNERS;
 const moyaBannerFor = (text: string): MoyaBanner => {
   if (/restaurant|scan(?:ning)?\s+(?:a\s+)?qr|qr\s+code/i.test(text)) return 'restaurant';
   if (/link|connect|pair|connected services/i.test(text)) return 'linking';
   if (/download|install|app store|huawei store/i.test(text)) return 'app';
+  if (/application status|track (?:my |an? )?application|latest (?:application )?update/i.test(text)) return 'applicationStatus';
+  if (/search(?:ing)? for (?:a )?biller|find (?:a |my )?biller|unregistered biller/i.test(text)) return 'billerSearch';
+  if (/prepaid electricity|electricity token|buy electricity/i.test(text)) return 'prepaidElectricity';
+  if (/payment history|payment record|receipt|proof of payment/i.test(text)) return 'paymentRecords';
+  if (/next step|loan request help|loan application help/i.test(text)) return 'loanNextSteps';
+  if (/bill due|due date|upcoming bill/i.test(text)) return 'billsDue';
+  if (/invite|referral|affiliate|share.{0,20}(?:app|xtra.?cash)/i.test(text)) return 'affiliateInvite';
+  if (/contact details|email address|mobile number|phone number/i.test(text)) return 'contactDetails';
+  if (/security|secure account|protect.{0,20}account|password|sign in|login/i.test(text)) return 'accountSecurity';
+  if (/add funds|fund wallet|wallet funding|deposit/i.test(text)) return 'walletFunding';
+  if (/xtra.?cash app|mobile app|web app|device/i.test(text)) return 'appExperience';
   if (/repay|repayment|arrears|settled|settlement/i.test(text)) return 'repayment';
   if (/campaign|promotion|promo|offer|discount|special/i.test(text)) return 'offers';
   if (/bill|electricity|water|prepaid|biller|utility/i.test(text)) return 'bills';
@@ -620,7 +642,7 @@ export class ChatIntegrationService {
   }
 
   private async moyaImageAsset(token: string, topic: MoyaBanner) {
-    const key = `moya.banner.${topic}`;
+    const key = `moya.banner.v2.${topic}`;
     const cached = await this.db.execute(sql`SELECT value->>'url' AS url FROM platform_settings WHERE key=${key} AND updated_at>now()-interval '20 days'`);
     const current = (cached.rows[0] as { url?: string } | undefined)?.url;
     if (current?.startsWith('https://')) return current;
