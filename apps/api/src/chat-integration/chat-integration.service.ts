@@ -453,9 +453,23 @@ export class ChatIntegrationService {
     if (!automationLive) return { processed: 0, remaining: 0, reason: 'automatic_replies_off' };
     await this.db.execute(sql`INSERT INTO moya_reply_outbox(inbound_message_id,conversation_id,recipient,reply_text,responses)
       SELECT m.id,c.id,regexp_replace(c.external_contact,'[^0-9]','','g'),
-        'Sorry, I missed your message earlier. I’m here now. Tell me what you need help with, or reply MENU to see available services.',
+        CASE
+          WHEN d.service='LOAN' AND d.step='CONTACT_CONSENT' THEN 'Sorry, I missed your message. Your loan enquiry is saved. May I use the email and mobile you provide for this enquiry? Reply YES or CANCEL.'
+          WHEN d.service='LOAN' AND d.step='EMAIL' THEN 'Sorry, I missed your message. Your loan enquiry is saved. What email address should we use?'
+          WHEN d.service='LOAN' AND d.step='MOBILE' THEN 'Sorry, I missed your message. Your loan enquiry is saved. What mobile number should we use?'
+          WHEN d.service='LOAN' AND d.step='AMOUNT' THEN 'Sorry, I missed your message. Your loan enquiry is saved. How much would you like to request in rand?'
+          WHEN d.service='LOAN' AND d.step='TERM' THEN 'Sorry, I missed your message. Your loan enquiry is saved. Over how many months would you like to repay?'
+          WHEN d.service='LOAN' AND d.step='PURPOSE' THEN 'Sorry, I missed your message. Your loan enquiry is saved. What is the loan for?'
+          WHEN d.service='LOAN' AND d.step='REVIEW' THEN 'Sorry, I missed your message. Your loan draft is saved. Reply SUBMIT to send it for lender review, or CANCEL. It has not been submitted yet.'
+          WHEN d.service='LOAN' AND d.step='SUBMITTED' THEN 'Your loan request is submitted. Sign in to XTRA-CASH to check its latest recorded status. Lender response times vary.'
+          WHEN d.service='BILL' AND d.step='BILL_SELECT' THEN 'Sorry, I missed your message. Reply PAY BILLS to review the bills available on your linked account. No payment has been made.'
+          WHEN d.service='BILL' AND d.step='BILL_CONFIRM' THEN 'Your bill-payment conversation was interrupted. Please check your XTRA-CASH bill history before trying again. I cannot confirm a payment from this message.'
+          WHEN d.service='BILL' AND d.step='SUBMITTED' THEN 'Please check your XTRA-CASH bill history for the latest payment status before trying again.'
+          ELSE 'Sorry, I missed your message earlier. I’m here now. Tell me what you need help with, or reply MENU to see available services.'
+        END,
         '[]'::jsonb
       FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+      LEFT JOIN moya_service_drafts d ON d.conversation_id=c.id
       WHERE m.provider='moya' AND m.source='LIVE' AND m.direction='INBOUND' AND c.state='OPEN'
         AND m.occurred_at BETWEEN now()-interval '1 hour' AND now()-interval '2 minutes'
         AND length(regexp_replace(c.external_contact,'[^0-9]','','g')) BETWEEN 8 AND 15

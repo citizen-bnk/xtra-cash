@@ -150,6 +150,18 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
       const recovered = (await db.execute(sql`SELECT reply_text FROM moya_reply_outbox WHERE inbound_message_id=${orphan.messageId}`)).rows[0];
       assert.match(recovered.reply_text, /missed your message earlier/i);
       assert.equal((await service.checkMoyaHealth()).unansweredCount, 0);
+      const contextOrphan = await service.storeMessage('moya', '27820000014', 'An older loan enquiry answer', 'TEXT', 'context-recovery-inbound-0', 'LIVE', 'INBOUND');
+      await db.execute(sql`UPDATE chat_messages SET occurred_at=now()-interval '4 minutes' WHERE id=${contextOrphan.messageId}`);
+      await db.execute(sql`INSERT INTO moya_service_drafts(conversation_id,service,step) VALUES(${contextOrphan.conversationId},'LOAN','EMAIL')
+        ON CONFLICT(conversation_id) DO UPDATE SET service='LOAN',step='EMAIL',updated_at=now()`);
+      const staleEmailAnswer = await service.storeMessage('moya', '27820000014', 'example@test.invalid', 'TEXT', 'context-recovery-inbound-1', 'LIVE', 'INBOUND');
+      await db.execute(sql`UPDATE chat_messages SET occurred_at=now()-interval '3 minutes' WHERE id=${staleEmailAnswer.messageId}`);
+      const contextProcessed = await service.processMoyaReplyOutbox();
+      const contextJobs = await db.execute(sql`SELECT status,reply_text FROM moya_reply_outbox WHERE inbound_message_id=${staleEmailAnswer.messageId}`);
+      assert.equal(contextProcessed.processed, 1, JSON.stringify({ contextProcessed, contextJobs: contextJobs.rows }));
+      const contextRecovery = (await db.execute(sql`SELECT reply_text FROM moya_reply_outbox WHERE inbound_message_id=${staleEmailAnswer.messageId}`)).rows[0];
+      assert.match(contextRecovery.reply_text, /What email address should we use/i, 'stale recovery must resume at the saved loan step');
+      assert.equal((await service.checkMoyaHealth()).unansweredCount, 0);
       let failBeforeTakeover = true;
       service.sendMoyaMessage = async (_token, to, body, responses) => {
         if (to === '27820000013' && failBeforeTakeover) { failBeforeTakeover = false; throw new Error('temporary Moya timeout'); }
@@ -162,7 +174,7 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
       const sendsBeforeNoStaleReply = sent.length;
       await service.processMoyaReplyOutbox();
       assert.equal(sent.length, sendsBeforeNoStaleReply, 'queued AI replies must stop after a human takes over');
-      assert.equal((await db.execute(sql`SELECT count(*)::int AS count FROM moya_health_checks`)).rows[0].count, 7);
+      assert.equal((await db.execute(sql`SELECT count(*)::int AS count FROM moya_health_checks`)).rows[0].count, 8);
     } finally { global.fetch = originalFetch; }
     await db.execute(sql`INSERT INTO marketing_members(user_id,marketing,location_enabled,consent_at) VALUES(${customer.id},true,false,now())`);
     await service.setMoyaOutreach(actor, true);
@@ -207,6 +219,6 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
     assert.equal((await db.execute(sql`SELECT count(*)::int AS count FROM activity_notifications WHERE event_key LIKE 'moya-followup-closed:%'`)).rows[0].count, 1);
     await service.storeMessage('moya', '27820000010', 'I am back', 'TEXT', 'followup-return', 'LIVE', 'INBOUND');
     assert.equal((await db.execute(sql`SELECT state FROM chat_conversations WHERE id=${followup.conversationId}`)).rows[0].state, 'OPEN');
-    console.log('PASS: question-led chat, durable reply retry and stale-message recovery, delivery-aware health, service-flow switching, relevant quick menus, one-time link, privacy isolation, human takeover, three service follow-ups and closure, staff copilot, approved campaigns, verified bill gate, marketing opt-in, dedupe, STOP and revocation.');
+    console.log('PASS: question-led chat, durable reply retry, context-aware stale-message recovery, delivery-aware health, service-flow switching, relevant quick menus, one-time link, privacy isolation, human takeover, three service follow-ups and closure, staff copilot, approved campaigns, verified bill gate, marketing opt-in, dedupe, STOP and revocation.');
   } finally { await pg.close(); }
 })().catch(error => { console.error(error.stack); process.exitCode = 1; });
