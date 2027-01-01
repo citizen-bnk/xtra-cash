@@ -129,12 +129,119 @@ export class ChatIntegrationService {
     return MOYA_ACTIONS.map(action => ({ ...action, mode: visible.get(LAUNCH_FEATURES[action.feature].category) === false ? 'HIDDEN' as LaunchMode : modes.get(action.feature) ?? 'HIDDEN' as LaunchMode }));
   }
 
-  private async moyaGuidedReply(conversationId: string, input: string, actions: Awaited<ReturnType<ChatIntegrationService['moyaActions']>>) {
+  private async moyaThreadReply(conversationId: string, input: string, actions: Awaited<ReturnType<ChatIntegrationService['moyaActions']>>) {
+    const answer = input.trim();
+    const reply = (body: string, responses: string[] = []) => ({ reply: body, needsHuman: false, responses });
+    const listed = await this.db.execute(sql`SELECT id,thread_number AS number,label,service,state FROM moya_conversation_threads
+      WHERE conversation_id=${conversationId} AND state<>'CLOSED' ORDER BY thread_number`);
+    const threads = listed.rows as Array<{id:string;number:number;label:string;service:string|null;state:string}>;
+    const menu = () => reply(`Your saved topics are ${threads.map(t => `${t.number}. ${t.label} (${t.state.toLowerCase()})`).join('; ')}. Reply THREAD followed by a number to switch, or NEW THREAD to start a separate topic.`, ['THREADS','NEW THREAD']);
+    if (/^(threads|list threads|my topics)$/i.test(answer)) return { response: menu(), threadId: null };
+    const closeMatch = /^close\s+(\d{1,2})$/i.exec(answer);
+    if (closeMatch) {
+      const target = threads.find(t => t.number === Number(closeMatch[1]));
+      if (!target) return { response: reply('I could not find that topic. Reply THREADS to see your saved topics.'), threadId: null };
+      await this.db.execute(sql`UPDATE moya_conversation_threads SET state='CLOSED',updated_at=now() WHERE id=${target.id}`);
+      await this.db.execute(sql`DELETE FROM moya_service_drafts WHERE thread_id=${target.id}`);
+      const next = threads.find(t => t.id !== target.id);
+      await this.db.execute(sql`UPDATE chat_conversations SET active_thread_id=${next?.id ?? null},updated_at=now() WHERE id=${conversationId}`);
+      return { response: reply(`Closed ${target.label}. Your other saved topics are still available.`, ['THREADS','NEW THREAD']), threadId: null };
+    }
+    if (/^thread\s+(\d{1,2})$/i.test(answer)) {
+      const number = Number(/^thread\s+(\d{1,2})$/i.exec(answer)?.[1]);
+      const selected = threads.find(t => t.number === number);
+      if (!selected) return { response: reply('I could not find that saved topic. Reply THREADS to see the available topics.'), threadId: null };
+      await this.db.execute(sql`UPDATE chat_conversations SET active_thread_id=${selected.id},updated_at=now() WHERE id=${conversationId}`);
+      const draft = (await this.db.execute(sql`SELECT step,service FROM moya_service_drafts WHERE thread_id=${selected.id}`)).rows[0] as {step:string;service:string}|undefined;
+      const response = draft
+        ? reply(`Returning to ${selected.label}. Your saved step is ${draft.step.replaceAll('_',' ').toLowerCase()}. You can continue here, or ask another question.`, ['CONTINUE','THREADS'])
+        : reply(`Returning to ${selected.label}. What would you like to do next?`, ['Get Cash','Pay Bills','THREADS']);
+      return { response, threadId: selected.id };
+    }
+    const explicit = actions.find(item => item.label.toLowerCase() === answer.toLowerCase());
+    const loanLive = actions.find(item => item.feature === 'personalLoans')?.mode === 'LIVE';
+    const billLive = actions.find(item => item.feature === 'billPayments')?.mode === 'LIVE';
+    const intentService = (explicit?.feature === 'personalLoans' && loanLive) || (loanLive && /\b(get cash|loan|borrow|borrowing)\b/i.test(answer)) ? 'LOAN'
+      : (explicit?.feature === 'billPayments' && billLive) || (billLive && /\b(pay bills|bill payment|utility bill)\b/i.test(answer)) ? 'BILL' : null;
+    const forceNew = /^(new thread|new topic|start over)$/i.test(answer);
+    const activeQuery = await this.db.execute(sql`SELECT active_thread_id AS id FROM chat_conversations WHERE id=${conversationId}`);
+    const activeThreadId = (activeQuery.rows[0] as {id:string|null}|undefined)?.id;
+    let selected = threads.find(t => t.id === activeThreadId);
+    if (forceNew) selected = undefined;
+    if (intentService) {
+      selected = selected?.service === intentService && selected.state !== 'CLOSED'
+        ? selected
+        : threads.find(t => t.service === intentService && t.state !== 'CLOSED');
+    }
+    if (!intentService && !forceNew && !/^(menu|home|help|hi|hello|hey|start|threads|list threads|my topics)$/i.test(answer)) {
+      const matches = await this.db.execute(sql`SELECT t.id,t.thread_number AS number,t.label,t.service,d.step
+        FROM moya_conversation_threads t JOIN moya_service_drafts d ON d.thread_id=t.id
+        WHERE t.conversation_id=${conversationId} AND t.state<>'CLOSED' AND (
+          (d.step='EMAIL' AND ${answer} ~* '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$') OR
+          (d.step='MOBILE' AND ${answer} ~ '^(0[6-8][0-9]{8}|(\\+?27)[6-8][0-9]{8})$') OR
+          (d.step='AMOUNT' AND ${answer} ~* '^R?[0-9,]+(\\.[0-9]{1,2})?$') OR
+          (d.step='TERM' AND ${answer} ~ '^[0-9]{1,2}$') OR
+          (d.step='PURPOSE' AND lower(d.purpose)=lower(${answer})) OR
+          (d.step='REVIEW' AND lower(${answer}) IN ('submit','cancel','sign in','create account','download app')) OR
+          (d.step='CONTACT_CONSENT' AND lower(${answer}) IN ('yes','no','cancel')) OR
+          (d.step='BILL_SELECT' AND lower(${answer}) ~ '^pay [1-3]$') OR
+          (d.step='BILL_CONFIRM' AND lower(${answer}) IN ('confirm','cancel'))
+        ) ORDER BY t.updated_at DESC`);
+      if (matches.rows.length === 1) selected = threads.find(t => t.id === (matches.rows[0] as {id:string}).id);
+      else if (matches.rows.length > 1) return { response: menu(), threadId: null };
+    }
+    const statusInquiry = /^(status|check status)$/i.test(answer) && selected?.service === 'LOAN';
+    const separateQuestion = !intentService && !forceNew && !statusInquiry && selected?.service && selected.service !== 'GENERAL'
+      && (/\?/.test(answer) || /\b(wallet|balance|documents|verification|kyc|password|sign in|login|account link|campaign|promotion|discount)\b/i.test(answer));
+    if (separateQuestion) {
+      selected = threads.find(t => t.service === 'GENERAL' && t.state !== 'CLOSED');
+    }
+    if (!selected && !intentService && !forceNew && !separateQuestion) {
+      const open = threads.filter(t => t.state !== 'CLOSED');
+      if (open.length > 1 && !/^(menu|home|help|hi|hello|hey|start)$/i.test(answer)) {
+        const matches = await this.db.execute(sql`SELECT t.id,t.thread_number AS number,t.label,t.service,d.step
+          FROM moya_conversation_threads t JOIN moya_service_drafts d ON d.thread_id=t.id
+          WHERE t.conversation_id=${conversationId} AND t.state<>'CLOSED' AND (
+            (d.step='EMAIL' AND ${answer} ~* '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$') OR
+            (d.step='MOBILE' AND ${answer} ~ '^(0[6-8][0-9]{8}|(\\+?27)[6-8][0-9]{8})$') OR
+            (d.step='AMOUNT' AND ${answer} ~* '^R?[0-9,]+(\\.[0-9]{1,2})?$') OR
+            (d.step='TERM' AND ${answer} ~ '^[0-9]{1,2}$') OR
+            (d.step='PURPOSE' AND lower(d.purpose)=lower(${answer})) OR
+            (d.step='REVIEW' AND lower(${answer}) IN ('submit','cancel','sign in','create account','download app')) OR
+            (d.step='CONTACT_CONSENT' AND lower(${answer}) IN ('yes','no','cancel')) OR
+            (d.step='BILL_SELECT' AND lower(${answer}) ~ '^pay [1-3]$') OR
+            (d.step='BILL_CONFIRM' AND lower(${answer}) IN ('confirm','cancel'))
+          ) ORDER BY t.updated_at DESC`);
+        if (matches.rows.length === 1) selected = threads.find(t => t.id === (matches.rows[0] as {id:string}).id);
+        else if (matches.rows.length > 1) return { response: menu(), threadId: null };
+        else return { response: reply(`I have ${open.length} saved topics and could not tell which one you meant. Reply THREADS to see them and choose the number to resume.` , ['THREADS']), threadId: null };
+      }
+    }
+    if (!selected) {
+      if (threads.length >= 10) return { response: reply('You have 10 open saved topics. Reply THREADS, then close a topic with CLOSE followed by its number before starting another.'), threadId: null };
+      const latest = await this.db.execute(sql`SELECT COALESCE(MAX(thread_number),0)::int AS number FROM moya_conversation_threads WHERE conversation_id=${conversationId}`);
+      const number = Number((latest.rows[0] as {number:number}).number) + 1;
+      const label = intentService === 'LOAN' ? 'Loan request' : intentService === 'BILL' ? 'Bill payment' : forceNew ? 'New topic' : 'General help';
+      const service = intentService ?? 'GENERAL';
+      const inserted = await this.db.execute(sql`INSERT INTO moya_conversation_threads(conversation_id,thread_number,label,service,state)
+        VALUES(${conversationId},${number},${label},${service},'ACTIVE') RETURNING id`);
+      selected = { id:(inserted.rows[0] as {id:string}).id,number,label,service,state:'ACTIVE' };
+      if (forceNew) {
+        await this.db.execute(sql`UPDATE chat_conversations SET active_thread_id=${selected.id},updated_at=now() WHERE id=${conversationId}`);
+        return { response: reply(`Started ${label}. You can ask your question here, or switch topics whenever you need.`, ['Get Cash','Pay Bills','THREADS']), threadId: selected.id };
+      }
+    }
+    await this.db.execute(sql`UPDATE chat_conversations SET active_thread_id=${selected.id},updated_at=now() WHERE id=${conversationId}`);
+    return { response: null, threadId: selected.id };
+  }
+
+  private async moyaGuidedReply(conversationId: string, threadId: string, input: string, actions: Awaited<ReturnType<ChatIntegrationService['moyaActions']>>) {
     const answer = input.trim();
     const action = actions.find(item => item.label.toLowerCase() === answer.toLowerCase());
     const reply = (body: string, responses: string[] = []) => ({ reply: body, needsHuman: false, responses });
     if (/^cancel$/i.test(answer)) {
-      await this.db.execute(sql`DELETE FROM moya_service_drafts WHERE conversation_id=${conversationId}`);
+      await this.db.execute(sql`UPDATE moya_conversation_threads SET state='CLOSED',updated_at=now() WHERE id=${threadId}`);
+      await this.db.execute(sql`DELETE FROM moya_service_drafts WHERE thread_id=${threadId}`);
       return reply('I cancelled this draft. What would you like to do next?', actions.filter(item => item.mode === 'LIVE').map(item => item.label));
     }
     if (/^(menu|home)$/i.test(answer)) {
@@ -142,16 +249,21 @@ export class ChatIntegrationService {
     }
     if (action && action.mode === 'LIVE' && (action.feature === 'personalLoans' || action.feature === 'billPayments')) {
       const service = action.feature === 'personalLoans' ? 'LOAN' : 'BILL';
-      await this.db.execute(sql`INSERT INTO moya_service_drafts(conversation_id,service,step) VALUES(${conversationId},${service},${service === 'LOAN' ? 'CONTACT_CONSENT' : 'BILL_SELECT'})
-        ON CONFLICT(conversation_id) DO UPDATE SET service=EXCLUDED.service,step=EXCLUDED.step,application_key=gen_random_uuid()::text,
+      const existing = await this.db.execute(sql`SELECT step FROM moya_service_drafts WHERE thread_id=${threadId}`);
+      if (existing.rows.length && (existing.rows[0] as {step:string}).step !== 'SUBMITTED') {
+        return reply(`Your ${service === 'LOAN' ? 'loan request' : 'bill payment'} topic is already saved here. Reply CONTINUE to resume it, or THREADS to switch topics.`, ['CONTINUE','THREADS']);
+      }
+      await this.db.execute(sql`UPDATE moya_conversation_threads SET label=${service === 'LOAN' ? 'Loan request' : 'Bill payment'},service=${service},state='ACTIVE',updated_at=now() WHERE id=${threadId}`);
+      await this.db.execute(sql`INSERT INTO moya_service_drafts(conversation_id,thread_id,service,step) VALUES(${conversationId},${threadId},${service},${service === 'LOAN' ? 'CONTACT_CONSENT' : 'BILL_SELECT'})
+        ON CONFLICT(thread_id) DO UPDATE SET service=EXCLUDED.service,step=EXCLUDED.step,application_key=gen_random_uuid()::text,
           claimed_email=NULL,claimed_mobile=NULL,amount_cents=NULL,term_months=NULL,purpose=NULL,bill_id=NULL,application_id=NULL,
           last_status_notified=NULL,status_feedback_sent_at=NULL,consent_at=NULL,submitted_at=NULL,updated_at=now()`);
       return service === 'LOAN' ? reply('Let’s prepare your loan request here in Moya, one question at a time. May I save the email and mobile number you give for this enquiry? Reply YES to continue.', ['YES', 'CANCEL'])
-        : this.moyaBillChoices(conversationId);
+        : this.moyaBillChoices(conversationId,threadId);
     }
     const found = await this.db.execute(sql`SELECT service,step,application_key AS "applicationKey",claimed_email AS "claimedEmail",claimed_mobile AS "claimedMobile",
       amount_cents AS "amountCents",term_months AS "termMonths",purpose,bill_id AS "billId",application_id AS "applicationId",
-      status_feedback_sent_at AS "statusFeedbackSentAt" FROM moya_service_drafts WHERE conversation_id=${conversationId}`);
+      status_feedback_sent_at AS "statusFeedbackSentAt" FROM moya_service_drafts WHERE thread_id=${threadId}`);
     const draft = found.rows[0] as { service: 'LOAN' | 'BILL'; step: string; applicationKey: string; claimedEmail: string | null; claimedMobile: string | null; amountCents: number | null; termMonths: number | null; purpose: string | null; billId: string | null; applicationId: string | null; statusFeedbackSentAt: Date | string | null } | undefined;
     const surveyRating = /^[1-5]$/.exec(answer)?.[0];
     if (surveyRating) {
@@ -175,42 +287,46 @@ export class ChatIntegrationService {
       return current ? reply(`Latest recorded status for ${draft.applicationId}: ${current.replaceAll('_',' ').toLowerCase()}. Lender response times vary; there is no confirmed decision time yet. This status is not a loan approval.`) : reply('I could not find a current application status. Please sign in to XTRA-CASH or ask for a support person.');
     }
     const active = actions.find(item => item.feature === (draft.service === 'LOAN' ? 'personalLoans' : 'billPayments'))?.mode === 'LIVE';
-    if (!active) return reply('This service is unavailable right now. Your draft is saved; no application or payment was submitted.');
-    if (draft.service === 'BILL') return this.moyaBillStep(conversationId, answer, draft);
+    if (!active) {
+      const otherActions = actions.filter(item => item.mode === 'LIVE' && item.feature !== (draft.service === 'LOAN' ? 'personalLoans' : 'billPayments')).map(item => item.label);
+      const serviceName = draft.service === 'LOAN' ? 'new loan requests' : 'bill payments';
+      return reply(`I’ve paused this ${draft.service === 'LOAN' ? 'loan' : 'bill'} topic because ${serviceName} are temporarily unavailable. Your saved draft is unchanged, and nothing was submitted or paid. You can ask another question now, or reply THREADS to switch topics.`, [...otherActions.slice(0,2),'THREADS']);
+    }
+    if (draft.service === 'BILL') return this.moyaBillStep(conversationId, threadId, answer, draft);
     if (draft.step === 'CONTACT_CONSENT') {
       if (!/^yes$/i.test(answer)) return reply('Please reply YES to save contact details for this enquiry, or CANCEL to stop.', ['YES', 'CANCEL']);
-      await this.db.execute(sql`UPDATE moya_service_drafts SET step='EMAIL',consent_at=now(),updated_at=now() WHERE conversation_id=${conversationId}`);
+      await this.db.execute(sql`UPDATE moya_service_drafts SET step='EMAIL',consent_at=now(),updated_at=now() WHERE thread_id=${threadId}`);
       return reply('What email address should we use for your XTRA-CASH enquiry?');
     }
     if (draft.step === 'EMAIL') {
       const email = answer.toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return reply('Please enter a valid email address, or CANCEL.');
-      await this.db.execute(sql`UPDATE moya_service_drafts SET claimed_email=${email},step='MOBILE',updated_at=now() WHERE conversation_id=${conversationId}`);
+      await this.db.execute(sql`UPDATE moya_service_drafts SET claimed_email=${email},step='MOBILE',updated_at=now() WHERE thread_id=${threadId}`);
       return reply('What mobile number should we use? Enter a South African number starting with 0 or +27.');
     }
     if (draft.step === 'MOBILE') {
       const digits = answer.replace(/[^\d]/g, '');
       const mobile = /^0[6-8]\d{8}$/.test(digits) ? `27${digits.slice(1)}` : digits;
       if (!/^27[6-8]\d{8}$/.test(mobile)) return reply('Please enter a valid South African mobile number, or CANCEL.');
-      await this.db.execute(sql`UPDATE moya_service_drafts SET claimed_mobile=${mobile},step='AMOUNT',updated_at=now() WHERE conversation_id=${conversationId}`);
+      await this.db.execute(sql`UPDATE moya_service_drafts SET claimed_mobile=${mobile},step='AMOUNT',updated_at=now() WHERE thread_id=${threadId}`);
       return reply('How much cash would you like to request in rand? Enter a number from R100 to R100,000.');
     }
     if (draft.step === 'AMOUNT') {
       const amount = Number(answer.replace(/[R,\s]/gi, ''));
       if (!Number.isFinite(amount) || amount < 100 || amount > 100000 || Math.round(amount * 100) !== amount * 100) return reply('Enter an amount from R100 to R100,000, for example 1500.');
-      await this.db.execute(sql`UPDATE moya_service_drafts SET amount_cents=${Math.round(amount * 100)},step='TERM',updated_at=now() WHERE conversation_id=${conversationId}`);
+      await this.db.execute(sql`UPDATE moya_service_drafts SET amount_cents=${Math.round(amount * 100)},step='TERM',updated_at=now() WHERE thread_id=${threadId}`);
       return reply('Over how many months would you like to repay? Choose 1 to 24 months.');
     }
     if (draft.step === 'TERM') {
       const months = Number(answer);
       if (!Number.isInteger(months) || months < 1 || months > 24) return reply('Enter a whole number from 1 to 24 months.');
-      await this.db.execute(sql`UPDATE moya_service_drafts SET term_months=${months},step='PURPOSE',updated_at=now() WHERE conversation_id=${conversationId}`);
+      await this.db.execute(sql`UPDATE moya_service_drafts SET term_months=${months},step='PURPOSE',updated_at=now() WHERE thread_id=${threadId}`);
       return reply('What is the loan for? Choose Home & repairs, Education, Medical, Transport, Debt consolidation or Other.', ['Home & repairs', 'Education', 'Medical', 'Transport', 'Other']);
     }
     if (draft.step === 'PURPOSE') {
       const purpose = ['Home & repairs', 'Education', 'Medical', 'Transport', 'Debt consolidation', 'Other'].find(value => value.toLowerCase() === answer.toLowerCase());
       if (!purpose) return reply('Please choose Home & repairs, Education, Medical, Transport, Debt consolidation or Other.');
-      await this.db.execute(sql`UPDATE moya_service_drafts SET purpose=${purpose},step='REVIEW',updated_at=now() WHERE conversation_id=${conversationId}`);
+      await this.db.execute(sql`UPDATE moya_service_drafts SET purpose=${purpose},step='REVIEW',updated_at=now() WHERE thread_id=${threadId}`);
       return reply(`Draft: R${((draft.amountCents ?? 0) / 100).toFixed(2)} over ${draft.termMonths} months for ${purpose}. This is a request, not approval or an offer. By replying SUBMIT, you consent to send this request and your verified profile to XTRA-CASH's accredited lenders for review. Your XTRA-CASH account must be linked and its profile complete. Reply SUBMIT or CANCEL.`, ['SUBMIT', 'CANCEL']);
     }
     if (draft.step === 'REVIEW') {
@@ -232,7 +348,7 @@ export class ChatIntegrationService {
       try {
         application = await this.personalLoans.apply(linked, { amountCents: draft.amountCents, termMonths: draft.termMonths, purpose: draft.purpose ?? 'Other', consent: true, idempotencyKey: `moya-${draft.applicationKey}` });
       } catch { return reply('Your request is saved, but could not be submitted. Complete your verified profile, income, expenses and required documents in XTRA-CASH, then return and reply SUBMIT. No new request was confirmed.'); }
-      await this.db.execute(sql`UPDATE moya_service_drafts SET step='SUBMITTED',application_id=${application.id},last_status_notified=${application.status ?? 'SUBMITTED'},status_feedback_sent_at=NULL,submitted_at=now(),updated_at=now() WHERE conversation_id=${conversationId}`);
+      await this.db.execute(sql`UPDATE moya_service_drafts SET step='SUBMITTED',application_id=${application.id},last_status_notified=${application.status ?? 'SUBMITTED'},status_feedback_sent_at=NULL,submitted_at=now(),updated_at=now() WHERE thread_id=${threadId}`);
       await this.db.execute(sql`INSERT INTO moya_application_status_tracking(application_id,conversation_id,last_status_notified)
         VALUES(${application.id},${conversationId},${application.status ?? 'SUBMITTED'}) ON CONFLICT(application_id,conversation_id) DO NOTHING`);
       return reply(`Your loan request was submitted. Reference: ${application.id}. Current status: SUBMITTED. I’ll check for a status update within 5 minutes. Lender response times vary, so I can’t promise a decision time. No loan has been approved or paid out.`);
@@ -247,7 +363,7 @@ export class ChatIntegrationService {
     return row ? { id: row.id, email: row.email, roles: row.roles } : null;
   }
 
-  private async moyaBillChoices(conversationId: string) {
+  private async moyaBillChoices(conversationId: string, threadId: string) {
     const reply = (body: string, responses: string[] = []) => ({ reply: body, needsHuman: false, responses });
     const linked = await this.moyaLinkedUser(conversationId);
     if (!linked) return reply(`To see your bills in Moya, first sign in and link this chat: ${moyaSignInUrl()}. Then reply PAY BILLS again. No payment has been made.`);
@@ -257,7 +373,7 @@ export class ChatIntegrationService {
     return reply(`Choose a bill: ${due.map((item, index) => `${index + 1}. ${item.biller_name} ${item.account_reference_masked} — R${(Number(item.outstanding_cents) / 100).toFixed(2)}`).join(' | ')}. Reply PAY 1, PAY 2 or PAY 3.`, due.map((_, index) => `PAY ${index + 1}`));
   }
 
-  private async moyaBillStep(conversationId: string, answer: string, draft: { step: string; billId: string | null }) {
+  private async moyaBillStep(conversationId: string, threadId: string, answer: string, draft: { step: string; billId: string | null }) {
     const reply = (body: string, responses: string[] = []) => ({ reply: body, needsHuman: false, responses });
     const linked = await this.moyaLinkedUser(conversationId);
     if (!linked) return reply(`Link your signed-in XTRA-CASH account at ${moyaSignInUrl()}, then reply PAY BILLS. No payment has been made.`);
@@ -265,10 +381,10 @@ export class ChatIntegrationService {
     const due = accounts.filter(item => item.bill_id && ['DUE','OVERDUE'].includes(item.bill_status ?? '') && Number(item.outstanding_cents) > 0).slice(0, 3);
     if (draft.step === 'BILL_SELECT') {
       const choice = /^PAY ([1-3])$/i.exec(answer)?.[1];
-      if (!choice) return this.moyaBillChoices(conversationId);
+      if (!choice) return this.moyaBillChoices(conversationId,threadId);
       const bill = due[Number(choice) - 1];
-      if (!bill?.bill_id) return this.moyaBillChoices(conversationId);
-      await this.db.execute(sql`UPDATE moya_service_drafts SET bill_id=${bill.bill_id},step='BILL_CONFIRM',updated_at=now() WHERE conversation_id=${conversationId}`);
+      if (!bill?.bill_id) return this.moyaBillChoices(conversationId,threadId);
+      await this.db.execute(sql`UPDATE moya_service_drafts SET bill_id=${bill.bill_id},step='BILL_CONFIRM',updated_at=now() WHERE thread_id=${threadId}`);
       return reply(`Confirm payment of R${(Number(bill.outstanding_cents) / 100).toFixed(2)} from your wallet to ${bill.biller_name} (${bill.account_reference_masked}). Reply CONFIRM to pay or CANCEL.`, ['CONFIRM', 'CANCEL']);
     }
     if (draft.step === 'BILL_CONFIRM') {
@@ -277,10 +393,11 @@ export class ChatIntegrationService {
       if (!bill?.bill_id || !this.billers) return reply('This bill is no longer payable. No payment has been made.');
       let payment: { id: string };
       try {
-        const key = await this.db.execute(sql`SELECT application_key FROM moya_service_drafts WHERE conversation_id=${conversationId}`);
+        const key = await this.db.execute(sql`SELECT application_key FROM moya_service_drafts WHERE thread_id=${threadId}`);
         payment = await this.billers.payFromWallet(linked, bill.bill_id, `moya-${(key.rows[0] as { application_key: string }).application_key}`);
       } catch { return reply('The payment could not be completed. No payment is confirmed. Check your wallet balance or the bill connection in XTRA-CASH before trying again.'); }
-      await this.db.execute(sql`UPDATE moya_service_drafts SET step='SUBMITTED',submitted_at=now(),updated_at=now() WHERE conversation_id=${conversationId}`).catch(() => undefined);
+      await this.db.execute(sql`UPDATE moya_service_drafts SET step='SUBMITTED',submitted_at=now(),updated_at=now() WHERE thread_id=${threadId}`).catch(() => undefined);
+      await this.db.execute(sql`UPDATE moya_conversation_threads SET state='WAITING',updated_at=now() WHERE id=${threadId}`);
       return reply(`Payment recorded. Reference: ${payment.id}. Check your XTRA-CASH wallet and bill history for the receipt.`);
     }
     return reply('This bill flow is complete. Send PAY BILLS to check another bill, or MENU for services.');
@@ -358,31 +475,36 @@ export class ChatIntegrationService {
         return MOYA_ACTIONS.map(action => ({ ...action, mode: 'HIDDEN' as LaunchMode }));
       });
       const selected = actions.find(action => action.label.toLowerCase() === body.trim().toLowerCase());
-      const guided = !stopNudges && !linkCode && type === 'TEXT' ? await this.moyaGuidedReply(stored.conversationId, body, actions) : null;
+      const threadResult = !stopNudges && !linkCode && type === 'TEXT' ? await this.moyaThreadReply(stored.conversationId, body, actions) : null;
+      const threadId = threadResult?.threadId ?? null;
+      if (threadId) await this.db.execute(sql`INSERT INTO moya_thread_messages(thread_id,message_id) VALUES(${threadId},${inboundMessageId}) ON CONFLICT(message_id) DO NOTHING`);
+      const guided = threadId && !threadResult?.response ? await this.moyaGuidedReply(stored.conversationId, threadId, body, actions) : null;
       const selectedReply = selected ? { reply: selected.mode === 'LIVE'
         ? `${selected.label} is available. Sign in to continue: ${selected.url}`
-        : selected.mode === 'MAINTENANCE' ? `${selected.label} is temporarily unavailable. Please try again later.`
+        : selected.mode === 'MAINTENANCE' ? `${selected.label} is temporarily paused on the XTRA-CASH platform. Please try again later. Your saved work is unchanged.`
         : selected.mode === 'OFF' ? `${selected.label} is coming soon. Please choose another available service.`
         : 'That service is not available right now. Please choose another option.', needsHuman: false } : null;
       const assistant = stopNudges
         ? { reply: 'Moya follow-up messages and promotions are off for this conversation. You can still message us whenever you need help.', needsHuman: false }
         : linkCode
         ? { reply: await this.redeemMoyaLink(stored.conversationId, linkCode), needsHuman: false }
+        : threadResult?.response
+        ? threadResult.response
         : guided
         ? guided
         : selectedReply
         ? selectedReply
         : type !== 'TEXT'
         ? { reply: 'Thanks for sharing. To protect your privacy, please upload documents or images through the signed-in XTRA-CASH app so they can be saved securely to your vault.', needsHuman: false }
-        : await this.generateMoyaReply(body, await this.moyaContext(stored.conversationId, stored.messageId), await this.moyaAccountContext(stored.conversationId), await this.moyaCampaignContext(stored.conversationId), actions.find(action => action.feature === 'personalLoans')?.mode, actions);
+        : await this.generateMoyaReply(body, await this.moyaContext(stored.conversationId, stored.messageId, threadId), await this.moyaAccountContext(stored.conversationId), await this.moyaCampaignContext(stored.conversationId), actions.find(action => action.feature === 'personalLoans')?.mode, actions);
       const reply = assistant.needsHuman
         ? 'I’m connecting you with the XTRA-CASH support team. They’ll continue here shortly.'
         : assistant.reply;
       const showMenu = !assistant.needsHuman && !stopNudges && !linkCode && type === 'TEXT' && /^(hi|hello|hey|good (morning|afternoon|evening)|start|help|menu)[!. ]*$/i.test(body.trim());
       const responses = (assistant as { responses?: string[] }).responses;
-      const replyResponses = guided?.responses ?? responses ?? (showMenu ? actions.filter(action => action.mode === 'LIVE').map(action => action.label) : []);
-      const queuedReply = await this.db.execute(sql`INSERT INTO moya_reply_outbox(inbound_message_id,conversation_id,recipient,reply_text,responses)
-        VALUES(${inboundMessageId},${stored.conversationId},${recipient},${reply},${JSON.stringify(replyResponses)}::jsonb)
+      const replyResponses = guided?.responses ?? (threadResult?.response as {responses?:string[]}|undefined)?.responses ?? responses ?? (showMenu ? actions.filter(action => action.mode === 'LIVE').map(action => action.label) : []);
+      const queuedReply = await this.db.execute(sql`INSERT INTO moya_reply_outbox(inbound_message_id,conversation_id,thread_id,recipient,reply_text,responses)
+        VALUES(${inboundMessageId},${stored.conversationId},${threadId},${recipient},${reply},${JSON.stringify(replyResponses)}::jsonb)
         ON CONFLICT(inbound_message_id) DO UPDATE SET updated_at=moya_reply_outbox.updated_at
         RETURNING id,status`);
       const replyJob = queuedReply.rows[0] as { id: string; status: string };
@@ -414,14 +536,15 @@ export class ChatIntegrationService {
         FOR UPDATE OF o SKIP LOCKED
       ) UPDATE moya_reply_outbox o SET status='SENDING',attempt_count=o.attempt_count+1,claimed_at=now(),updated_at=now()
         FROM due WHERE o.id=due.id
-        RETURNING o.id,o.conversation_id AS "conversationId",o.recipient,o.reply_text AS "replyText",o.responses,o.attempt_count AS "attemptCount"`);
-    const job = claimed.rows[0] as { id: string; conversationId: string; recipient: string; replyText: string; responses: string[]; attemptCount: number } | undefined;
+        RETURNING o.id,o.conversation_id AS "conversationId",o.thread_id AS "threadId",o.recipient,o.reply_text AS "replyText",o.responses,o.attempt_count AS "attemptCount"`);
+    const job = claimed.rows[0] as { id: string; conversationId: string; threadId: string|null; recipient: string; replyText: string; responses: string[]; attemptCount: number } | undefined;
     if (!job) return false;
     try {
       const token = process.env.XTRA_CHAT_MOYA_API_TOKEN?.trim();
       if (!token) throw new Error('Moya token unavailable');
       const messageId = await this.sendMoyaMessage(token, job.recipient, job.replyText, job.responses, true);
-      await this.storeMessage('moya', job.recipient, job.replyText, 'TEXT', messageId ?? `reply-${job.id}`, 'LIVE', 'OUTBOUND', 'SENT');
+      const stored = await this.storeMessage('moya', job.recipient, job.replyText, 'TEXT', messageId ?? `reply-${job.id}`, 'LIVE', 'OUTBOUND', 'SENT');
+      if (job.threadId && stored.messageId) await this.db.execute(sql`INSERT INTO moya_thread_messages(thread_id,message_id) VALUES(${job.threadId},${stored.messageId}) ON CONFLICT(message_id) DO NOTHING`);
       await this.db.execute(sql`UPDATE moya_reply_outbox SET status='SENT',sent_at=now(),claimed_at=NULL,last_error_type=NULL,updated_at=now() WHERE id=${job.id}`);
       await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,last_outbound_at,updated_at) VALUES('moya','UNKNOWN',now(),now())
         ON CONFLICT(provider) DO UPDATE SET last_outbound_at=now(),last_reply_failure_at=NULL,updated_at=now()`);
@@ -451,11 +574,26 @@ export class ChatIntegrationService {
     }
     const automationLive = await this.launchControls.assertLive('moyaAutomation').then(() => true).catch(() => false);
     if (!automationLive) return { processed: 0, remaining: 0, reason: 'automatic_replies_off' };
-    await this.db.execute(sql`INSERT INTO moya_reply_outbox(inbound_message_id,conversation_id,recipient,reply_text,responses)
-      SELECT m.id,c.id,regexp_replace(c.external_contact,'[^0-9]','','g'),
-        'Sorry, I missed your message earlier. I’m here now. Tell me what you need help with, or reply MENU to see available services.',
+    await this.db.execute(sql`INSERT INTO moya_reply_outbox(inbound_message_id,conversation_id,thread_id,recipient,reply_text,responses)
+      SELECT m.id,c.id,tm.thread_id,regexp_replace(c.external_contact,'[^0-9]','','g'),
+        CASE
+          WHEN d.service='LOAN' AND d.step='CONTACT_CONSENT' THEN 'Sorry, I missed your message. Your loan enquiry is saved. May I use the email and mobile you provide for this enquiry? Reply YES or CANCEL.'
+          WHEN d.service='LOAN' AND d.step='EMAIL' THEN 'Sorry, I missed your message. Your loan enquiry is saved. What email address should we use?'
+          WHEN d.service='LOAN' AND d.step='MOBILE' THEN 'Sorry, I missed your message. Your loan enquiry is saved. What mobile number should we use?'
+          WHEN d.service='LOAN' AND d.step='AMOUNT' THEN 'Sorry, I missed your message. Your loan enquiry is saved. How much would you like to request in rand?'
+          WHEN d.service='LOAN' AND d.step='TERM' THEN 'Sorry, I missed your message. Your loan enquiry is saved. Over how many months would you like to repay?'
+          WHEN d.service='LOAN' AND d.step='PURPOSE' THEN 'Sorry, I missed your message. Your loan enquiry is saved. What is the loan for?'
+          WHEN d.service='LOAN' AND d.step='REVIEW' THEN 'Sorry, I missed your message. Your loan draft is saved. Reply SUBMIT to send it for lender review, or CANCEL. It has not been submitted yet.'
+          WHEN d.service='LOAN' AND d.step='SUBMITTED' THEN 'Your loan request is submitted. Sign in to XTRA-CASH to check its latest recorded status. Lender response times vary.'
+          WHEN d.service='BILL' AND d.step='BILL_SELECT' THEN 'Sorry, I missed your message. Reply PAY BILLS to review the bills available on your linked account. No payment has been made.'
+          WHEN d.service='BILL' AND d.step='BILL_CONFIRM' THEN 'Your bill-payment conversation was interrupted. Please check your XTRA-CASH bill history before trying again. I cannot confirm a payment from this message.'
+          WHEN d.service='BILL' AND d.step='SUBMITTED' THEN 'Please check your XTRA-CASH bill history for the latest payment status before trying again.'
+          ELSE 'Sorry, I missed your message earlier. I’m here now. Tell me what you need help with, or reply MENU to see available services.'
+        END,
         '[]'::jsonb
       FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+      LEFT JOIN moya_thread_messages tm ON tm.message_id=m.id
+      LEFT JOIN moya_service_drafts d ON d.thread_id=tm.thread_id
       WHERE m.provider='moya' AND m.source='LIVE' AND m.direction='INBOUND' AND c.state='OPEN'
         AND m.occurred_at BETWEEN now()-interval '1 hour' AND now()-interval '2 minutes'
         AND length(regexp_replace(c.external_contact,'[^0-9]','','g')) BETWEEN 8 AND 15
@@ -557,8 +695,12 @@ export class ChatIntegrationService {
     }
   }
 
-  private async moyaContext(conversationId: string, currentMessageId: string | null) {
-    const result = await this.db.execute(sql`SELECT direction,content FROM chat_messages WHERE conversation_id=${conversationId} AND source='LIVE' AND (${currentMessageId}::text IS NULL OR id<>${currentMessageId}) ORDER BY occurred_at DESC LIMIT 10`);
+  private async moyaContext(conversationId: string, currentMessageId: string | null, threadId?: string | null) {
+    const result = await this.db.execute(sql`SELECT m.direction,m.content FROM chat_messages m
+      LEFT JOIN moya_thread_messages tm ON tm.message_id=m.id
+      WHERE m.conversation_id=${conversationId} AND m.source='LIVE' AND (${currentMessageId}::text IS NULL OR m.id<>${currentMessageId})
+        AND (${threadId ?? null}::text IS NULL OR tm.thread_id=${threadId ?? null})
+      ORDER BY m.occurred_at DESC LIMIT 10`);
     return (result.rows as Array<{ direction: string; content: string }>).reverse();
   }
 
@@ -1164,7 +1306,8 @@ export class ChatIntegrationService {
         d.service AS "draftService",d.step AS "draftStep",d.claimed_email AS "draftEmail",d.amount_cents AS "draftAmountCents",
         d.term_months AS "draftTermMonths",d.purpose AS "draftPurpose",COALESCE(d.application_id,a.id) AS "applicationId"
       FROM chat_conversations c LEFT JOIN chat_messages m ON m.conversation_id=c.id
-      LEFT JOIN moya_service_drafts d ON d.conversation_id=c.id
+      LEFT JOIN LATERAL (SELECT d0.* FROM moya_conversation_threads t0 LEFT JOIN moya_service_drafts d0 ON d0.thread_id=t0.id
+        WHERE t0.conversation_id=c.id ORDER BY t0.updated_at DESC LIMIT 1) d ON true
       LEFT JOIN personal_loan_applications a ON a.user_id=c.user_id AND a.idempotency_key='moya-'||d.application_key
       WHERE (${source}='ALL' OR c.source=${source}) AND (${search}='' OR c.external_contact ILIKE ${'%' + search + '%'} OR c.provider ILIKE ${'%' + search + '%'})
       GROUP BY c.id,d.service,d.step,d.claimed_email,d.amount_cents,d.term_months,d.purpose,d.application_id,a.id ORDER BY c.last_message_at DESC LIMIT ${safeLimit}`);
@@ -1182,12 +1325,13 @@ export class ChatIntegrationService {
       FROM moya_service_drafts d JOIN personal_loan_applications a ON a.id=d.application_id
       WHERE d.service='LOAN' AND d.application_id IS NOT NULL
       ON CONFLICT(application_id,conversation_id) DO NOTHING`);
-    const result = await this.db.execute(sql`SELECT c.id AS "conversationId",c.provider,c.external_contact AS "sender",c.state,
+    const result = await this.db.execute(sql`SELECT c.id AS "conversationId",t.thread_number AS "threadNumber",t.label AS "threadLabel",t.state AS "threadState",c.provider,c.external_contact AS "sender",c.state,
       d.step,d.claimed_email AS email,d.claimed_mobile AS mobile,d.amount_cents AS "amountCents",d.term_months AS "termMonths",
       d.purpose,d.application_id AS "applicationId",d.submitted_at AS "submittedAt",d.created_at AS "createdAt",d.updated_at AS "updatedAt",
       a.status AS "applicationStatus",CASE WHEN c.user_id IS NOT NULL AND c.consent_expires_at>now() THEN 'LINKED' ELSE 'NOT_LINKED' END AS "linkStatus",
       c.consent_expires_at AS "linkExpiresAt"
       FROM moya_service_drafts d JOIN chat_conversations c ON c.id=d.conversation_id
+      JOIN moya_conversation_threads t ON t.id=d.thread_id
       LEFT JOIN personal_loan_applications a ON a.id=d.application_id
       WHERE d.service='LOAN' AND c.provider='moya' AND c.source='LIVE'
       ORDER BY d.updated_at DESC LIMIT ${safeLimit}`);
