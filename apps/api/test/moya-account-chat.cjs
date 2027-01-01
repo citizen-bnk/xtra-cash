@@ -35,25 +35,33 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
   try {
     const greeting = await service.receive('moya', { from: '27820000001', text: 'Hi', id: 'greeting-1' });
     assert.match(sent.at(-1), /choose an available option/i);
-    assert.deepEqual(sentResponses.at(-1), ['Get Cash', 'Get a Card']);
+    assert.deepEqual(sentResponses.at(-1), ['Get Cash', 'Pay Bills']);
     await service.receive('moya', { from: '27820000001', text: 'Pay Bills', id: 'menu-bills-1' });
-    assert.match(sent.at(-1), /coming soon/i);
+    assert.match(sent.at(-1), /sign in and link this chat/i);
+    assert.match(sent.at(-1), /No payment has been made/i);
     await service.receive('moya', { from: '27820000008', text: 'Get Cash', id: 'menu-cash-1' });
     assert.match(sent.at(-1), /save the email and mobile/i);
     for (const [text, id] of [['YES','loan-consent'], ['draft@example.test','loan-email'], ['0820000008','loan-mobile'], ['1500','loan-amount'], ['3','loan-term'], ['Medical','loan-purpose'], ['SUBMIT','loan-submit-unlinked']]) {
       await service.receive('moya', { from: '27820000008', text, id });
     }
-    assert.match(sent.at(-1), /no request has been submitted/i);
+    assert.match(sent.at(-1), /has not been submitted yet/i);
     const loanSender = (await service.records('senders', 'moya', 0)).find(row => row.sender === '27820000008');
     assert.equal(loanSender.claimedEmail, 'draft@example.test');
     assert.equal(loanSender.linked, false);
-    assert.deepEqual(sentResponses.at(-1), []);
+    assert.deepEqual(sentResponses.at(-1), ['CREATE ACCOUNT', 'SIGN IN', 'DOWNLOAD APP']);
     const [loanCustomer] = await db.insert(schema.users).values({ email: 'draft@example.test', firstName: 'Draft', lastName: 'Applicant', roles: ['CONSUMER'], referralCode: 'MOYADRAFTTEST' }).returning();
     const loanCode = await service.createMoyaLinkCode({ id: loanCustomer.id, email: loanCustomer.email, roles: ['CONSUMER'] });
     await service.receive('moya', { from: '27820000008', text: loanCode.code, id: 'loan-link' });
-    service.personalLoans = { apply: async (actor, input) => { assert.equal(actor.email, 'draft@example.test'); assert.equal(input.amountCents, 150000); return { id: 'loan-from-moya' }; } };
+    service.personalLoans = { apply: async (actor, input) => {
+      assert.equal(actor.email, 'draft@example.test'); assert.equal(input.amountCents, 150000);
+      const [application] = await db.insert(schema.personalLoanApplications).values({
+        userId: actor.id, amountCents: input.amountCents, termMonths: input.termMonths, purpose: input.purpose,
+        monthlyIncomeCents: 0, monthlyExpensesCents: 0, idempotencyKey: input.idempotencyKey, consentAt: new Date(),
+      }).returning();
+      return { id: application.id, status: 'SUBMITTED' };
+    } };
     await service.receive('moya', { from: '27820000008', text: 'SUBMIT', id: 'loan-submit-linked' });
-    assert.match(sent.at(-1), /loan-from-moya/);
+    assert.match(sent.at(-1), /loan request was submitted/i);
     const challenge = await service.createMoyaLinkCode(actor);
     assert.match(challenge.code, /^LINK [A-F0-9]{12}$/);
     await service.receive('moya', { from: '27820000001', text: challenge.code, id: 'link-1' });
@@ -92,7 +100,7 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
     await db.execute(sql`UPDATE chat_conversations SET human_takeover_at=now()-interval '31 minutes' WHERE id=${greeting.conversationId}`);
     await service.receive('moya', { from: '27820000001', text: 'I need a loan', id: 'expired-takeover-1' });
     assert.equal(sent.length, sentBeforeTakeover + 1);
-    assert.match(sent.at(-1), /latest loan/i);
+    assert.match(sent.at(-1), /applying for a new loan/i);
     assert.equal((await db.execute(sql`SELECT state FROM chat_conversations WHERE id=${greeting.conversationId}`)).rows[0].state, 'OPEN');
     await service.setMoyaConversationMode(staff, greeting.conversationId, 'OPEN');
     let aiOptions;
@@ -114,9 +122,47 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
       const degraded = await service.checkMoyaHealth();
       assert.equal(degraded.status, 'DEGRADED');
       assert.equal(degraded.unansweredCount, 1);
+      await service.storeMessage('moya', '27820000009', 'Could not deliver', 'TEXT', 'health-reply-failed-1', 'LIVE', 'OUTBOUND', 'delivery_failed');
+      assert.equal((await service.checkMoyaHealth()).unansweredCount, 1, 'a failed Moya delivery must not clear an unanswered inbound message');
       await service.storeMessage('moya', '27820000009', 'How can I help?', 'TEXT', 'health-reply-1', 'LIVE', 'OUTBOUND', 'SENT');
       assert.equal((await service.checkMoyaHealth()).status, 'ONLINE');
-      assert.equal((await db.execute(sql`SELECT count(*)::int AS count FROM moya_health_checks`)).rows[0].count, 3);
+      let failFirstReply = true;
+      service.sendMoyaMessage = async (_token, to, body, responses) => {
+        if (to === '27820000011' && failFirstReply) { failFirstReply = false; throw new Error('temporary Moya timeout'); }
+        sent.push(body); sentResponses.push(responses); return `retry-test-${sent.length}`;
+      };
+      const queuedReply = await service.receive('moya', { from: '27820000011', text: 'Hi', id: 'retryable-moya-inbound-1' });
+      assert.equal(queuedReply.replied, false);
+      assert.equal(queuedReply.reason, 'reply_queued');
+      const queuedJob = (await db.execute(sql`SELECT status,attempt_count AS attempts FROM moya_reply_outbox WHERE inbound_message_id=${queuedReply.messageId}`)).rows[0];
+      assert.equal(queuedJob.status, 'READY');
+      assert.equal(queuedJob.attempts, 1);
+      await db.execute(sql`UPDATE chat_messages SET occurred_at=now()-interval '3 minutes' WHERE id=${queuedReply.messageId}`);
+      assert.equal((await service.checkMoyaHealth()).unansweredCount, 1, 'a queued but undelivered reply must remain visible to health checks');
+      await db.execute(sql`UPDATE moya_reply_outbox SET next_attempt_at=now() WHERE inbound_message_id=${queuedReply.messageId}`);
+      const retryResult = await service.processMoyaReplyOutbox();
+      assert.equal(retryResult.processed, 1);
+      assert.equal((await db.execute(sql`SELECT status FROM moya_reply_outbox WHERE inbound_message_id=${queuedReply.messageId}`)).rows[0].status, 'SENT');
+      assert.equal((await service.checkMoyaHealth()).unansweredCount, 0);
+      const orphan = await service.storeMessage('moya', '27820000012', 'Older inbound without a saved reply', 'TEXT', 'orphan-moya-inbound-1', 'LIVE', 'INBOUND');
+      await db.execute(sql`UPDATE chat_messages SET occurred_at=now()-interval '3 minutes' WHERE id=${orphan.messageId}`);
+      assert.equal((await service.processMoyaReplyOutbox()).processed, 1, 'the scheduled retry should recover a stale unanswered message');
+      const recovered = (await db.execute(sql`SELECT reply_text FROM moya_reply_outbox WHERE inbound_message_id=${orphan.messageId}`)).rows[0];
+      assert.match(recovered.reply_text, /missed your message earlier/i);
+      assert.equal((await service.checkMoyaHealth()).unansweredCount, 0);
+      let failBeforeTakeover = true;
+      service.sendMoyaMessage = async (_token, to, body, responses) => {
+        if (to === '27820000013' && failBeforeTakeover) { failBeforeTakeover = false; throw new Error('temporary Moya timeout'); }
+        sent.push(body); sentResponses.push(responses); return `takeover-test-${sent.length}`;
+      };
+      const handoff = await service.receive('moya', { from: '27820000013', text: 'I need a human agent', id: 'retry-before-takeover-1' });
+      assert.equal(handoff.replied, false);
+      await service.setMoyaConversationMode(staff, handoff.conversationId, 'HUMAN_ACTIVE');
+      assert.equal((await db.execute(sql`SELECT status FROM moya_reply_outbox WHERE inbound_message_id=${handoff.messageId}`)).rows[0].status, 'CANCELLED');
+      const sendsBeforeNoStaleReply = sent.length;
+      await service.processMoyaReplyOutbox();
+      assert.equal(sent.length, sendsBeforeNoStaleReply, 'queued AI replies must stop after a human takes over');
+      assert.equal((await db.execute(sql`SELECT count(*)::int AS count FROM moya_health_checks`)).rows[0].count, 7);
     } finally { global.fetch = originalFetch; }
     await db.execute(sql`INSERT INTO marketing_members(user_id,marketing,location_enabled,consent_at) VALUES(${customer.id},true,false,now())`);
     await service.setMoyaOutreach(actor, true);
@@ -161,6 +207,6 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
     assert.equal((await db.execute(sql`SELECT count(*)::int AS count FROM activity_notifications WHERE event_key LIKE 'moya-followup-closed:%'`)).rows[0].count, 1);
     await service.storeMessage('moya', '27820000010', 'I am back', 'TEXT', 'followup-return', 'LIVE', 'INBOUND');
     assert.equal((await db.execute(sql`SELECT state FROM chat_conversations WHERE id=${followup.conversationId}`)).rows[0].state, 'OPEN');
-    console.log('PASS: question-led chat, relevant quick menu, one-time link, private status isolation, human takeover expiry, two-minute health signals, three service follow-ups and closure, staff copilot, approved campaigns, verified bill gate, marketing opt-in, dedupe, STOP and revocation.');
+    console.log('PASS: question-led chat, durable reply retry and stale-message recovery, delivery-aware health, service-flow switching, relevant quick menus, one-time link, privacy isolation, human takeover, three service follow-ups and closure, staff copilot, approved campaigns, verified bill gate, marketing opt-in, dedupe, STOP and revocation.');
   } finally { await pg.close(); }
 })().catch(error => { console.error(error.stack); process.exitCode = 1; });

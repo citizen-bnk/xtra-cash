@@ -85,6 +85,16 @@ export class MoyaOutreachJobController {
     return this.chat.checkMoyaHealth();
   }
 
+  @Get('moya-replies')
+  replies(@Headers('authorization') authorization?: string) {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) throw new NotFoundException();
+    const supplied = Buffer.from(authorization || '');
+    const expected = Buffer.from(`Bearer ${secret}`);
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new UnauthorizedException();
+    return this.chat.processMoyaReplyOutbox();
+  }
+
   @Get('moya-followups')
   followups(@Headers('authorization') authorization?: string) {
     const secret = process.env.CRON_SECRET;

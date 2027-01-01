@@ -167,7 +167,7 @@ export class ChatIntegrationService {
       }
     }
     if (!draft) return null;
-    const asksToSwitch = /\?|\b(menu|home|help|sign in|login|link(?:ing)? (?:my |this )?(?:moya |xtra.?cash )?account|connect(?:ing)? (?:moya|my account)|password reset|forgot password|wallet|balance|documents|verification|kyc|pay bills|bill payment|loan application|check status)\b/i.test(answer);
+    const asksToSwitch = /\?|\b(menu|home|help|sign in|login|link(?:ing)? (?:my |this )?(?:moya |xtra.?cash )?account|connect(?:ing)? (?:moya|my account)|password reset|forgot password|wallet|balance|documents|verification|kyc|pay bills|bill payment|loan|borrow|borrowing|get cash|check status)\b/i.test(answer);
     if (asksToSwitch) return null;
     if (draft.service === 'LOAN' && draft.applicationId && /^(status|check status)$/i.test(answer)) {
       const status = await this.db.execute(sql`SELECT status FROM personal_loan_applications WHERE id=${draft.applicationId} LIMIT 1`);
@@ -319,7 +319,21 @@ export class ChatIntegrationService {
     const stopNudges = provider === 'moya' && /^(STOP|UNSUBSCRIBE|STOP PROMOTIONS|STOP MARKETING)[.! ]*$/i.test(body);
     const storedBody = provider === 'moya' ? redactMoyaContent(body) : body;
     const stored = await this.storeMessage(provider, sender, storedBody, type, eventId, 'LIVE', 'INBOUND');
-    if (provider !== 'moya' || stored.duplicate) return stored;
+    if (provider !== 'moya') return stored;
+    const inboundMessageId = stored.messageId ?? (eventId
+      ? (await this.db.execute(sql`SELECT id FROM chat_messages WHERE provider='moya' AND provider_event_id=${eventId} LIMIT 1`)).rows[0]?.id as string | undefined
+      : undefined);
+    if (stored.duplicate) {
+      if (!inboundMessageId) return stored;
+      const queued = await this.db.execute(sql`SELECT id,status FROM moya_reply_outbox WHERE inbound_message_id=${inboundMessageId} LIMIT 1`);
+      const job = queued.rows[0] as { id: string; status: string } | undefined;
+      if (job?.status === 'READY') {
+        const replied = await this.deliverMoyaReply(job.id);
+        return { ...stored, replied, reason: replied ? undefined : 'reply_queued' };
+      }
+      if (job) return { ...stored, replied: job.status === 'SENT', reason: job.status === 'SENT' ? undefined : 'duplicate' };
+    }
+    if (!inboundMessageId) return stored;
     const automationLive = await this.launchControls.assertLive('moyaAutomation').then(() => true).catch(() => false);
     if ((!automationLive || process.env.XTRA_CHAT_MOYA_AUTOREPLY_ENABLED !== 'true') && !linkCode && !stopNudges) return { ...stored, replied: false, reason: 'auto_reply_disabled' };
 
@@ -366,15 +380,18 @@ export class ChatIntegrationService {
         : assistant.reply;
       const showMenu = !assistant.needsHuman && !stopNudges && !linkCode && type === 'TEXT' && /^(hi|hello|hey|good (morning|afternoon|evening)|start|help|menu)[!. ]*$/i.test(body.trim());
       const responses = (assistant as { responses?: string[] }).responses;
-      const messageId = await this.sendMoyaMessage(apiToken, recipient, reply, guided?.responses ?? responses ?? (showMenu ? actions.filter(action => action.mode === 'LIVE').map(action => action.label) : []), true);
-      await this.storeMessage('moya', sender, reply, 'TEXT', messageId, 'LIVE', 'OUTBOUND', 'SENT');
+      const replyResponses = guided?.responses ?? responses ?? (showMenu ? actions.filter(action => action.mode === 'LIVE').map(action => action.label) : []);
+      const queuedReply = await this.db.execute(sql`INSERT INTO moya_reply_outbox(inbound_message_id,conversation_id,recipient,reply_text,responses)
+        VALUES(${inboundMessageId},${stored.conversationId},${recipient},${reply},${JSON.stringify(replyResponses)}::jsonb)
+        ON CONFLICT(inbound_message_id) DO UPDATE SET updated_at=moya_reply_outbox.updated_at
+        RETURNING id,status`);
+      const replyJob = queuedReply.rows[0] as { id: string; status: string };
+      const replied = replyJob.status === 'SENT' ? true : await this.deliverMoyaReply(replyJob.id);
       if (assistant.needsHuman) {
         await this.db.execute(sql`UPDATE chat_conversations SET state='NEEDS_HUMAN',updated_at=now() WHERE id=${stored.conversationId}`);
         await this.notifyMoyaHumanHandoff(stored.conversationId, sender, body).catch(() => this.audit.log(null, 'chat_integration.handoff_notification_failed', 'chat_conversation', stored.conversationId, { provider: 'moya' }).catch(() => undefined));
       }
-      await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,last_outbound_at,updated_at) VALUES('moya','UNKNOWN',now(),now())
-        ON CONFLICT(provider) DO UPDATE SET last_outbound_at=now(),last_reply_failure_at=NULL,updated_at=now()`);
-      return { ...stored, replied: true, escalated: assistant.needsHuman };
+      return { ...stored, replied, reason: replied ? undefined : 'reply_queued', escalated: assistant.needsHuman };
     } catch (cause) {
       try {
         await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,status_detail,last_reply_failure_at,failure_count,updated_at)
@@ -386,8 +403,77 @@ export class ChatIntegrationService {
       await this.audit.log(null, 'chat_integration.reply_failed', 'chat_conversation', stored.conversationId, {
         provider: 'moya', errorType: cause instanceof Error ? cause.name : 'Unknown',
       }).catch(() => undefined);
-      return { ...stored, replied: false, reason: 'reply_failed' };
+      throw new ServiceUnavailableException('Moya reply processing is temporarily unavailable. The inbound message is recorded for retry.');
     }
+  }
+
+  private async deliverMoyaReply(id: string) {
+    const claimed = await this.db.execute(sql`WITH due AS (
+        SELECT o.id FROM moya_reply_outbox o JOIN chat_conversations c ON c.id=o.conversation_id
+        WHERE o.id=${id} AND o.status='READY' AND o.next_attempt_at<=now() AND c.state NOT IN ('HUMAN_ACTIVE','CLOSED')
+        FOR UPDATE OF o SKIP LOCKED
+      ) UPDATE moya_reply_outbox o SET status='SENDING',attempt_count=o.attempt_count+1,claimed_at=now(),updated_at=now()
+        FROM due WHERE o.id=due.id
+        RETURNING o.id,o.conversation_id AS "conversationId",o.recipient,o.reply_text AS "replyText",o.responses,o.attempt_count AS "attemptCount"`);
+    const job = claimed.rows[0] as { id: string; conversationId: string; recipient: string; replyText: string; responses: string[]; attemptCount: number } | undefined;
+    if (!job) return false;
+    try {
+      const token = process.env.XTRA_CHAT_MOYA_API_TOKEN?.trim();
+      if (!token) throw new Error('Moya token unavailable');
+      const messageId = await this.sendMoyaMessage(token, job.recipient, job.replyText, job.responses, true);
+      await this.storeMessage('moya', job.recipient, job.replyText, 'TEXT', messageId ?? `reply-${job.id}`, 'LIVE', 'OUTBOUND', 'SENT');
+      await this.db.execute(sql`UPDATE moya_reply_outbox SET status='SENT',sent_at=now(),claimed_at=NULL,last_error_type=NULL,updated_at=now() WHERE id=${job.id}`);
+      await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,last_outbound_at,updated_at) VALUES('moya','UNKNOWN',now(),now())
+        ON CONFLICT(provider) DO UPDATE SET last_outbound_at=now(),last_reply_failure_at=NULL,updated_at=now()`);
+      return true;
+    } catch (cause) {
+      const statusCode = cause instanceof Error ? Number(/\((\d{3})\)/.exec(cause.message)?.[1]) : NaN;
+      const retryable = !Number.isFinite(statusCode) || statusCode === 429 || statusCode >= 500;
+      const exhausted = !retryable || job.attemptCount >= 5;
+      const delayMinutes = Math.min(15, 2 ** Math.max(0, job.attemptCount - 1));
+      await this.db.execute(sql`UPDATE moya_reply_outbox SET status=${exhausted ? 'FAILED' : 'READY'},
+        next_attempt_at=now()+(${delayMinutes} * interval '1 minute'),claimed_at=NULL,
+        last_error_type=${cause instanceof Error ? cause.name : 'Unknown'},updated_at=now() WHERE id=${job.id}`);
+      await this.db.execute(sql`INSERT INTO chat_channel_status(provider,status,status_detail,last_reply_failure_at,failure_count,updated_at)
+        VALUES('moya','DEGRADED','Automatic reply delivery is queued for retry',now(),1,now())
+        ON CONFLICT(provider) DO UPDATE SET status='DEGRADED',status_detail=EXCLUDED.status_detail,last_reply_failure_at=now(),
+          failure_count=chat_channel_status.failure_count+1,updated_at=now()`);
+      await this.audit.log(null, 'chat_integration.reply_failed', 'chat_conversation', job.conversationId, {
+        provider: 'moya', errorType: cause instanceof Error ? cause.name : 'Unknown', retryScheduled: !exhausted,
+      }).catch(() => undefined);
+      return false;
+    }
+  }
+
+  async processMoyaReplyOutbox() {
+    if (process.env.XTRA_CHAT_MOYA_AUTOREPLY_ENABLED !== 'true' || !process.env.XTRA_CHAT_MOYA_API_TOKEN?.trim()) {
+      return { processed: 0, remaining: 0, reason: 'automatic_replies_unavailable' };
+    }
+    const automationLive = await this.launchControls.assertLive('moyaAutomation').then(() => true).catch(() => false);
+    if (!automationLive) return { processed: 0, remaining: 0, reason: 'automatic_replies_off' };
+    await this.db.execute(sql`INSERT INTO moya_reply_outbox(inbound_message_id,conversation_id,recipient,reply_text,responses)
+      SELECT m.id,c.id,regexp_replace(c.external_contact,'[^0-9]','','g'),
+        'Sorry, I missed your message earlier. I’m here now. Tell me what you need help with, or reply MENU to see available services.',
+        '[]'::jsonb
+      FROM chat_messages m JOIN chat_conversations c ON c.id=m.conversation_id
+      WHERE m.provider='moya' AND m.source='LIVE' AND m.direction='INBOUND' AND c.state='OPEN'
+        AND m.occurred_at BETWEEN now()-interval '1 hour' AND now()-interval '2 minutes'
+        AND length(regexp_replace(c.external_contact,'[^0-9]','','g')) BETWEEN 8 AND 15
+        AND NOT EXISTS (SELECT 1 FROM chat_messages reply WHERE reply.conversation_id=m.conversation_id
+          AND reply.direction='OUTBOUND' AND reply.source='LIVE' AND reply.occurred_at>=m.occurred_at
+          AND reply.delivery_status NOT IN ('sending_failed','delivery_failed','reception_failed_http','reception_failed_encryption'))
+        AND NOT EXISTS (SELECT 1 FROM chat_messages newer WHERE newer.conversation_id=m.conversation_id
+          AND newer.direction='INBOUND' AND newer.source='LIVE' AND newer.occurred_at>m.occurred_at)
+        AND NOT EXISTS (SELECT 1 FROM moya_reply_outbox queued WHERE queued.inbound_message_id=m.id)
+      ORDER BY m.occurred_at ASC LIMIT 25
+      ON CONFLICT(inbound_message_id) DO NOTHING`);
+    await this.db.execute(sql`UPDATE moya_reply_outbox SET status='READY',claimed_at=NULL,updated_at=now()
+      WHERE status='SENDING' AND claimed_at<now()-interval '2 minutes'`);
+    const due = await this.db.execute(sql`SELECT id FROM moya_reply_outbox WHERE status='READY' AND next_attempt_at<=now()
+      ORDER BY next_attempt_at,created_at LIMIT 25`);
+    let processed = 0;
+    for (const row of due.rows as Array<{id:string}>) if (await this.deliverMoyaReply(row.id)) processed++;
+    return { processed, remaining: Math.max(0, due.rows.length - processed) };
   }
 
   private async generateMoyaReply(incomingText: string, conversationContext: Array<{ direction: string; content: string }> = [], accountContext: MoyaAccountSnapshot | null = null, campaignContext: string | null = null, cashMode: LaunchMode = 'HIDDEN', actions: Awaited<ReturnType<ChatIntegrationService['moyaActions']>> = []) {
@@ -425,6 +511,11 @@ export class ChatIntegrationService {
     if (/\b(christmas|festive|promotion|promo|discount|special offer)\b/i.test(text)) return {
       reply: campaignContext ? `${campaignContext.replace(/https?:\/\/[^\s)]+/gi, '').replace(/\s{2,}/g, ' ').trim()} Would you like help checking how the offer works?` : 'I cannot confirm a current discount for this account. Would you like help finding current offers or checking a specific campaign in XTRA-CASH?',
       needsHuman: false,
+    };
+    if (/\b(?:need|want|apply for|start|new)\b.{0,24}\b(?:loan|borrow|borrowing|get cash)\b/i.test(text)) return {
+      reply: cashMode === 'LIVE' ? 'Are you applying for a new loan or checking one you already submitted? For a new application, choose Get Cash.' : 'New loan applications are unavailable right now. Are you checking an existing application?',
+      needsHuman: false,
+      responses: cashMode === 'LIVE' ? ['Get Cash'] : [],
     };
     if (/\b(my|mine|i|account|status|balance|application|documents|verified|kyc)\b/i.test(text) && /\b(status|balance|application|documents|verified|kyc|account|loan|wallet|bill|bills|repayment)\b/i.test(text)) {
       if (!accountContext) return { reply: `I can check your XTRA-CASH account after you link this chat. Sign in at ${moyaSignInUrl()}, choose Moya chat and send the one-time LINK code here. Which part should I check: your application, documents, verification or wallet?`, needsHuman: false };
@@ -704,7 +795,8 @@ export class ChatIntegrationService {
       WHERE m.provider='moya' AND m.source='LIVE' AND m.direction='INBOUND' AND c.state='OPEN'
       AND m.occurred_at BETWEEN now()-interval '1 hour' AND now()-interval '2 minutes'
       AND NOT EXISTS (SELECT 1 FROM chat_messages reply WHERE reply.conversation_id=m.conversation_id
-        AND reply.direction='OUTBOUND' AND reply.source='LIVE' AND reply.occurred_at>=m.occurred_at)`);
+        AND reply.direction='OUTBOUND' AND reply.source='LIVE' AND reply.occurred_at>=m.occurred_at
+        AND reply.delivery_status NOT IN ('sending_failed','delivery_failed','reception_failed_http','reception_failed_encryption'))`);
     const unansweredCount = Number((pending.rows[0] as { count: number } | undefined)?.count || 0);
     const previous = await this.db.execute(sql`SELECT status,last_reply_failure_at AS "lastReplyFailureAt" FROM chat_channel_status WHERE provider='moya'`);
     const prior = previous.rows[0] as { status: string; lastReplyFailureAt: Date | string | null } | undefined;
@@ -1014,6 +1106,8 @@ export class ChatIntegrationService {
   async setMoyaConversationMode(actor: AuthUser, conversationId: string, mode: 'HUMAN_ACTIVE' | 'OPEN') {
     const result = await this.db.execute(sql`UPDATE chat_conversations SET state=${mode},human_takeover_at=CASE WHEN ${mode}='HUMAN_ACTIVE' THEN now() ELSE NULL END,updated_at=now() WHERE id=${conversationId} AND provider='moya' AND source='LIVE' RETURNING id`);
     if (!result.rows.length) throw new NotFoundException('Live Moya conversation not found.');
+    if (mode === 'HUMAN_ACTIVE') await this.db.execute(sql`UPDATE moya_reply_outbox SET status='CANCELLED',claimed_at=NULL,last_error_type='Human takeover',updated_at=now()
+      WHERE conversation_id=${conversationId} AND status='READY'`);
     await this.audit.log(actor, mode === 'HUMAN_ACTIVE' ? 'chat_integration.human_takeover' : 'chat_integration.ai_resumed', 'chat_conversation', conversationId, { provider: 'moya' });
     return { updated: true, state: mode };
   }
