@@ -39,6 +39,27 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
     await service.receive('moya', { from: '27820000001', text: 'Pay Bills', id: 'menu-bills-1' });
     assert.match(sent.at(-1), /sign in and link this chat/i);
     assert.match(sent.at(-1), /No payment has been made/i);
+    const multiThreadStart = await service.receive('moya', { from: '27820000015', text: 'Get Cash', id: 'thread-loan-start' });
+    await service.receive('moya', { from: '27820000015', text: 'YES', id: 'thread-loan-consent' });
+    await service.receive('moya', { from: '27820000015', text: 'Pay Bills', id: 'thread-bill-start' });
+    assert.match(sent.at(-1), /sign in and link this chat/i);
+    const threadRows = await db.execute(sql`SELECT t.thread_number,t.service,d.step FROM moya_conversation_threads t LEFT JOIN moya_service_drafts d ON d.thread_id=t.id WHERE t.conversation_id=${multiThreadStart.conversationId} ORDER BY t.thread_number`);
+    assert.deepEqual(threadRows.rows.map(row => [row.thread_number,row.service,row.step]), [[1,'LOAN','EMAIL'],[2,'BILL','BILL_SELECT']]);
+    await service.receive('moya', { from: '27820000015', text: 'Get Cash', id: 'thread-resume-loan-intent' });
+    assert.match(sent.at(-1), /topic is already saved here/i);
+    assert.equal((await db.execute(sql`SELECT count(*)::int AS count FROM moya_conversation_threads WHERE conversation_id=${multiThreadStart.conversationId} AND state<>'CLOSED'`)).rows[0].count, 2, 'service intent resumes a matching saved topic instead of creating a duplicate');
+    await service.receive('moya', { from: '27820000015', text: 'THREADS', id: 'thread-list' });
+    assert.match(sent.at(-1), /1\. Loan request.*2\. Bill payment/i);
+    await service.receive('moya', { from: '27820000015', text: 'THREAD 1', id: 'thread-switch-loan' });
+    assert.match(sent.at(-1), /Returning to Loan request/i);
+    await service.receive('moya', { from: '27820000015', text: 'threaded@example.test', id: 'thread-loan-email' });
+    assert.match(sent.at(-1), /mobile number/i);
+    assert.equal((await db.execute(sql`SELECT claimed_email FROM moya_service_drafts WHERE thread_id=(SELECT id FROM moya_conversation_threads WHERE conversation_id=${multiThreadStart.conversationId} AND thread_number=1)`)).rows[0].claimed_email, 'threaded@example.test');
+    await service.receive('moya', { from: '27820000015', text: 'CLOSE 2', id: 'thread-close-bill' });
+    assert.match(sent.at(-1), /Closed Bill payment/i);
+    for (let index=0;index<10;index++) await service.receive('moya', { from: '27820000016', text: 'NEW THREAD', id: `thread-cap-${index}` });
+    await service.receive('moya', { from: '27820000016', text: 'NEW THREAD', id: 'thread-cap-overflow' });
+    assert.match(sent.at(-1), /10 open saved topics/i);
     await service.receive('moya', { from: '27820000008', text: 'Get Cash', id: 'menu-cash-1' });
     assert.match(sent.at(-1), /save the email and mobile/i);
     for (const [text, id] of [['YES','loan-consent'], ['draft@example.test','loan-email'], ['0820000008','loan-mobile'], ['1500','loan-amount'], ['3','loan-term'], ['Medical','loan-purpose'], ['SUBMIT','loan-submit-unlinked']]) {
@@ -152,9 +173,15 @@ process.env.XTRA_CHAT_MOYA_WEBHOOK_SECRET = 'isolated-webhook-secret';
       assert.equal((await service.checkMoyaHealth()).unansweredCount, 0);
       const contextOrphan = await service.storeMessage('moya', '27820000014', 'An older loan enquiry answer', 'TEXT', 'context-recovery-inbound-0', 'LIVE', 'INBOUND');
       await db.execute(sql`UPDATE chat_messages SET occurred_at=now()-interval '4 minutes' WHERE id=${contextOrphan.messageId}`);
-      await db.execute(sql`INSERT INTO moya_service_drafts(conversation_id,service,step) VALUES(${contextOrphan.conversationId},'LOAN','EMAIL')
-        ON CONFLICT(conversation_id) DO UPDATE SET service='LOAN',step='EMAIL',updated_at=now()`);
+      const contextThread = await db.execute(sql`INSERT INTO moya_conversation_threads(conversation_id,thread_number,label,service)
+        VALUES(${contextOrphan.conversationId},1,'Loan request','LOAN') RETURNING id`);
+      await db.execute(sql`UPDATE chat_conversations SET active_thread_id=${contextThread.rows[0].id} WHERE id=${contextOrphan.conversationId}`);
+      await db.execute(sql`INSERT INTO moya_service_drafts(conversation_id,thread_id,service,step)
+        SELECT id,active_thread_id,'LOAN','EMAIL' FROM chat_conversations WHERE id=${contextOrphan.conversationId}
+        ON CONFLICT(thread_id) DO UPDATE SET service='LOAN',step='EMAIL',updated_at=now()`);
+      await db.execute(sql`INSERT INTO moya_thread_messages(thread_id,message_id) VALUES(${contextThread.rows[0].id},${contextOrphan.messageId})`);
       const staleEmailAnswer = await service.storeMessage('moya', '27820000014', 'example@test.invalid', 'TEXT', 'context-recovery-inbound-1', 'LIVE', 'INBOUND');
+      await db.execute(sql`INSERT INTO moya_thread_messages(thread_id,message_id) VALUES(${contextThread.rows[0].id},${staleEmailAnswer.messageId})`);
       await db.execute(sql`UPDATE chat_messages SET occurred_at=now()-interval '3 minutes' WHERE id=${staleEmailAnswer.messageId}`);
       const contextProcessed = await service.processMoyaReplyOutbox();
       const contextJobs = await db.execute(sql`SELECT status,reply_text FROM moya_reply_outbox WHERE inbound_message_id=${staleEmailAnswer.messageId}`);
