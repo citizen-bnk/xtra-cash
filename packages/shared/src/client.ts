@@ -198,6 +198,12 @@ export class XtraClient {
       if (!('signupRequired' in r)) await this.opts.tokens.set({ accessToken: r.accessToken, refreshToken: r.refreshToken });
       return r;
     },
+    startSocialAccount: (input: { provider: 'google' | 'linkedin'; client: 'web' | 'native'; intent: 'login' | 'signup'; consent?: true }) =>
+      this.request<{ url: string; state: string; binding: string }>('POST', '/auth/passwordless/social-account/start', input),
+    completeSocialSignup: async (input: { provider: 'google' | 'linkedin'; signupToken: string; firstName: string; lastName: string; phone: string; consent: true }) => {
+      const r = await this.request<AuthResponse>('POST', '/auth/passwordless/social-account/complete-signup', input);
+      await this.opts.tokens.set({ accessToken: r.accessToken, refreshToken: r.refreshToken }); return r;
+    },
     completeGoogleSignup: async (input: { signupToken: string; firstName: string; lastName: string; phone: string; consent: true }) => {
       const r = await this.request<AuthResponse>('POST', '/auth/passwordless/google/complete-signup', input);
       await this.opts.tokens.set({ accessToken: r.accessToken, refreshToken: r.refreshToken }); return r;
