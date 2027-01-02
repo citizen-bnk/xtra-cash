@@ -16,6 +16,8 @@ const enquiry = z.object({
   interest: z.enum(['PAYROLL','SALARY_ADVANCE','BOTH']),
   consent: z.literal(true),
   website: z.string().max(0).optional(),
+  source: z.string().trim().max(80).regex(/^[a-zA-Z0-9 _.-]+$/).optional(),
+  campaign: z.string().trim().max(120).regex(/^[a-zA-Z0-9 _.-]+$/).optional(),
 }).strict();
 
 @Controller('payday/enquiries')
@@ -27,9 +29,9 @@ export class PaydayPublicEnquiryController {
   async submit(@Body() body: unknown) {
     const data = parse(enquiry, body);
     await this.db.query(`INSERT INTO payday_public_enquiries
-      (id,business_name,contact_name,contact_email,contact_phone,employee_range,interest,consent_version)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,'payday-enquiry-v1')`,
-      [randomUUID(),data.businessName,data.contactName,data.contactEmail.toLowerCase(),data.contactPhone || null,data.employeeRange || null,data.interest]);
+      (id,business_name,contact_name,contact_email,contact_phone,employee_range,interest,consent_version,source,campaign)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,'payday-enquiry-v1',$8,$9)`,
+      [randomUUID(),data.businessName,data.contactName,data.contactEmail.toLowerCase(),data.contactPhone || null,data.employeeRange || null,data.interest,data.source || null,data.campaign || null]);
     return { received: true };
   }
 
@@ -37,7 +39,7 @@ export class PaydayPublicEnquiryController {
   async list() {
     const { rows } = await this.db.query(`SELECT id,business_name AS "businessName",contact_name AS "contactName",
       contact_email AS "contactEmail",contact_phone AS "contactPhone",employee_range AS "employeeRange",
-      interest,status,created_at AS "createdAt" FROM payday_public_enquiries ORDER BY created_at DESC LIMIT 100`);
+      interest,status,source,campaign,created_at AS "createdAt" FROM payday_public_enquiries ORDER BY created_at DESC LIMIT 100`);
     return rows;
   }
 }

@@ -14,6 +14,16 @@ const app=module.createNestApplication({logger:false});configureApp(app);await a
 try{
  const rows=await db.insert(schema.users).values([['SUPER_ADMIN','AdminA'],['SUPER_ADMIN','AdminB'],['SALES_REP','RepA'],['SALES_REP','RepB'],['CONSUMER','Consumer']].map(([role,name],i)=>({email:`${name}@test.invalid`,firstName:name,lastName:'Test',roles:[role],referralCode:`PDTEST${i}`}))).returning();
  const headers=await Promise.all(rows.map(async u=>({Authorization:`Bearer ${(await app.get(AuthService).issueTokens(u)).accessToken}`})));const [A,B,R,S,C]=headers;
+ const enquiry={businessName:'Test Employer',contactName:'Test Contact',contactEmail:'contact@test.invalid',interest:'PAYROLL',consent:true,source:'linkedin',campaign:'back_to_routine'};
+ await http().post('/payday/enquiries').send({...enquiry,consent:false}).expect(400);
+ await http().post('/payday/enquiries').send({...enquiry,source:'<script>'}).expect(400);
+ await http().post('/payday/enquiries').send(enquiry).expect(202);
+ await http().get('/payday/enquiries').expect(401);
+ await http().get('/payday/enquiries').set(C).expect(403);
+ const enquiries=(await http().get('/payday/enquiries').set(A).expect(200)).body;
+ assert.equal(enquiries[0].businessName,enquiry.businessName);
+ assert.equal(enquiries[0].source,enquiry.source);
+ assert.equal(enquiries[0].campaign,enquiry.campaign);
  for(const u of rows.slice(2,4))await db.insert(schema.paydayEmployees).values({userId:u.id,employeeNumber:u.firstName,territory:'Sandton',startDate:'2026-11-01',employmentReference:'test-contract'});
  await http().get('/payday/employers').expect(401);await http().get('/payday/employers').set(C).expect(403);await http().get('/payday/employees').set(R).expect(403);
  const course=(await http().post('/payday/training').set(A).send({title:'Field conduct',content:'Never promise credit approval. Protect employee information.',required:true}).expect(201)).body;

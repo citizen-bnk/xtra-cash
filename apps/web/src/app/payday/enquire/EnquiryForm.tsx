@@ -13,11 +13,13 @@ export default function EnquiryForm() {
     if (busy) return;
     setBusy(true); setError('');
     const data=new FormData(event.currentTarget);
+    const campaign=new URLSearchParams(window.location.search);
     try {
       const response=await fetch('/api/payday/enquiries',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
         businessName:data.get('businessName'),contactName:data.get('contactName'),contactEmail:data.get('contactEmail'),
         contactPhone:data.get('contactPhone')||undefined,employeeRange:data.get('employeeRange')||undefined,
         interest:data.get('interest'),consent:data.get('consent')==='on',website:data.get('website')||undefined,
+        source:campaign.get('utm_source')||undefined,campaign:campaign.get('utm_campaign')||undefined,
       })});
       if (!response.ok) throw new Error('We could not save your enquiry. Please try again.');
       setDone(true);

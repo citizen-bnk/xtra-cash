@@ -13,6 +13,10 @@ export function MakeLenderOffer({ application, office, onSent }: {
   const { client } = useAuth();
   const lenders = useApi(c => office && !application.lenderId ? c.admin.lenders('ACCREDITED') : Promise.resolve([]), [office, application.lenderId]);
   const products = useApi(c => office ? c.admin.offers() : c.lender.offers(), [office]);
+  const limits = useApi(async c => {
+    const current = office ? await c.admin.settings() : await c.lender.fundingInstructions();
+    return { maxRateBps: current.maxRateBps, maxMonthlyServiceFeeCents: current.maxMonthlyServiceFeeCents };
+  }, [office]);
   const [lender, setLender] = useState(application.lenderId ?? '');
   const [rate, setRate] = useState('');
   const [initiationFee, setInitiationFee] = useState<number | null>(null);
@@ -22,15 +26,17 @@ export function MakeLenderOffer({ application, office, onSent }: {
   const [error, setError] = useState('');
   const available = products.data?.filter(p => p.productType === 'PERSONAL' && p.active && !p.suspended && !p.applicationId
     && (!office || p.lenderId === lender)) ?? [];
-  const validRate = /^\d{1,3}(?:\.\d{1,2})?$/.test(rate) && Number(rate) <= 100;
+  const maxRate = limits.data?.maxRateBps ?? 500;
+  const maxServiceFee = limits.data?.maxMonthlyServiceFeeCents ?? 6900;
+  const validRate = /^\d{1,3}(?:\.\d{1,2})?$/.test(rate) && Math.round(Number(rate) * 100) <= maxRate;
   const pricing = {
     termMonths: application.termMonths,
     monthlyInterestRateBps: Math.round(Number(rate) * 100),
     initiationFeeCents: initiationFee ?? 0,
     monthlyServiceFeeCents: serviceFee ?? 0,
   };
-  const valid = validRate && pricing.initiationFeeCents <= 200000 && pricing.monthlyServiceFeeCents <= 100000;
-  const quote = valid ? quoteLoan(application.amountCents, pricing) : null;
+  const valid = Boolean(limits.data) && validRate && pricing.initiationFeeCents <= 200000 && pricing.monthlyServiceFeeCents <= maxServiceFee;
+  const quote = valid ? quoteLoan(application.amountCents, pricing, application.repaymentDays) : null;
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,7 +59,7 @@ export function MakeLenderOffer({ application, office, onSent }: {
 
   return <form onSubmit={send} className="space-y-4">
     <p className="rounded-xl bg-brand-soft px-3 py-2 text-sm font-semibold">
-      {formatZAR(application.amountCents)} · {application.termMonths} {application.termMonths === 1 ? 'month' : 'months'}
+      {formatZAR(application.amountCents)} · {application.repaymentDays ? `${application.repaymentDays} days` : `${application.termMonths} ${application.termMonths === 1 ? 'month' : 'months'}`}
     </p>
     {office && !application.lenderId && <Field label="Lender">
       <Select value={lender} onChange={event => {
@@ -78,15 +84,16 @@ export function MakeLenderOffer({ application, office, onSent }: {
       </Select>
     </Field>}
     <Field label="Monthly interest (%)">
-      <Input type="number" inputMode="decimal" min="0" max="100" step="0.01" required value={rate} onChange={event => setRate(event.target.value)} placeholder="0.00" />
+      <Input type="number" inputMode="decimal" min="0" max={maxRate / 100} step="0.01" required value={rate} onChange={event => setRate(event.target.value)} placeholder="0.00" />
     </Field>
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label="Initiation fee (optional)"><MoneyInput cents={initiationFee} onCents={setInitiationFee} /></Field>
       <Field label="Monthly service fee (optional)"><MoneyInput cents={serviceFee} onCents={setServiceFee} /></Field>
     </div>
-    {!valid && (pricing.initiationFeeCents > 200000 || pricing.monthlyServiceFeeCents > 100000) && <Alert tone="red">Check the fee amounts. The maximum entries are R2,000 initiation and R1,000 monthly service, subject to platform limits.</Alert>}
+    {!valid && (pricing.initiationFeeCents > 200000 || pricing.monthlyServiceFeeCents > maxServiceFee || Number(rate) * 100 > maxRate) && <Alert tone="red">Use a rate up to {(maxRate / 100).toFixed(2)}%, a service fee up to {formatZAR(maxServiceFee)}, and an initiation fee up to R2,000.</Alert>}
+    {limits.error && <Alert tone="red">Pricing limits could not be loaded. Refresh this offer before sending.</Alert>}
     {quote && <dl className="grid grid-cols-2 gap-2 border-t border-line pt-3 text-sm">
-      <div><dt className="text-muted">First instalment</dt><dd className="font-bold">{formatZAR(quote.monthlyInstallmentCents)}</dd></div>
+      <div><dt className="text-muted">{application.repaymentDays ? 'Single repayment' : 'First instalment'}</dt><dd className="font-bold">{formatZAR(quote.monthlyInstallmentCents)}</dd></div>
       <div><dt className="text-muted">Total repayment</dt><dd className="font-bold">{formatZAR(quote.totalRepayableCents)}</dd></div>
     </dl>}
     <p className="text-xs text-muted">Sending confirms the lender has completed its assessment and approved these terms. The applicant can review the offer before accepting.</p>

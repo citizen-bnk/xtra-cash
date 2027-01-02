@@ -673,6 +673,13 @@
       "when": 1798876800000,
       "tag": "0095_payday_public_enquiries",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798905600000,
+      "tag": "0096_payday_enquiry_attribution",
+      "breakpoints": true
     }
   ]
 }
