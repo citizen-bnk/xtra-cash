@@ -59,7 +59,10 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
     const login = (await http().post(finish).send(await begin('web', 'login')).expect(200)).body;
     assert.equal(login.user.id, joined.user.id);
     claims = { sub: 'google-existing-email', email: users[2].email, email_verified: true };
-    await http().post(finish).send(await begin('web', 'signup')).expect(409);
+    const existingEmail=(await http().post(finish).send(await begin('web', 'signup')).expect(200)).body;
+    assert.equal(existingEmail.signupRequired,true);
+    assert.equal(existingEmail.existingAccount,true);
+    assert.equal(existingEmail.signupToken,null);
     claims = { sub: 'google-unverified', email: 'unverified@example.test', email_verified: false };
     await http().post(finish).send(await begin('native', 'signup')).expect(401);
     console.log('PASS: Google signup, returning login, PKCE, one-time state, and protection of existing accounts.');
@@ -220,7 +223,10 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   const agreement = (await http().get(applicationUrl).set(headers[2]).expect(200)).body.agreement;
   assert.equal((await http().get('/me/signature').set(headers[0]).expect(200)).body.signature,null);
   process.env.NODE_ENV='production';
-  await http().post(applicationUrl + '/accept').set(headers[2]).send({digest:agreement.digest,acknowledged:true,password,signature}).expect(201);
+  if (agreement.lenderSignatureRequired) {
+    await http().post(applicationUrl + '/lender-sign').set(headers[0]).send({digest:agreement.digest,accepted:true,signature,saveProfile:true}).expect(201);
+  }
+  await http().post(applicationUrl + '/accept').set(headers[2]).send({digest:agreement.digest,acknowledged:true,password,signature,saveProfile:true}).expect(201);
   assert.equal((await http().get('/me/signature').set(headers[2]).expect(200)).body.signature,signature);
   process.env.NODE_ENV=priorNodeEnv;
   const accepted = (await http().get('/loan-operations/notifications').set(headers[0]).expect(200)).body.notifications;

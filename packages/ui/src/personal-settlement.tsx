@@ -312,7 +312,7 @@ export function PersonalSettlementView({
             <p className="text-sm text-muted">Review the exact terms above before signing for the lender.</p>
             <SignatureInput key={ag.digest} onChange={setLenderImage}/>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={lenderConsent} onChange={e=>setLenderConsent(e.target.checked)}/>I am authorised to sign for this lender and accept these terms.</label>
-            <Button disabled={!lenderConsent||!lenderImage} loading={busy} onClick={()=>act('lender-sign',{digest:ag.digest,signature:lenderImage,accepted:true})}>Sign for lender</Button>
+            <Button disabled={!lenderConsent||!lenderImage} loading={busy} onClick={()=>act('lender-sign',{digest:ag.digest,signature:lenderImage,accepted:true,saveProfile:true})}>Sign for lender</Button>
           </div>}
           {!reviewer && d.application.status === "OFFERED" && (!ag.lenderSignatureRequired || !!ag.lenderSignedAt) && (
             <div className="space-y-3">
@@ -335,7 +335,7 @@ export function PersonalSettlementView({
                   <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} aria-required="true" className="h-5 w-5 shrink-0 cursor-pointer accent-brand-purple focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-purple" />
                   <span>I agree to the loan terms</span>
                 </label>
-                <Button className="shrink-0 whitespace-nowrap px-3 text-[clamp(.68rem,2.9vw,.85rem)]" loading={busy} disabled={!ack || !password || !signature.image || signature.digest !== ag.digest || d.humanReviewPending || !d.configuration.agreementsEnabled || new Date(ag.expiresAt).getTime() <= Date.now()} onClick={() => act("accept", { digest: ag.digest, acknowledged: true, password, signature: signature.image })}>
+                <Button className="shrink-0 whitespace-nowrap px-3 text-[clamp(.68rem,2.9vw,.85rem)]" loading={busy} disabled={!ack || !password || !signature.image || signature.digest !== ag.digest || d.humanReviewPending || !d.configuration.agreementsEnabled || new Date(ag.expiresAt).getTime() <= Date.now()} onClick={() => act("accept", { digest: ag.digest, acknowledged: true, password, signature: signature.image, saveProfile: true })}>
                   Sign &amp; accept
                 </Button>
               </div>
