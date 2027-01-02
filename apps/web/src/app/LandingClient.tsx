@@ -138,9 +138,10 @@ export default function Landing({ initialCampaign }: { initialCampaign: Campaign
           <Siren className="h-7 w-7 text-brand-orange" />
           <h3 className="mt-4 text-2xl font-bold">Join the fire brigade</h3>
           <p className="mt-2 text-white/70">
-            Lend to verified, affordability-checked shoppers at the exact moment they need you. Open a stall in the Credit Mall, get accredited (or let us help), load funds and set your lending criteria.
+            Registered South African micro-lenders can explore our software for digital loan applications, lender onboarding, lending criteria and loan book management.
           </p>
-          <p className="mt-6 inline-flex rounded-full border border-white/30 bg-white/10 px-4 py-2 text-sm font-bold text-white">Lender access is by invitation</p>
+          <Link href="/lender-software" className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-full border border-white/30 bg-white/10 px-4 py-2 text-sm font-bold text-white hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">Explore lender software <ArrowRight aria-hidden="true" className="h-4 w-4"/></Link>
+          <p className="mt-3 text-xs text-white/70">Lender access is by invitation.</p>
         </div>
         <div className="rounded-3xl bg-brand-purple p-8 text-white">
           <Users className="h-7 w-7" />
@@ -155,6 +156,7 @@ export default function Landing({ initialCampaign }: { initialCampaign: Campaign
       <footer className="border-t border-line">
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
           <nav aria-label="XTRA-CASH services" className="mb-5 flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold text-brand-purple">
+            <Link href="/lender-software" className="underline">Loan management software for lenders</Link>
             <Link href="/team/login" className="underline">XTRA Payday employee workspace</Link>
             <Link href="/xtra-api" className="underline">XTRA-API developer platform</Link>
             <Link href="/media" className="underline">Media & brand resources</Link>

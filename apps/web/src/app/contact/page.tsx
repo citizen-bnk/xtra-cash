@@ -27,6 +27,7 @@ export default function ContactPage() {
         <a className="mt-auto inline-flex min-h-10 items-center gap-2 self-start rounded-full border border-brand-purple/30 px-4 text-sm font-bold text-brand-purple hover:bg-[#f8f1fc]" href={`mailto:${email}`}>{email}<ArrowUpRight className="h-4 w-4" /></a>
       </Card>)}
     </section>
+    <p className="mt-5 text-sm text-muted">Represent a registered credit provider? <Link href="/lender-software" className="font-semibold text-brand-purple underline">Explore XTRA-CASH lender software</Link> before contacting our partnerships team.</p>
     <aside className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><b>Payment safety:</b> verify any change to XTRA-CASH bank instructions through a separate, trusted channel. Do not email passwords, PINs, one-time codes or full card security details.</aside>
     <p className="mt-5 text-sm text-muted">For a privacy access or correction request, sign in and choose <Link href="/login" className="font-semibold text-brand-purple underline">Help &amp; Support</Link> so the request can be associated with your account. Provider and regulatory due-diligence contacts are shared directly with relevant counterparties.</p>
   </main>;
