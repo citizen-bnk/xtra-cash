@@ -8,8 +8,8 @@ const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'sw
 const fredoka = Fredoka({ subsets: ['latin'], variable: '--font-fredoka', display: 'swap' });
 
 export const metadata: Metadata = {
-  title: { default: 'XTRA-CASH — credit at the point of payment', template: '%s · XTRA-CASH' },
-  description: 'Shop now with extra cash from trusted micro-lenders, right at the till.',
+  title: { default: 'XTRA-CASH | Fintech software for registered lenders', template: '%s · XTRA-CASH' },
+  description: 'South African fintech software connecting customers and independent registered lenders. Explore XTRA-CASH and contact our team for support or partnerships.',
   applicationName: 'XTRA-CASH',
   // Installed on iPhone/iPad from Safari's "Add to Home Screen": full screen, branded status bar.
   appleWebApp: { capable: true, title: 'XTRA-CASH', statusBarStyle: 'black-translucent' },
