@@ -6,6 +6,7 @@ import { Card, Logo } from '@xtra/ui';
 export const metadata: Metadata = {
   title: 'Contact XTRA-CASH',
   description: 'Reach the right XTRA-CASH team for support, partnerships, finance, complaints or security reports.',
+  alternates: { canonical: '/contact' },
 };
 
 const contacts = [
