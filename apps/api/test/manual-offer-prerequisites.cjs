@@ -64,16 +64,19 @@ async function main() {
     assert.equal(forecast.body.commitmentCents, 10500);
     await http().post(commitmentRoute + '/payment').set(adminAuth)
       .send({ paymentReference: 'SYNTHETIC-RECEIPT-001', amountCents: 10500 }).expect(201);
-    const missingWelcome = await http().post(route).set(lenderAuth).send(payload).expect(409);
-    assert.equal(missingWelcome.body.code, 'WELCOME_BNPL_REQUIRED');
-    assert.equal(missingWelcome.body.recovery.href, '/lender/contact');
-    const officeMissingWelcome = await http().post(route).set(adminAuth).send({ ...payload, lenderId: org.id }).expect(409);
-    assert.equal(officeMissingWelcome.body.code, 'WELCOME_BNPL_REQUIRED');
-    assert.equal(officeMissingWelcome.body.recovery.href, '/lenders');
-    assert.equal(await countOffers(), 0);
-    assert.equal(await countCandidates(), 0);
+    const personalOffer = await http().post('/lender/offers').set(lenderAuth).send({
+      productType: 'PERSONAL', name: 'Synthetic personal offer', active: true, termMonths: 1,
+      monthlyInterestRateBps: 100, initiationFeeCents: 0, monthlyServiceFeeCents: 0,
+      minAmountCents: 50000, maxAmountPerUserCents: 100000, minMonthlyIncomeCents: 0,
+      minCreditScore: 0, minAge: 18, maxAge: 100, employmentStatuses: [], provinces: [],
+    }).expect(201);
+    assert.equal(personalOffer.body.active, true);
+    assert.equal(personalOffer.body.productType, 'PERSONAL');
+    await http().post(route).set(lenderAuth).send(payload).expect(201);
+    assert.equal(await countOffers(), 1);
+    assert.equal(await countCandidates(), 1);
     const [unchanged] = await db.select().from(schema.personalLoanApplications).where(eq(schema.personalLoanApplications.id, application.id));
-    assert.equal(unchanged.status, 'UNDER_REVIEW');
+    assert.equal(unchanged.status, 'OFFERS_AVAILABLE');
     // A positive control, with capacity supplied only within the synthetic database.
     await db.execute(sql`INSERT INTO lender_capacity(lender_id,bnpl_limit,personal_limit,guarantee_limit,bnpl_customer_limit) VALUES(${org.id},100000,100000,0,50000) ON CONFLICT(lender_id) DO UPDATE SET bnpl_limit=100000,personal_limit=100000,bnpl_customer_limit=50000`);
     await db.insert(schema.loanOffers).values({
@@ -81,9 +84,9 @@ async function main() {
       monthlyInterestRateBps: 0, termMonths: 1, minAmountCents: 50000, maxAmountPerUserCents: 50000,
     });
     await http().post(route).set(lenderAuth).send(payload).expect(201);
-    assert.equal(await countOffers(), 1);
-    assert.equal(await countCandidates(), 1);
-    console.log('PASS: unpaid commitment blocked; known Welcome prerequisite returns safe 409 for lender and office; no partial writes; funded synthetic positive control succeeded.');
+    assert.equal(await countOffers(), 2);
+    assert.equal(await countCandidates(), 2);
+    console.log('PASS: unpaid fee commitment remains blocked; paid lender can activate personal offers and send application offers without a separate Welcome BNPL offer; funded Welcome BNPL remains independently supported.');
   } finally { await app.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

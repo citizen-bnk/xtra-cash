@@ -564,20 +564,10 @@ export class LenderService {
     }
   }
 
-  async checkOfferActivation(lenderId: string, productType?: string) {
+  async checkOfferActivation(lenderId: string, _productType?: string) {
     const commitment = await this.feeCommitment(lenderId);
     if (commitment.required && !commitment.paidAt)
       prerequisite('Your platform fee commitment is awaiting payment confirmation.','FEE_PENDING','/lender/offers#fee-commitment','View commitment');
-    if (commitment.required && productType === 'PERSONAL') {
-      const welcome = await this.db.execute(sql`
-        SELECT 1 FROM loan_offers o JOIN lender_capacity c ON c.lender_id = o.lender_id
-        WHERE o.lender_id = ${lenderId} AND o.active AND o.welcome_only
-          AND c.bnpl_limit - c.bnpl_committed >= o.min_amount_cents
-          AND c.bnpl_customer_limit >= o.min_amount_cents LIMIT 1
-      `);
-      if (!welcome.rows.length)
-        throw new ForbiddenException('Activate a funded Welcome BNPL offer before activating personal loan offers.');
-    }
   }
 
   private validateOffer(dto: Partial<Record<keyof OfferDto, unknown>> & Partial<Pick<OfferDto, "monthlyInterestRateBps" | "monthlyServiceFeeCents" | "minAmountCents" | "maxAmountPerUserCents" | "minAge" | "maxAge">>, s: PlatformSettings) {
