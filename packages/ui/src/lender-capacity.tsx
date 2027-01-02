@@ -58,7 +58,7 @@ function CapacityEditor({ value, path, onSaved }: { value: Capacity; path: strin
           {advise.error && <Alert tone="red">{advise.error}</Alert>}
         </div>}
         <div className="grid gap-3 sm:grid-cols-2">
-          {allocations.map(([key, label]) => <BoundedSlider key={key} label={label} value={limits[key]} min={key==='bnplLimit'?value.bnplCommitted:key==='personalLimit'?value.personalCommitted:0} max={allocationMax(key)} step={100} format={c=>formatZAR(c,{decimals:false})} onChange={amount => setLimits(previous => ({ ...previous, [key]: amount, ...(key==='bnplLimit'?{bnplCustomerLimit:Math.min(previous.bnplCustomerLimit,amount)}:{}) }))}/>)}
+          {allocations.map(([key, label]) => <BoundedSlider key={key} label={label} value={limits[key]} min={key==='bnplLimit'?value.bnplCommitted:key==='personalLimit'?value.personalCommitted:0} max={allocationMax(key)} step={100} format={formatZAR} onChange={amount => setLimits(previous => ({ ...previous, [key]: amount, ...(key==='bnplLimit'?{bnplCustomerLimit:Math.min(previous.bnplCustomerLimit,amount)}:{}) }))}/>)}
         </div>
         {value.configured && <div className="grid gap-2 text-sm text-ink sm:grid-cols-2">
           <p>BNPL remaining {formatZAR((value.bnplLimit ?? 0) - value.bnplCommitted)}</p>
