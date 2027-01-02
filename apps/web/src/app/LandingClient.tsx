@@ -152,9 +152,17 @@ export default function Landing({ initialCampaign }: { initialCampaign: Campaign
         </div>
       </section>
 
+      <section className="mx-auto max-w-6xl px-4 pb-12 sm:px-6" aria-label="XTRA-Payday for employers">
+        <div className="flex flex-wrap items-center justify-between gap-5 rounded-3xl bg-[#f5eafa] p-6 sm:p-8">
+          <div><h2 className="text-xl font-bold text-[#2c1040]">Getting your team back to work?</h2><p className="mt-1 text-sm text-[#604b6e]">Ask about XTRA-Payday payroll and employee services.</p></div>
+          <Link href="/payday/enquire" className="inline-flex rounded-full bg-brand-purple px-5 py-3 text-sm font-bold text-white">Enquire about XTRA-Payday</Link>
+        </div>
+      </section>
+
       <footer className="border-t border-line">
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
           <nav aria-label="XTRA-CASH services" className="mb-5 flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold text-brand-purple">
+            <Link href="/payday/enquire" className="underline">XTRA-Payday employer enquiries</Link>
             <Link href="/team/login" className="underline">XTRA Payday employee workspace</Link>
             <Link href="/xtra-api" className="underline">XTRA-API developer platform</Link>
             <Link href="/media" className="underline">Media & brand resources</Link>

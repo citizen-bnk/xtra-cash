@@ -666,6 +666,13 @@
       "when": 1798867020000,
       "tag": "0094_lender_product_preparations",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798876800000,
+      "tag": "0095_payday_public_enquiries",
+      "breakpoints": true
     }
   ]
 }

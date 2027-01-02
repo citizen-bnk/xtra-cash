@@ -3,5 +3,6 @@ import { PaydayController } from './payday.controller';
 import { PaydayService } from './payday.service';
 import { LeadAssistantController, LeadAssistantService } from './lead-assistant';
 import { PaydayIntakeController, PaydayIntakeService } from './intake';
-@Module({exports:[PaydayService],controllers:[PaydayController,LeadAssistantController,PaydayIntakeController],providers:[PaydayService,LeadAssistantService,PaydayIntakeService]})
+import { PaydayPublicEnquiryController } from './public-enquiry';
+@Module({exports:[PaydayService],controllers:[PaydayController,LeadAssistantController,PaydayIntakeController,PaydayPublicEnquiryController],providers:[PaydayService,LeadAssistantService,PaydayIntakeService]})
 export class PaydayModule {}
