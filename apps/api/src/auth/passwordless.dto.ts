@@ -11,6 +11,20 @@ export class GoogleStartDto {
   @IsIn(['login', 'signup']) intent: 'login' | 'signup';
   @IsOptional() @Equals(true) consent?: true;
 }
+export class SocialAccountStartDto {
+  @IsIn(['google', 'linkedin']) provider: 'google' | 'linkedin';
+  @IsIn(['web', 'native']) client: 'web' | 'native';
+  @IsIn(['login', 'signup']) intent: 'login' | 'signup';
+  @IsOptional() @Equals(true) consent?: true;
+}
+export class SocialAccountSignupDto {
+  @IsIn(['google', 'linkedin']) provider: 'google' | 'linkedin';
+  @IsString() @MinLength(32) @MaxLength(100) signupToken: string;
+  @IsString() @MinLength(1) @MaxLength(80) firstName: string;
+  @IsString() @MinLength(1) @MaxLength(80) lastName: string;
+  @Matches(/^(\+27|0)[6-8]\d{8}$/) phone: string;
+  @Equals(true) consent: true;
+}
 export class SocialFinishDto {
   @IsString() @MinLength(32) @MaxLength(100) state: string;
   @IsString() @MinLength(32) @MaxLength(100) binding: string;

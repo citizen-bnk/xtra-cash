@@ -13,6 +13,13 @@ The production customer app uses the company-managed Google Cloud web OAuth clie
 - `https://xtra-cash.com/auth/callback`
 - `https://xtra-cash.com/auth/mobile-google`
 
+The app also supports LinkedIn OpenID Connect sign-in. In the LinkedIn developer app, add these authorised redirect URLs and request the `openid`, `profile`, and `email` scopes:
+
+- `https://xtra-cash.com/auth/callback`
+- `https://xtra-cash.com/auth/mobile-linkedin`
+
+Set `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` on the API project. The login page shows a disabled LinkedIn button until both values are configured. Keep provider secrets out of browser and mobile environment variables.
+
 Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `AUTH_WEB_ORIGIN` on the Vercel API project and redeploy through GitHub. Keep the client secret out of mobile environment variables. The production OAuth homepage and privacy policy should live on an approved, verified XTRA-CASH domain. The web OAuth client authenticates in the system browser and the mobile HTTPS callback returns to the app using its existing `xtracash` scheme.
 
 Test first-time sign-up, later sign-in with the same Google account on both platforms, cancellation, and the conflict message for an existing password account. Verify that Google sign-up leaves credit verification in the existing KYC flow. The integration requests basic sign-in identity and profile scopes.
