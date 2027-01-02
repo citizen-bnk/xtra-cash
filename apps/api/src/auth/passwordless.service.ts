@@ -16,6 +16,7 @@ import { AuthService, normalisePhone } from './auth.service';
 import { decryptIdentity, encryptIdentity, secretHash } from './identity-crypto';
 import { CompleteProfileDto, GoogleStartDto, IdentitySignupDto, OtpFinishDto, OtpStartDto, SocialAccountSignupDto, SocialAccountStartDto, SocialFinishDto, SocialStartDto } from './passwordless.dto';
 import { vaultDocuments } from '../personal-loans/vault.schema';
+import { LaunchControlsService } from '../common/launch-controls';
 
 const nonce = () => randomBytes(32).toString('base64url');
 export function providerConfiguration(env = process.env) {
@@ -30,8 +31,12 @@ export function providerConfiguration(env = process.env) {
 
 @Injectable()
 export class PasswordlessService {
-  constructor(@InjectDb() private db: Db, private auth: AuthService, private audit: AuditService) {}
-  configuration() { return providerConfiguration(); }
+  constructor(@InjectDb() private db: Db, private auth: AuthService, private audit: AuditService, private launch: LaunchControlsService) {}
+  async configuration() {
+    const [googleLive, linkedinLive] = await Promise.all([this.launch.isLive('googleSignIn'), this.launch.isLive('linkedinSignIn')]);
+    const configured = providerConfiguration();
+    return { ...configured, google: configured.google && googleLive, linkedin: configured.linkedin && linkedinLive };
+  }
 
   async startSensitiveProfileUpdate(user: AuthUser, raw: unknown) {
     const input = z.object({
@@ -219,16 +224,18 @@ export class PasswordlessService {
     return { identityType: dto.identityType, identityNumber: identity.number, accountType: dto.accountType, consentAt: new Date().toISOString() };
   }
   async socialStart(dto: SocialStartDto) {
-    if (!this.configuration()[dto.provider]) throw new ServiceUnavailableException('This sign-in method is awaiting activation.');
+    if (dto.provider === 'google') await this.launch.assertLive('googleSignIn');
+    if (!providerConfiguration()[dto.provider]) throw new ServiceUnavailableException('This sign-in method is awaiting activation.');
     const origin = this.origin();
     return this.startSocial(dto.provider, origin + (dto.provider === 'google' ? '/auth/callback' : '/api/social-callback'), this.payload(dto));
   }
 
   async googleStart(dto: GoogleStartDto) {
+    await this.launch.assertLive('googleSignIn');
     if (dto.intent === 'signup' && dto.consent !== true) {
       throw new BadRequestException('Accept the account terms before signing up.');
     }
-    if (!this.configuration().google) throw new ServiceUnavailableException('Google sign-in is awaiting activation.');
+    if (!providerConfiguration().google) throw new ServiceUnavailableException('Google sign-in is awaiting activation.');
     const path = dto.client === 'native' ? '/auth/mobile-google' : '/auth/callback';
     return this.startSocial('google', this.origin() + path, {
       flow: 'social-account',
@@ -237,8 +244,9 @@ export class PasswordlessService {
   }
 
   async socialAccountStart(dto: SocialAccountStartDto) {
+    await this.launch.assertLive(dto.provider === 'google' ? 'googleSignIn' : 'linkedinSignIn');
     if (dto.intent === 'signup' && dto.consent !== true) throw new BadRequestException('Accept the account terms before signing up.');
-    if (!this.configuration()[dto.provider]) throw new ServiceUnavailableException(`${dto.provider === 'google' ? 'Google' : 'LinkedIn'} sign-in is awaiting activation.`);
+    if (!providerConfiguration()[dto.provider]) throw new ServiceUnavailableException(`${dto.provider === 'google' ? 'Google' : 'LinkedIn'} sign-in is awaiting activation.`);
     const origin = this.origin();
     const redirectPath = dto.client === 'native'
       ? dto.provider === 'google' ? '/auth/mobile-google' : '/auth/mobile-linkedin'
@@ -250,7 +258,7 @@ export class PasswordlessService {
   }
 
   private async startSocial(provider: 'google' | 'apple' | 'linkedin', redirectUri: string, context: object) {
-    if (!this.configuration()[provider]) throw new ServiceUnavailableException('This sign-in method is awaiting activation.');
+    if (!providerConfiguration()[provider]) throw new ServiceUnavailableException('This sign-in method is awaiting activation.');
     const state = nonce(), binding = nonce(), verifier = nonce(), oidcNonce = nonce();
     const payload = { ...context, verifier, oidcNonce, redirectUri };
     await this.db.insert(authChallenges).values({ provider, secretHash: secretHash(state), bindingHash: secretHash(binding), payload: encryptIdentity(JSON.stringify(payload)), expiresAt: new Date(Date.now() + 600000) });
@@ -275,6 +283,7 @@ export class PasswordlessService {
     if (!challenge || challenge.bindingHash !== secretHash(dto.binding) || !['google', 'apple', 'linkedin'].includes(challenge.provider)) throw new UnauthorizedException('Sign-in session expired or does not belong to this browser');
     const payload = JSON.parse(decryptIdentity(challenge.payload));
     const provider = challenge.provider as 'google' | 'apple' | 'linkedin';
+    if (provider === 'google' || provider === 'linkedin') await this.launch.assertLive(provider === 'google' ? 'googleSignIn' : 'linkedinSignIn');
     const clientId = process.env[`${provider.toUpperCase()}_CLIENT_ID`]!;
     const tokenEndpoint = provider === 'google'
       ? 'https://oauth2.googleapis.com/token'
@@ -350,6 +359,7 @@ export class PasswordlessService {
   }
 
   private async completeSocialSignupFor(provider: 'google' | 'linkedin', raw: unknown) {
+    await this.launch.assertLive(provider === 'google' ? 'googleSignIn' : 'linkedinSignIn');
     const input = z.object({ signupToken: z.string().min(32).max(100), firstName: z.string().trim().min(1).max(80), lastName: z.string().trim().min(1).max(80), phone: z.string().trim().regex(/^(\+27|0)[6-8]\d{8}$/), consent: z.literal(true) }).strict().parse(raw);
     const user = await this.db.transaction(async tx => {
       const [challenge] = await tx.select().from(authChallenges).where(and(eq(authChallenges.provider, `${provider}_signup`), eq(authChallenges.secretHash, secretHash(input.signupToken)), isNull(authChallenges.consumedAt), gt(authChallenges.expiresAt, new Date()))).for('update');
@@ -370,7 +380,7 @@ export class PasswordlessService {
   }
 
   async sendOtp(dto: OtpStartDto) {
-    if (!this.configuration().whatsapp) throw new ServiceUnavailableException('WhatsApp verification will be available once its connection is configured. No code has been sent.');
+    if (!providerConfiguration().whatsapp) throw new ServiceUnavailableException('WhatsApp verification will be available once its connection is configured. No code has been sent.');
     const mobile = normalisePhone(dto.mobile), code = String(randomInt(1000000)).padStart(6, '0');
     const [challenge] = await this.db.insert(authChallenges).values({ provider: 'whatsapp', secretHash: secretHash(code + ':' + nonce()), bindingHash: secretHash(code), payload: encryptIdentity(JSON.stringify({ ...this.payload(dto), mobile })), expiresAt: new Date(Date.now() + 300000) }).returning({ id: authChallenges.id });
     const version = process.env.WHATSAPP_API_VERSION!;
@@ -419,7 +429,7 @@ export class PasswordlessService {
     return { identityType: user?.identityType ?? null, identityNumber: user?.identityEncrypted ? decryptIdentity(user.identityEncrypted) : null };
   }
   async prefill(u: AuthUser) {
-    if (!this.configuration().identity) return { available: false, message: 'Identity data provider is not connected yet. Enter your name to continue.' };
+    if (!providerConfiguration().identity) return { available: false, message: 'Identity data provider is not connected yet. Enter your name to continue.' };
     const identity = await this.identity(u);
     if (!identity.identityNumber) throw new BadRequestException('No identity document is attached to this account');
     const url = new URL(process.env.IDENTITY_PROVIDER_URL!);

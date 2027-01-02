@@ -673,6 +673,13 @@
       "when": 1798867080000,
       "tag": "0095_independent_personal_offer_activation",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798884000000,
+      "tag": "0096_social_signin_launch_controls",
+      "breakpoints": true
     }
   ]
 }

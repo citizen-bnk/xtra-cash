@@ -26,7 +26,7 @@ export function GoogleAccess({ signup = false, next }: { signup?: boolean; next:
   }
 
   return <div className="mt-4 space-y-2">
-    <div className="grid gap-2 sm:grid-cols-2">
+    <div className="grid grid-cols-2 gap-2">
       <Button type="button" variant="secondary" className="w-full border-slate-300 bg-white text-slate-800 hover:bg-slate-50" loading={busy && confirmProvider === 'google'} disabled={busy || !availability.data?.google} onClick={() => {
         if (signup) { setError(''); setConfirmProvider('google'); } else void start('google');
       }}><GoogleMark />{signup ? 'Continue with Google' : 'Sign in with Google'}</Button>
@@ -35,6 +35,7 @@ export function GoogleAccess({ signup = false, next }: { signup?: boolean; next:
       }}><LinkedInMark />{signup ? 'Continue with LinkedIn' : 'Sign in with LinkedIn'}</Button>
     </div>
     {!availability.loading && !availability.data?.linkedin && <p className="text-center text-xs text-muted">LinkedIn sign-in will be available after its secure connection is configured.</p>}
+    {!availability.loading && availability.data?.google === false && <p className="text-center text-xs text-muted">Google sign-in is currently paused. Use your email and password, or try again later.</p>}
     {availability.error && <Alert tone="amber">Social sign-in options could not be checked. Refresh the page to try again.</Alert>}
     {error && !confirmProvider && <Alert tone="red">{error}</Alert>}
     <Modal open={!!confirmProvider} title="Create your personal account" onClose={() => { if (!busy) setConfirmProvider(null); }}>
