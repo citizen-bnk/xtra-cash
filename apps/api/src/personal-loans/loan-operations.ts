@@ -16,6 +16,7 @@ import { CurrentUser, Roles, type AuthUser } from "../common/auth";
 import { InjectDb } from "../common/db.module";
 import { Db, DbOrTx } from "../db/client";
 import { AuditService } from "../common/audit.service";
+import { prerequisite } from "../common/actionable-errors";
 import {
   users,
   lenderOrgs,
@@ -376,6 +377,20 @@ export class LoanOperationsService {
         expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
         responsibleLendingConfirmed: true,
       });
+    }).catch((error: unknown) => {
+      // The activation trigger remains the source of truth, including concurrent
+      // capacity changes. Only translate its known public-safe business rejection.
+      const failure = error as { code?: unknown; message?: unknown; cause?: { code?: unknown; message?: unknown } } | null;
+      const databaseError = failure?.cause ?? failure;
+      if (databaseError?.code === 'PXC01' && databaseError.message === 'Activate a funded Welcome BNPL offer first.') {
+        prerequisite(
+          'This lender is configured to require an active, funded Welcome BNPL offer before sending personal-loan offers. Review the approved lender arrangement with XTRA-CASH before proceeding.',
+          'WELCOME_BNPL_REQUIRED',
+          office(actor) ? '/lenders' : '/lender/contact',
+          office(actor) ? 'Review lender configuration' : 'Contact XTRA-CASH',
+        );
+      }
+      throw error;
     });
   }
 
