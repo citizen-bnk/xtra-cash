@@ -2,7 +2,7 @@
 import dynamic from 'next/dynamic';
 import { useEffect, useState } from 'react';
 import type { LocationTarget } from '@xtra/shared';
-import { Alert, Button, Field, Input, useAuth } from '@xtra/ui';
+import { Alert, BoundedSlider, Button, Field, Input, useAuth } from '@xtra/ui';
 const Map = dynamic(() => import('./TargetMap'), { ssr: false, loading: () => <p className="p-8 text-sm text-muted">Loading map…</p> });
 const initial: LocationTarget = { latitude: -26.034, longitude: 28.046, radiusMeters: 500, label: 'Selected map pin' };
 export function LocationTargetPicker({ value, onChange, suggestion }: { value: LocationTarget | null; onChange: (target: LocationTarget | null) => void; suggestion?: { query: string; radiusMeters: number } | null }) {
@@ -29,7 +29,7 @@ export function LocationTargetPicker({ value, onChange, suggestion }: { value: L
       <Map value={value} onChange={onChange} />
       <p className="text-xs text-muted">Tap the map to move the pin. Place search requires a connected Places provider.</p>
       <Field label="Place or pin name"><Input value={value.label} maxLength={160} onChange={e => onChange({ ...value, label: e.target.value })} /></Field>
-      <Field label={`Advertising radius · ${value.radiusMeters.toLocaleString()} metres`}><input type="range" aria-label="Advertising radius" aria-valuetext={`${value.radiusMeters} metres`} min={50} max={5000} step={50} value={value.radiusMeters} onChange={e => onChange({ ...value, radiusMeters: Number(e.target.value) })} className="h-11 w-full accent-brand-purple" /><span className="flex justify-between text-xs text-muted"><span>50 m</span><span>5 km</span></span></Field>
+      <BoundedSlider label="Advertising radius" min={50} max={5000} step={50} inputStep={50} inputUnit="number" inputSuffix="m" format={n => n.toLocaleString() + " m"} value={value.radiusMeters} onChange={radiusMeters => onChange({ ...value, radiusMeters })}/>
       <p className="text-xs text-muted">GPS accuracy affects small areas. The member must be confidently inside the radius before an alert is sent.</p>
     </>}
   </section>;
