@@ -906,11 +906,37 @@ export class ChatIntegrationService {
   }
 
   private async sendMoyaMessage(token: string, to: string, body: string, responses: string[] = [], branded = true) {
-    const banner = branded ? await this.moyaImageAsset(token, moyaBannerFor(body)).catch(() => this.moyaLogoUrl(token).catch(() => null)) : null;
+    let banner: string | null = null;
+    const topic = moyaBannerFor(body);
+    if (branded) {
+      try { banner = await this.moyaImageAsset(token, topic); }
+      catch (cause) {
+        await this.audit.log(null, 'chat_integration.moya_banner_asset_failed', 'chat_integration', null,
+          { topic, errorType: cause instanceof Error ? cause.name : 'Unknown' }).catch(() => undefined);
+        try { banner = await this.moyaLogoUrl(token); }
+        catch { banner = null; }
+      }
+    }
+    if (banner) {
+      try {
+        const imageResponse = await fetch(MOYA_MESSAGE_ENDPOINT, {
+          method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ to, recipient_type: 'individual', type: 'image', image: { url: banner }, priority: 'high' }),
+          signal: AbortSignal.timeout(7000),
+        });
+        if (!imageResponse.ok) {
+          await this.audit.log(null, 'chat_integration.moya_banner_delivery_failed', 'chat_integration', null,
+            { topic, httpStatus: imageResponse.status }).catch(() => undefined);
+        }
+      } catch (cause) {
+        await this.audit.log(null, 'chat_integration.moya_banner_delivery_failed', 'chat_integration', null,
+          { topic, errorType: cause instanceof Error ? cause.name : 'Unknown' }).catch(() => undefined);
+      }
+    }
     const response = await fetch(MOYA_MESSAGE_ENDPOINT, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ to, recipient_type: 'individual', type: banner ? 'image_text' : 'text', ...(banner ? { image: { url: banner } } : {}), priority: 'high', text: { body, ...(responses.length ? { responses: responses.map(response => ({ response })) } : {}) } }),
+      body: JSON.stringify({ to, recipient_type: 'individual', type: 'text', priority: 'high', text: { body, ...(responses.length ? { responses: responses.map(response => ({ response })) } : {}) } }),
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) throw new Error(`Moya message rejected (${response.status}).`);
