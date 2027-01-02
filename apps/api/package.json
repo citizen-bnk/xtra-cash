@@ -26,7 +26,8 @@
     "test:restaurant": "node test/restaurant-bill-flow.cjs",
     "test:vault": "node test/vault-flow.cjs",
     "test:partner-compliance": "node test/partner-compliance-flow.cjs",
-    "test:lender-ai": "node test/lender-ai-flow.cjs"
+    "test:lender-ai": "node test/lender-ai-flow.cjs",
+    "test:product-preparation": "node test/lender-product-preparation-flow.cjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.6",

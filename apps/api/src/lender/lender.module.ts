@@ -5,6 +5,7 @@ import { LenderLogos, LenderLogoController, OfficeLogoController } from './lende
 import { LenderAgencyContracts, LenderAgencyContractController, OfficeAgencyContractController, OfficeAgencyContractListController } from './agency-contract';
 import { AdminPlatformAgreementsController, LenderPlatformAgreementsController, PlatformAgreementsService } from './platform-agreements';
 import { Module } from '@nestjs/common';
+import { LenderProductPreparationController, LenderProductPreparationService } from './product-preparation';
 import { ConsumerModule } from '../consumer/consumer.module';
 import { LenderController } from './lender.controller';
 import { LenderService } from './lender.service';
@@ -15,8 +16,8 @@ import { LenderOnboarding, LenderOnboardingController } from './onboarding';
 
 @Module({
   imports: [ConsumerModule, PaydayModule],
-  controllers: [PaymentPartnerMailJobsController, PaymentPartnerCorrespondenceController,PartnerComplianceController, ProviderOnboardingController, LenderLogoController, OfficeLogoController, LenderController, LenderOnboardingController, LenderAgencyContractController, OfficeAgencyContractController, OfficeAgencyContractListController, LenderPlatformAgreementsController, AdminPlatformAgreementsController],
-  providers: [PaymentPartnerCorrespondence, PartnerMailTransport,PartnerCompliance, ProviderOnboardingService, LenderLogos, LenderService, OfferAssistantService, LenderOnboarding, LenderAgencyContracts, PlatformAgreementsService],
+  controllers: [PaymentPartnerMailJobsController, PaymentPartnerCorrespondenceController,PartnerComplianceController, ProviderOnboardingController, LenderLogoController, OfficeLogoController, LenderController, LenderOnboardingController, LenderAgencyContractController, OfficeAgencyContractController, OfficeAgencyContractListController, LenderPlatformAgreementsController, AdminPlatformAgreementsController, LenderProductPreparationController],
+  providers: [PaymentPartnerCorrespondence, PartnerMailTransport,PartnerCompliance, ProviderOnboardingService, LenderLogos, LenderService, OfferAssistantService, LenderOnboarding, LenderAgencyContracts, PlatformAgreementsService, LenderProductPreparationService],
   exports: [LenderService],
 })
 export class LenderModule {}

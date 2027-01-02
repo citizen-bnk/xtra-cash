@@ -1,4 +1,5 @@
 'use client';
+import { LenderProductPreparation } from '@xtra/ui';
 import { PaymentPartnerMail, PartnerSignedDocuments, type MailRef } from './PaymentPartnerMail';
 
 import Link from 'next/link';
@@ -145,6 +146,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
       </Modal>}
       <PaymentPartnerMail lenderId={id} lenderName={l.name} selected={mailFiles} openSignal={mailOpen} onDrafted={()=>setMailFiles([])}/>
       <PartnerChecklist entityKey={id} office />
+      <LenderProductPreparation lenderId={id} />
       {l.agencyOnboarding && <LogoEditor lenderId={id}/>}
       {(l.agencyOnboarding || l.accreditationStatus === 'ACCREDITED') && <AgencyContract lenderId={id} />}
       {me?.roles.some(r => r === 'ADMIN' || r === 'SUPER_ADMIN') && <ProviderAgreements lenderId={id} />}
