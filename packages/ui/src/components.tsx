@@ -44,7 +44,7 @@ export function Button({
 
 export function Card({ className, children, ...rest }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div {...rest} className={cx('rounded-2xl border border-line bg-white p-5 shadow-[0_2px_10px_rgba(92,35,148,0.08)]', className)}>
+    <div {...rest} className={cx('min-w-0 max-w-full rounded-2xl border border-line bg-white p-5 shadow-[0_2px_10px_rgba(92,35,148,0.08)]', className)}>
       {children}
     </div>
   );
@@ -259,7 +259,7 @@ export function Table<T>({ rows, columns, onRowClick, empty = 'Nothing here yet'
   const actionIndex = columns.findIndex((c) => /action/i.test(c.header));
   const compactIndices = new Set([primaryIndex, amountIndex, statusIndex, actionIndex].filter((i) => i >= 0));
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-white">
+    <div className="min-w-0 max-w-full overflow-hidden rounded-2xl border border-line bg-white">
       <div className="divide-y divide-line lg:hidden">
         {rows.map((row, i) => {
           const isExpanded = expanded.has(i);
@@ -271,14 +271,14 @@ export function Table<T>({ rows, columns, onRowClick, empty = 'Nothing here yet'
           return <article key={i} className="min-w-0">
             <div className="flex min-h-14 min-w-0 items-center gap-2 px-3 py-2.5">
               {onRowClick ? <button type="button" onClick={() => onRowClick(row)} className="min-w-0 flex-1 truncate text-left text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-purple">{columns[primaryIndex].cell(row)}</button> : <div className="min-w-0 flex-1 truncate text-sm font-semibold">{columns[primaryIndex].cell(row)}</div>}
-              {amountIndex >= 0 && amountIndex !== primaryIndex && <div className="shrink-0 text-right text-xs font-bold tabular-nums">{columns[amountIndex].cell(row)}</div>}
+              {amountIndex >= 0 && amountIndex !== primaryIndex && <div className="max-w-[38%] shrink text-right text-xs font-bold tabular-nums">{columns[amountIndex].cell(row)}</div>}
               {statusIndex >= 0 && statusIndex !== primaryIndex && <div className="max-w-[7rem] shrink-0 truncate">{columns[statusIndex].cell(row)}</div>}
               {actionIndex >= 0 && actionIndex !== primaryIndex && <div className="shrink-0">{columns[actionIndex].cell(row)}</div>}
               <button type="button" onClick={toggle} aria-expanded={isExpanded} aria-label={`${isExpanded ? 'Hide' : 'Show'} details for record ${i + 1}`} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-muted hover:bg-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-purple">
                 <ChevronDown className={`h-4 w-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
               </button>
             </div>
-            {isExpanded && <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-line bg-surface/60 px-3 py-3 text-xs">
+            {isExpanded && <dl className="grid grid-cols-1 gap-x-4 gap-y-2 border-t border-line bg-surface/60 px-3 py-3 text-xs sm:grid-cols-2">
               {columns.map((column, columnIndex) => compactIndices.has(columnIndex) ? null : <div key={column.header} className="min-w-0">
                 <dt className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted">{column.header}</dt>
                 <dd className="min-w-0 break-words">{column.cell(row)}</dd>
@@ -287,8 +287,8 @@ export function Table<T>({ rows, columns, onRowClick, empty = 'Nothing here yet'
           </article>;
         })}
       </div>
-      <div className="hidden overflow-x-auto lg:block">
-      <table className="xc-record-table w-full text-sm">
+      <div role="region" aria-label="Scrollable table" tabIndex={0} className="hidden min-w-0 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-purple lg:block">
+      <table className="xc-record-table w-full min-w-max text-sm">
         <thead>
           <tr className="border-b border-line bg-surface/60 text-left text-xs uppercase tracking-wide text-muted">
             {columns.map((c) => (
@@ -431,17 +431,22 @@ export function PasswordResetLink({ staff = false, email: initialEmail = '' }: {
     </Modal>
   </>;
 }
-export function Tabs<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; count?: number }[] }) {
+export function Tabs<T extends string>({ value, onChange, options, tabbed = false, idPrefix = 'tabs' }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; count?: number }[]; tabbed?: boolean; idPrefix?: string }) {
   return (
-    <div className="mb-4 inline-flex flex-wrap gap-1 rounded-xl border border-line bg-white p-1">
+    <div role={tabbed ? 'tablist' : undefined} className="mb-4 flex w-full max-w-full gap-1 overflow-x-auto rounded-xl border border-line bg-white p-1 [scrollbar-width:none]">
       {options.map((o) => (
         <button
           key={o.value}
+          type="button"
+          id={tabbed ? `${idPrefix}-${o.value}` : undefined}
+          role={tabbed ? 'tab' : undefined}
+          aria-selected={tabbed ? value === o.value : undefined}
+          aria-controls={tabbed ? `${idPrefix}-panel-${o.value}` : undefined}
           onClick={() => onChange(o.value)}
-          className={cx('rounded-lg px-3 py-1.5 text-sm font-medium transition', value === o.value ? 'bg-ink text-white' : 'text-muted hover:text-ink')}
+          className={cx('min-h-10 shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-purple', value === o.value ? 'bg-ink text-white' : 'text-muted hover:text-ink')}
         >
           {o.label}
-          {o.count ? <span className={cx('ml-1.5 rounded-full px-1.5 text-xs', value === o.value ? 'bg-brand text-white' : 'bg-surface')}>{o.count}</span> : null}
+          {o.count !== undefined ? <span className={cx('ml-1.5 rounded-full px-1.5 text-xs', value === o.value ? 'bg-brand text-white' : 'bg-surface')}>{o.count}</span> : null}
         </button>
       ))}
     </div>
