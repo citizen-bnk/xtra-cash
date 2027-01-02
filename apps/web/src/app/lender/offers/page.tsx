@@ -56,13 +56,18 @@ export default function OffersPage() {
   if (activationBlocked) return <div id="fee-commitment" className="space-y-4">
     <h1 className="text-xl font-bold">Offer setup</h1>
     <Card className="space-y-3">
-      <h2 className="font-bold">Platform commitment pending</h2>
-      <p className="text-sm text-muted">{commitment.data?.commitmentCents != null
-        ? formatZAR(commitment.data.commitmentCents)+' · Reference '+commitment.data.agreementReference
-        : 'Your commitment will be prepared when lender funds are confirmed.'}</p>
-      <p className="text-sm">Finance must confirm the commitment before offers can go live.</p>
-      {paymentInfo.data?.bankDetails && <p className="whitespace-pre-line rounded-xl bg-surface p-3 text-sm">{paymentInfo.data.bankDetails}</p>}
-      <a href="/lender/funds" className="inline-block rounded-lg bg-brand-purple px-4 py-2 font-semibold text-white">View funding</a>
+      <h2 className="font-bold">Offer activation pending</h2>
+      {org.data?.agencyOnboarding ? <p className="text-sm">Your provider-led preparation does not activate Credit Mall offers. Review the separate approved product arrangements with XTRA-CASH.</p> : <>
+        <p className="text-sm text-muted">{commitment.data?.commitmentCents != null
+          ? formatZAR(commitment.data.commitmentCents)+' · Reference '+commitment.data.agreementReference
+          : 'A platform commitment forecast has not been recorded.'}</p>
+        <p className="text-sm">If this commitment is part of your agreed Credit Mall arrangement, Finance must verify its receipt before offers can go live. If it is not agreed, contact XTRA-CASH before making a payment. Lending capital funding is a separate transaction.</p>
+        {!org.loading && org.data && paymentInfo.data?.bankDetails && <p className="whitespace-pre-line rounded-xl bg-surface p-3 text-sm">{paymentInfo.data.bankDetails}</p>}
+      </>}
+      <div className="flex flex-wrap gap-2">
+        <a href="/lender/accreditation#product-preparations" className="inline-block rounded-lg bg-brand-purple px-4 py-2 font-semibold text-white">Prepare products separately</a>
+        <a href="/lender/contact" className="inline-block rounded-lg border border-line px-4 py-2 font-semibold text-brand-purple">Contact XTRA-CASH</a>
+      </div>
     </Card>
   </div>;
 

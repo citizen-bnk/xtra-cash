@@ -659,6 +659,13 @@
       "when": 1798820100000,
       "tag": "0093_moya_conversation_threads",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1798867020000,
+      "tag": "0094_lender_product_preparations",
+      "breakpoints": true
     }
   ]
 }

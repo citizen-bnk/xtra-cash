@@ -1,4 +1,5 @@
 'use client';
+import { LenderProductPreparation } from '@xtra/ui';
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Circle, FileUp } from 'lucide-react';
 import { DOCUMENT_LABELS, DocumentType, formatZAR, REQUIRED_DOCUMENTS, type LenderOrg } from '@xtra/shared';
@@ -62,6 +63,7 @@ export default function AccreditationPage() {
     <div className="space-y-6">
       <PageHeader title="Accreditation" subtitle="XTRA-CASH only lists lenders who are NCR-registered and FICA-verified." actions={<StatusBadge status={o.accreditationStatus} />} />
       <PlatformAgreements />
+      <LenderProductPreparation />
 
       {o.profileCompletion && <Card className="space-y-3">
         <div className="flex items-center justify-between gap-3"><div><h2 className="font-bold">Profile completion</h2><p className="text-xs text-muted">One personal profile shared across customer and lender access.</p></div><b className="text-xl text-brand-purple">{o.profileCompletion.overallPercent}%</b></div>
