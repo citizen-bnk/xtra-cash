@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Banknote, FireExtinguisher, Flame, ReceiptText, ShieldCheck, Siren, Snowflake, Sparkles, Store, Users } from 'lucide-react';
+import { ArrowRight, Banknote, Facebook, FireExtinguisher, Flame, Instagram, Linkedin, ReceiptText, ShieldCheck, Siren, Snowflake, Sparkles, Store, Users } from 'lucide-react';
 import { Button, Logo, useAuth, useLaunchStatus } from '@xtra/ui';
 import { homeFor } from '@/lib/config';
 import { MobileWelcome } from '@/components/MobileWelcome';
@@ -159,6 +159,20 @@ export default function Landing({ initialCampaign }: { initialCampaign: Campaign
             <Link href="/xtra-api" className="underline">XTRA-API developer platform</Link>
             <Link href="/media" className="underline">Media & brand resources</Link>
             <Link href="/contact" className="underline">Contact XTRA-CASH</Link>
+          </nav>
+          <nav aria-label="XTRA-CASH social media" className="mb-5 flex flex-wrap items-center gap-2">
+            <span className="w-full text-sm font-semibold text-muted sm:w-auto sm:mr-2">Follow XTRA-CASH</span>
+            {[
+              { label: 'Facebook', href: 'https://www.facebook.com/xtracashza', icon: Facebook },
+              { label: 'LinkedIn', href: 'https://www.linkedin.com/company/xtra-cash/', icon: Linkedin },
+              { label: 'Instagram', href: 'https://www.instagram.com/xtracash123/', icon: Instagram },
+            ].map(({ label, href, icon: Icon }) => (
+              <a key={label} href={href} target="_blank" rel="noopener noreferrer"
+                aria-label={`XTRA-CASH on ${label} (opens in a new tab)`}
+                className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 py-2 text-sm font-semibold text-brand-purple transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-purple">
+                <Icon aria-hidden="true" className="h-4 w-4 shrink-0" /> {label}
+              </a>
+            ))}
           </nav>
           <div className="font-display text-lg font-bold">
             XTRA-CASH. <span className="text-brand-purple">Put out the fire.</span>
