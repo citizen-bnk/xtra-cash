@@ -1,0 +1,9 @@
+User-agent: *
+Disallow: /app/
+Disallow: /api/
+Disallow: /team/
+Disallow: /login
+Disallow: /register
+Disallow: /onboarding
+Disallow: /personal-loan
+Sitemap: https://xtra-cash.com/sitemap.xml
