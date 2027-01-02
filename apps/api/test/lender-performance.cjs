@@ -22,19 +22,21 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   const { generateKeyPair, exportJWK, SignJWT } = await require('../dist/common/esm').loadJose();
   const { privateKey, publicKey } = await generateKeyPair('RS256', { extractable: true });
   const jwk = { ...await exportJWK(publicKey), kid: 'google-fixture', alg: 'RS256' };
-  const env = { GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-client-secret', AUTH_WEB_ORIGIN: 'https://auth.example.test' };
+  const env = { GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-client-secret', LINKEDIN_CLIENT_ID: 'test-linkedin-client', LINKEDIN_CLIENT_SECRET: 'test-linkedin-client-secret', AUTH_WEB_ORIGIN: 'https://auth.example.test' };
   const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   Object.assign(process.env, env);
   const realFetch = global.fetch;
   let authUrl, claims;
   global.fetch = async (url, options) => {
-    if (String(url) === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [jwk] });
-    assert.equal(String(url), 'https://oauth2.googleapis.com/token');
+    const address = String(url);
+    if (address === 'https://www.googleapis.com/oauth2/v3/certs' || address === 'https://www.linkedin.com/oauth/openid/jwks') return Response.json({ keys: [jwk] });
+    assert.ok(address === 'https://oauth2.googleapis.com/token' || address === 'https://www.linkedin.com/oauth/v2/accessToken');
     assert.equal(options.body.get('redirect_uri'), authUrl.searchParams.get('redirect_uri'));
     assert.equal(require('node:crypto').createHash('sha256').update(options.body.get('code_verifier')).digest('base64url'), authUrl.searchParams.get('code_challenge'));
+    const isLinkedIn = address === 'https://www.linkedin.com/oauth/v2/accessToken';
     const idToken = await new SignJWT({ nonce: authUrl.searchParams.get('nonce'), given_name: 'Test', family_name: 'Customer', ...claims })
-      .setProtectedHeader({ alg: 'RS256', kid: jwk.kid }).setIssuer('https://accounts.google.com')
-      .setAudience(env.GOOGLE_CLIENT_ID).setIssuedAt().setExpirationTime('5m').sign(privateKey);
+      .setProtectedHeader({ alg: 'RS256', kid: jwk.kid }).setIssuer(isLinkedIn ? 'https://www.linkedin.com' : 'https://accounts.google.com')
+      .setAudience(isLinkedIn ? env.LINKEDIN_CLIENT_ID : env.GOOGLE_CLIENT_ID).setIssuedAt().setExpirationTime('5m').sign(privateKey);
     return Response.json({ id_token: idToken });
   };
   try {
@@ -44,7 +46,7 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
       const { body } = await http().post(start).send({ client, intent, ...(intent === 'signup' ? { consent: true } : {}) }).expect(200);
       authUrl = new URL(body.url);
       assert.equal(authUrl.origin, 'https://accounts.google.com');
-      assert.equal(authUrl.searchParams.get('scope'), 'openid email profile');
+      assert.equal(authUrl.searchParams.get('scope'), 'openid profile email');
       assert.equal(authUrl.searchParams.get('redirect_uri'), env.AUTH_WEB_ORIGIN + (client === 'native' ? '/auth/mobile-google' : '/auth/callback'));
       assert.equal(authUrl.searchParams.has('binding'), false);
       return { code: 'isolated-provider-code', state: body.state, binding: body.binding };
@@ -59,10 +61,47 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
     const login = (await http().post(finish).send(await begin('web', 'login')).expect(200)).body;
     assert.equal(login.user.id, joined.user.id);
     claims = { sub: 'google-existing-email', email: users[2].email, email_verified: true };
-    await http().post(finish).send(await begin('web', 'signup')).expect(409);
+    const existingGoogle = (await http().post(finish).send(await begin('web', 'signup')).expect(200)).body;
+    assert.equal(existingGoogle.existingAccount, true);
     claims = { sub: 'google-unverified', email: 'unverified@example.test', email_verified: false };
     await http().post(finish).send(await begin('native', 'signup')).expect(401);
     console.log('PASS: Google signup, returning login, PKCE, one-time state, and protection of existing accounts.');
+
+    const linkedinStart = '/auth/passwordless/social-account/start';
+    assert.equal((await http().get('/auth/passwordless/configuration').expect(200)).body.linkedin, false);
+    await http().post(linkedinStart).send({ provider: 'linkedin', client: 'web', intent: 'login' }).expect(503);
+    const linkedinControl = '/admin/launch-controls/linkedinSignIn';
+    const linkedinCurrent = (await http().get('/admin/launch-controls').set(headers[4]).expect(200)).body.find(row => row.feature === 'linkedinSignIn');
+    assert.equal(linkedinCurrent.mode, 'OFF');
+    const linkedinLive = (await http().put(linkedinControl).set(headers[4]).send({ mode: 'LIVE', expectedMode: linkedinCurrent.mode, expectedChangedAt: linkedinCurrent.changedAt, reasonCode: 'LAUNCH_READY' }).expect(200)).body;
+    assert.equal((await http().get('/auth/passwordless/configuration').expect(200)).body.linkedin, true);
+    async function beginLinkedIn(client, intent) {
+      const { body } = await http().post(linkedinStart).send({ provider: 'linkedin', client, intent, ...(intent === 'signup' ? { consent: true } : {}) }).expect(200);
+      authUrl = new URL(body.url);
+      assert.equal(authUrl.origin, 'https://www.linkedin.com');
+      assert.equal(authUrl.searchParams.get('scope'), 'openid profile email');
+      assert.equal(authUrl.searchParams.get('redirect_uri'), env.AUTH_WEB_ORIGIN + (client === 'native' ? '/auth/mobile-linkedin' : '/auth/callback'));
+      assert.equal(authUrl.searchParams.has('binding'), false);
+      return { code: 'isolated-linkedin-code', state: body.state, binding: body.binding };
+    }
+    claims = { sub: 'linkedin-new-user', email: 'linkedin@example.test', email_verified: true };
+    const pendingLinkedInSignup = (await http().post(finish).send(await beginLinkedIn('web', 'login')).expect(200)).body;
+    assert.equal(pendingLinkedInSignup.signupRequired, true);
+    assert.equal(pendingLinkedInSignup.existingAccount, false);
+    const linkedInAccount = (await http().post('/auth/passwordless/social-account/complete-signup').send({
+      provider: 'linkedin', signupToken: pendingLinkedInSignup.signupToken, firstName: 'LinkedIn', lastName: 'Customer', phone: '0821234567', consent: true,
+    }).expect(200)).body;
+    assert.equal(linkedInAccount.user.email, claims.email);
+    const linkedinLogin = (await http().post(finish).send(await beginLinkedIn('native', 'login')).expect(200)).body;
+    assert.equal(linkedinLogin.user.id, linkedInAccount.user.id);
+    claims = { sub: 'linkedin-existing-email', email: users[2].email, email_verified: true };
+    const existingLinkedIn = (await http().post(finish).send(await beginLinkedIn('web', 'login')).expect(200)).body;
+    assert.equal(existingLinkedIn.existingAccount, true);
+    const linkedinPaused = (await http().put(linkedinControl).set(headers[4]).send({ mode: 'MAINTENANCE', expectedMode: linkedinLive.mode, expectedChangedAt: linkedinLive.changedAt, reasonCode: 'MAINTENANCE' }).expect(200)).body;
+    assert.equal((await http().get('/auth/passwordless/configuration').expect(200)).body.linkedin, false);
+    await http().post(linkedinStart).send({ provider: 'linkedin', client: 'web', intent: 'login' }).expect(503);
+    await http().put(linkedinControl).set(headers[4]).send({ mode: 'LIVE', expectedMode: linkedinPaused.mode, expectedChangedAt: linkedinPaused.changedAt, reasonCode: 'LAUNCH_READY' }).expect(200);
+    console.log('PASS: LinkedIn web/native OAuth, PKCE, signup, returning login, existing-account safety and launch-control pause/re-enable.');
   } finally {
     global.fetch = realFetch;
     for (const [key, value] of Object.entries(previous)) {
@@ -93,7 +132,7 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   }).expect(200);
   await http().post('/personal-loans/precheck').send({}).expect(400);
   const audit = await pg.query("select actor_id, meta from audit_logs where action='launch_feature.changed'");
-  assert.equal(audit.rows.length, 3);
+  assert.equal(audit.rows.length, 6);
   assert.ok(audit.rows.every(row => row.actor_id === users[4].id && row.meta.reason));
   console.log('PASS: super-admin launch control, audit, stale update, pause, disable and re-enable without blocking existing requests.');
 
@@ -219,8 +258,9 @@ const schema=require('../dist/db/schema'),{AppModule}=require('../dist/app.modul
   const applicationUrl = '/personal-loans/applications/' + application.id;
   const agreement = (await http().get(applicationUrl).set(headers[2]).expect(200)).body.agreement;
   assert.equal((await http().get('/me/signature').set(headers[0]).expect(200)).body.signature,null);
+  await http().post(applicationUrl + '/lender-sign').set(headers[0]).send({digest:agreement.digest,accepted:true,signature,saveProfile:false}).expect(201);
   process.env.NODE_ENV='production';
-  await http().post(applicationUrl + '/accept').set(headers[2]).send({digest:agreement.digest,acknowledged:true,password,signature}).expect(201);
+  await http().post(applicationUrl + '/accept').set(headers[2]).send({digest:agreement.digest,acknowledged:true,password,signature,saveProfile:true}).expect(201);
   assert.equal((await http().get('/me/signature').set(headers[2]).expect(200)).body.signature,signature);
   process.env.NODE_ENV=priorNodeEnv;
   const accepted = (await http().get('/loan-operations/notifications').set(headers[0]).expect(200)).body.notifications;

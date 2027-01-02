@@ -13,6 +13,8 @@ export const LAUNCH_FEATURES = {
   affiliateProgramme: { label: 'Affiliate programme', category: 'business', scope: 'New affiliate enrolments. Existing referrals, commissions and payout servicing stay open.' },
   walletWithdrawals: { label: 'Wallet withdrawals', category: 'wallet', scope: 'New EFT withdrawal requests. In-progress transfers still reconcile.' },
   customerAssistant: { label: 'Customer assistant', category: 'customer', scope: 'Chat replies and confirmed assistant actions.' },
+  googleSignIn: { label: 'Google sign-in and registration', category: 'customer', scope: 'New Google sign-in and account registration. Existing signed-in sessions stay open.' },
+  linkedinSignIn: { label: 'LinkedIn sign-in and registration', category: 'customer', scope: 'New LinkedIn sign-in and account registration. Existing signed-in sessions stay open.' },
   profileVerification: { label: 'New customer profile verification', category: 'customer', scope: 'New identity and affordability submissions. Existing verification results and admin reviews stay open.' },
   moyaAutomation: { label: 'Moya automated service flows', category: 'customer', scope: 'Automated Moya replies and guided loan or bill intake. Manual conversation support and records stay open.' },
   moyaCampaignOutreach: { label: 'Moya campaign outreach', category: 'customer', scope: 'Scheduled promotional messages to opted-in Moya users. Inbound help and campaign management stay open.' },

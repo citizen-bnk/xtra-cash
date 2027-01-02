@@ -41,7 +41,7 @@ const categoryChangeSchema = z.object({
 function readMode(feature: LaunchFeature, value: unknown, walletTopupsConfigured = false): LaunchMode {
   if (value === undefined) return feature === 'bnplPurchases' ? 'OFF'
     : feature === 'wholesaleLending' || feature === 'investmentProducts' ? 'HIDDEN'
-    : feature === 'billPayments' || feature === 'voucherHub' || feature === 'walletTransfers' || feature === 'cardServices' || feature === 'developerApi' || (feature === 'walletTopups' && !walletTopupsConfigured) ? 'OFF' : 'LIVE';
+    : feature === 'googleSignIn' || feature === 'linkedinSignIn' || feature === 'billPayments' || feature === 'voucherHub' || feature === 'walletTransfers' || feature === 'cardServices' || feature === 'developerApi' || (feature === 'walletTopups' && !walletTopupsConfigured) ? 'OFF' : 'LIVE';
   const stored = modeSchema.safeParse(value);
   if (!stored.success) throw new ServiceUnavailableException('Feature availability could not be verified.');
   return feature === 'walletTopups' && !walletTopupsConfigured && stored.data === 'LIVE' ? 'OFF' : stored.data;
@@ -96,6 +96,13 @@ export class LaunchControlsService {
     return row?.value !== 'HIDDEN';
   }
 
+  async isLive(feature: LaunchFeature) {
+    if (!await this.categoryVisible(feature)) return false;
+    const [row] = await this.db.select({ value: platformSettings.value })
+      .from(platformSettings).where(eq(platformSettings.key, keyFor(feature)));
+    return readMode(feature, row?.value) === 'LIVE';
+  }
+
   async assertLive(feature: LaunchFeature, actorRoles?: string[]) {
     if (actorRoles?.includes('SUPER_ADMIN')) return;
     const unavailable=(message:string):never=>{throw new ServiceUnavailableException({message,code:'FEATURE_UNAVAILABLE',recovery:{kind:'review',label:'Review available services'}});};
@@ -116,6 +123,12 @@ export class LaunchControlsService {
   async change(actor: AuthUser, feature: LaunchFeature, input: z.infer<typeof changeSchema>): Promise<LaunchRecord> {
     if (!actor.roles.includes('SUPER_ADMIN') || actor.supportSessionId) throw new ForbiddenException();
     const key = keyFor(feature);
+    if (input.mode === 'LIVE' && feature === 'googleSignIn' && !(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.AUTH_WEB_ORIGIN)) {
+      throw new BadRequestException('Configure the Google client ID, secret and secure sign-in origin before enabling Google sign-in.');
+    }
+    if (input.mode === 'LIVE' && feature === 'linkedinSignIn' && !(process.env.LINKEDIN_CLIENT_ID && process.env.LINKEDIN_CLIENT_SECRET && process.env.AUTH_WEB_ORIGIN)) {
+      throw new BadRequestException('Configure the LinkedIn client ID, secret and secure sign-in origin before enabling LinkedIn sign-in.');
+    }
     if (feature === 'walletTopups' && input.mode === 'LIVE') {
       const [depositSettings] = await this.db.select({ value: platformSettings.value }).from(platformSettings).where(eq(platformSettings.key, WALLET_DEPOSIT_SETTINGS_KEY));
       if (!formatWalletDepositDetails(depositSettings?.value) && !process.env.WALLET_DEPOSIT_BANK_DETAILS?.trim()) {

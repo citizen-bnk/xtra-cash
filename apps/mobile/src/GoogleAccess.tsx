@@ -72,6 +72,7 @@ export function GoogleAccess({ signup = false }: { signup?: boolean }) {
       <Pressable accessibilityRole="button" onPress={() => void start(confirmProvider)} style={{ minHeight: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: confirmProvider === 'linkedin' ? '#0a66c2' : '#5c2394' }}><Text style={{ color: '#fff', fontWeight: '800' }}>Agree and continue with {confirmProvider === 'linkedin' ? 'LinkedIn' : 'Google'}</Text></Pressable>
     </View>}
     {!linkedinReady && <Muted style={{ fontSize: 11, textAlign: 'center' }}>LinkedIn sign-in is awaiting its secure connection.</Muted>}
+    {data && !googleReady && <Muted style={{ fontSize: 11, textAlign: 'center' }}>Google sign-in is currently paused. Use your email and password, or try again later.</Muted>}
     <ErrorText>{error}</ErrorText>
   </View>;
 }
