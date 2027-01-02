@@ -90,7 +90,7 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
           <ul className="grid grid-cols-2 gap-x-2 gap-y-1 rounded-xl bg-[#f7f1fb] p-3 text-[11px] text-slate-600"><PasswordRule ok={password.length >= 12}>At least 12 characters</PasswordRule><PasswordRule ok={/[0-9]/.test(password)}>Includes a number</PasswordRule><PasswordRule ok={/[A-Z]/.test(password)}>Uppercase letter</PasswordRule><PasswordRule ok={/[^A-Za-z0-9]/.test(password)}>Special character</PasswordRule></ul>
           <label className="flex cursor-pointer items-start gap-3 rounded-xl border-2 border-[#6f11a7]/45 bg-[#f5e9fd] p-3 text-sm text-[#28133b]"><input className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-[#740bb0]" type="checkbox" checked={agree} onChange={e => setAgree(e.target.checked)} /><span>I agree to the <Link href="/terms" target="_blank" className="font-bold text-[#7411af] underline">Terms &amp; Conditions</Link> and <Link href="/privacy" target="_blank" className="font-bold text-[#7411af] underline">Privacy Policy</Link>.</span></label>
         </>}
-        {params.get('notice') === 'google-existing' && <Alert tone="blue">This email already has an XTRA-CASH account. Sign in with your password, or reset it if needed.</Alert>}
+        {['google-existing', 'social-existing'].includes(params.get('notice') ?? '') && <Alert tone="blue">This email already has an XTRA-CASH account. Sign in with your password, or reset it if needed.</Alert>}
           {error && <Alert tone="red">{error}</Alert>}
         <Button className="w-full rounded-xl bg-[#fb9320] text-[#1b1030] hover:bg-[#df7b10]" size="lg" loading={busy} disabled={register && stage === 2 && (!agree || password !== confirmPassword)}>{register ? stage === 1 ? 'Continue' : 'Create account' : 'Login'} <ArrowRight className="h-4 w-4" /></Button>
       </form>
@@ -100,7 +100,7 @@ export function QuickAccess({ initialRegister = false }: { initialRegister?: boo
         <form onSubmit={submit} className="space-y-4">
           <Field label="Email address"><IconInput icon={Mail}><Input type="email" inputMode="email" autoComplete="email" value={identifier} onChange={e => setIdentifier(e.target.value)} required maxLength={254} placeholder="you@example.com" /></IconInput></Field>
           <Field label="Password"><IconInput icon={LockKeyhole}><Input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required maxLength={72} placeholder="Enter your password" /><button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(v => !v)} className="absolute right-1 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-lg text-muted">{showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button></IconInput></Field>
-          {params.get('notice') === 'google-existing' && <Alert tone="blue">This email already has an XTRA-CASH account. Sign in with your password, or reset it if needed.</Alert>}
+          {['google-existing', 'social-existing'].includes(params.get('notice') ?? '') && <Alert tone="blue">This email already has an XTRA-CASH account. Sign in with your password, or reset it if needed.</Alert>}
           {error && <Alert tone="red">{error}</Alert>}
           <Button className="w-full rounded-xl bg-brand-orange text-ink hover:bg-brand-orange-dark" size="lg" loading={busy}>Log in <ArrowRight className="h-4 w-4" /></Button>
         </form>
