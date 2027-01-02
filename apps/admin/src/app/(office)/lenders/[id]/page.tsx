@@ -9,7 +9,7 @@ import { LenderCapacity } from '@xtra/ui';
 import { use, useRef, useState } from 'react';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { bpsToPercent, DOCUMENT_LABELS, type DocumentType, formatZAR } from '@xtra/shared';
-import { useDocumentView, LenderDocumentRecord, LogoEditor, PartnerChecklist, AgencyContract, LenderActivitySummary, WorkspaceDashboard, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
+import { useDocumentView, LenderDocumentRecord, LogoEditor, PartnerChecklist, AgencyContract, LenderActivitySummary, WorkspaceDashboard, Alert, Badge, Button, Card, Field, Input, Loading, Modal, PageHeader, RecordActions, Stat, StatusBadge, Table, Tabs, Textarea, useAction, useApi, useAuth, useToast } from '@xtra/ui';
 
 export default function LenderDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -48,6 +48,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
     await lender.reload();
   });
   const [decision, setDecision] = useState<string | null>(null);
+  const [reviewTab, setReviewTab] = useState<'documents' | 'offers'>('documents');
   const [notes, setNotes] = useState('');
   const [ncr, setNcr] = useState('');
   const [companyEdit,setCompanyEdit]=useState<{name:string;registrationNumber:string}|null>(null);
@@ -170,8 +171,12 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
         <Stat href="/loans" label="In arrears" value={l.stats.loansInArrears} />
         <Stat href="/loans" label="Repaid to lender" value={formatZAR(l.stats.totalRepaidCents)} />
       </div>
-      <div id="lender-review" className="grid gap-6 lg:grid-cols-2">
-        <Card id="accreditation-documents">
+      <div id="lender-review" className="min-w-0 space-y-3">
+        <Tabs value={reviewTab} onChange={setReviewTab} tabbed idPrefix="lender-review-tab" options={[
+          { value: 'documents', label: 'Documents', count: l.documents?.length ?? 0 },
+          { value: 'offers', label: 'Offers', count: l.offers.length },
+        ]} />
+        {reviewTab === 'documents' && <div id="lender-review-tab-panel-documents" role="tabpanel" aria-labelledby="lender-review-tab-documents" tabIndex={0}><Card id="accreditation-documents" className="min-w-0">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="font-bold">Documents</h2><Button size="sm" variant="secondary" disabled={!mailFiles.length} onClick={()=>{setMailOpen(n=>n+1);}}>Draft email to payment partner ({mailFiles.length})</Button></div>
           <input ref={replacement} type="file" className="hidden" accept="application/pdf,image/jpeg,image/png"
             onChange={e=>{const file=e.target.files?.[0];if(file)void replaceDocument.run(file);e.currentTarget.value='';}}/>
@@ -196,20 +201,20 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
                 ...(d.status!=='REJECTED'?[{label:'Reject with comment',onSelect:()=>{setDocumentComment('');setDocumentDecision({id:d.id,status:'REJECTED',name:DOCUMENT_LABELS[d.type]});}}]:[])
               ]}/></div></div>)}
           </div>
-        </Card>
-        <Card>
+        </Card></div>}
+        {reviewTab === 'offers' && <div id="lender-review-tab-panel-offers" role="tabpanel" aria-labelledby="lender-review-tab-offers" tabIndex={0}><Card className="min-w-0">
           <h2 className="mb-3 font-bold">Offers</h2>
           {updateOffer.error && <Alert tone="red">{updateOffer.error}</Alert>}
           {updateFallback.error && <Alert tone="red">{updateFallback.error}</Alert>}
           {l.offers.length === 0 && <p className="text-sm text-muted">No offers.</p>}
           <div className="space-y-2">
             {l.offers.map((o) => (
-              <div key={o.id} className="flex items-center justify-between rounded-xl bg-surface px-3 py-2 text-sm">
-                <div>
+              <div key={o.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl bg-surface px-3 py-2 text-sm">
+                <div className="min-w-0 flex-1">
                   <div className="font-medium">{o.name}{o.welcomeFallback ? ' · Platform fallback' : ''}</div>
                   <div className="text-xs text-muted">{bpsToPercent(o.monthlyInterestRateBps)} p/m · {o.termMonths}m · up to {formatZAR(o.maxAmountPerUserCents, { decimals: false })}</div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="ml-auto flex shrink-0 items-center gap-1">
                   <Badge tone={o.active ? 'green' : 'gray'}>{o.suspended ? 'Suspended' : o.active ? 'Active' : 'Paused'}</Badge>
                   <RecordActions label={`Actions for ${o.name}`} actions={[
                     { label: o.active ? 'Pause' : 'Activate', disabled: updateOffer.loading, onSelect: () => updateOffer.run(o.id, !o.active) },
@@ -224,7 +229,7 @@ export default function LenderDetail({ params }: { params: Promise<{ id: string 
               </div>
             ))}
           </div>
-        </Card>
+        </Card></div>}
       </div>
       <div>
         <h2 className="mb-3 font-bold">Funding history</h2>

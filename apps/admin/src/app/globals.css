@@ -4,6 +4,8 @@
 
 /* Back-office pages use the same deep purple, bright action and compact record language as the approved boards. */
 .xc-admin-content {
+  width: 100%;
+  min-width: 0;
   min-height: calc(100dvh - 4rem);
   color: #1b1030;
   background-image: radial-gradient(ellipse at 100% 0%, rgba(166, 23, 211, .08), transparent 34%), linear-gradient(180deg, #fbf9fd 0%, #f5f1fa 100%);
@@ -11,6 +13,8 @@
   background-position: right top, center;
   background-size: 100% 280px, cover;
 }
+.xc-admin-content > *,
+.xc-admin-content :where(.grid > *) { min-width: 0; }
 .xc-admin-content :is(h1, h2, h3) { font-family: "Poppins", var(--font-inter), sans-serif; }
 .xc-admin-content h1 { letter-spacing: -.025em; }
 .xc-admin-content [class*="rounded-2xl"][class*="bg-white"] { box-shadow: 0 8px 24px rgba(51, 17, 78, .07); }
